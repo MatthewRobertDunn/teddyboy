@@ -16,6 +16,9 @@ class GameOverScene(Scene):
     def enter(self):
         """Reset the wait counter on every re-entry (set_scene runs it)."""
         self.wait = 300
+        # the ROM stops the in-game music when the run ends (state change)
+        self.audio.stop_music()
+        self.audio.play_sfx('0x93')
 
     def update(self, inp):
         super().update(inp)

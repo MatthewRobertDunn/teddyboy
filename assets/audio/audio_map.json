@@ -1,0 +1,248 @@
+{
+ "format": "ogg vorbis q5, 44100 Hz stereo (mono-content duplicated), rendered from the ROM PSG register-write log with the emulator's own Sms_Snd_Emu (blargg) core; register log captured from the real driver (0x4D3A) running under the patched frontend; levels are as captured (no per-file normalisation)",
+ "sfx_range": "0x81-0x96 (dispatch table 0x4D7C/0x4DA8)",
+ "songs": {
+  "0x95": {
+   "file": "songs/music_title.ogg",
+   "scene": "title screen (state C016&F=1)",
+   "evidence": "fired at ROM 0x0826 right after the title state entry; observed live at frame 80 (C080=0x95) with channel streams 0x47FA/0x482D/0x4873/0x48B8",
+   "loop": true,
+   "one_shot": false
+  },
+  "0x81": {
+   "file": "songs/music_game.ogg",
+   "scene": "round intro card + gameplay (states 3/5)",
+   "evidence": "fired at ROM 0x0E9D in the round-setup routine; live channel stream pointers 0x4A87.. seen through intro+play in d_play session; stream self-loops via E5 49FC; measured loop 1024 frames = 17.07 s",
+   "loop": true,
+   "one_shot": false
+  },
+  "0x92": {
+   "file": "songs/music_bonus.ogg",
+   "scene": "round clear / bonus tally",
+   "evidence": "fired at ROM 0x393B in the round-clear/next-round setup; stream self-loops via E5 46FE; measured loop 768 frames = 12.82 s",
+   "loop": true,
+   "one_shot": false
+  }
+ },
+ "sfx": {
+  "0x82": {
+   "file": "sfx/sfx_82.ogg",
+   "desc": "extra life / big fanfare (rising 3-channel run, 4.4 s)",
+   "evidence": "fired at ROM 0x328A after ld a,0x32 (50) - score-threshold fanfare",
+   "dur": 4.335555555555556,
+   "rms": 2876,
+   "size": 71746
+  },
+  "0x83": {
+   "file": "sfx/sfx_83.ogg",
+   "desc": "round-clear fanfare (3 ch)",
+   "evidence": "fired at ROM 0x32BA next to C016 state writes",
+   "dur": 1.264920634920635,
+   "rms": 4362,
+   "size": 23876
+  },
+  "0x84": {
+   "file": "sfx/sfx_84.ogg",
+   "desc": "pickup (large)",
+   "evidence": "fired at ROM 0x1BA2; observed 3x in play state 5",
+   "dur": 1.832312925170068,
+   "rms": 2580,
+   "size": 33622
+  },
+  "0x85": {
+   "file": "sfx/sfx_85.ogg",
+   "desc": "jump",
+   "evidence": "fired at ROM 0x1A09 in the attract demo player logic",
+   "dur": 0.4472108843537415,
+   "rms": 2689,
+   "size": 8350
+  },
+  "0x86": {
+   "file": "sfx/sfx_86.ogg",
+   "desc": "enemy defeated / shot hit",
+   "evidence": "most frequent play SFX (27x in d_play session)",
+   "dur": 0.39714285714285713,
+   "rms": 2384,
+   "size": 8116
+  },
+  "0x87": {
+   "file": "sfx/sfx_87.ogg",
+   "desc": "pickup (small) 2",
+   "evidence": "observed 6x in play",
+   "dur": 0.380453514739229,
+   "rms": 2039,
+   "size": 7625
+  },
+  "0x88": {
+   "file": "sfx/sfx_88.ogg",
+   "desc": "pickup (small) 1",
+   "evidence": "observed 9x in play",
+   "dur": 0.6140816326530613,
+   "rms": 2319,
+   "size": 9822
+  },
+  "0x89": {
+   "file": "sfx/round_start_1.ogg",
+   "desc": "round start jingle (12 per-round variants)",
+   "evidence": "fired at ROM 0x1E96 with C081=round number; jingle is a slide through the song-table pointer bytes",
+   "dur": 0.3769387755102041,
+   "rms": 3056,
+   "size": 10536,
+   "per_round_files": [
+    "sfx/round_start_1.ogg",
+    "sfx/round_start_2.ogg",
+    "sfx/round_start_3.ogg",
+    "sfx/round_start_4.ogg",
+    "sfx/round_start_5.ogg",
+    "sfx/round_start_6.ogg",
+    "sfx/round_start_7.ogg",
+    "sfx/round_start_8.ogg",
+    "sfx/round_start_9.ogg",
+    "sfx/round_start_10.ogg",
+    "sfx/round_start_11.ogg",
+    "sfx/round_start_12.ogg"
+   ]
+  },
+  "0x8A": {
+   "file": "sfx/sfx_8A.ogg",
+   "desc": "land / step tick",
+   "evidence": "observed 4x in attract",
+   "dur": 0.3303854875283447,
+   "rms": 1270,
+   "size": 6341
+  },
+  "0x8B": {
+   "file": "sfx/sfx_8B.ogg",
+   "desc": "intro-card tick (40-frame metronome); short blip",
+   "evidence": "fired every 40 frames in state 3 (observed)",
+   "dur": 0.4472108843537415,
+   "rms": 1495,
+   "size": 8137
+  },
+  "0x8C": {
+   "file": "sfx/sfx_8C.ogg",
+   "desc": "timer warning / long descend",
+   "evidence": "fired at ROM 0x2D22 after ld a,0x50 (80)",
+   "dur": 1.7155102040816326,
+   "rms": 3018,
+   "size": 29793
+  },
+  "0x8D": {
+   "file": "sfx/sfx_8D.ogg",
+   "desc": "round-start chord (3 ch)",
+   "evidence": "fired at ROM 0x0694 right before C016=5 (gameplay entry); observed at state 5 entry",
+   "dur": 0.4805895691609977,
+   "rms": 3007,
+   "size": 9193
+  },
+  "0x8E": {
+   "file": "sfx/sfx_8E.ogg",
+   "desc": "death explosion (tone+noise)",
+   "evidence": "observed 3x in d_play session (3 lives)",
+   "dur": 0.6641496598639456,
+   "rms": 2229,
+   "size": 10836
+  },
+  "0x8F": {
+   "file": "sfx/sfx_8F.ogg",
+   "desc": "2-channel effect (unused in captured sessions)",
+   "evidence": "handler 0x4DED",
+   "dur": 0.46390022675736964,
+   "rms": 2463,
+   "size": 8879
+  },
+  "0x90": {
+   "file": "sfx/sfx_90.ogg",
+   "desc": "2-channel effect",
+   "evidence": "fired at ROM 0x355B",
+   "dur": 1.081360544217687,
+   "rms": 3632,
+   "size": 18543
+  },
+  "0x91": {
+   "file": "sfx/sfx_91.ogg",
+   "desc": "2-channel effect (very short)",
+   "evidence": "fired at ROM 0x151A",
+   "dur": 0.3470748299319728,
+   "rms": 1481,
+   "size": 6523
+  },
+  "0x93": {
+   "file": "sfx/sfx_93.ogg",
+   "desc": "game over / continue jingle (2 ch, 3 s)",
+   "evidence": "fired at ROM 0x363C",
+   "dur": 2.9504308390022675,
+   "rms": 3540,
+   "size": 48762
+  },
+  "0x94": {
+   "file": "sfx/sfx_94.ogg",
+   "desc": "attract demo blip",
+   "evidence": "fired at ROM 0x149B (attract demo start)",
+   "dur": 0.580702947845805,
+   "rms": 2240,
+   "size": 11664
+  },
+  "0x96": {
+   "file": "sfx/sfx_96.ogg",
+   "desc": "get-ready beeps (6x looped motif)",
+   "evidence": "fired at ROM 0x14D7 right after C016=5",
+   "dur": 1.281609977324263,
+   "rms": 3188,
+   "size": 30978
+  }
+ },
+ "round_start": [
+  "sfx/round_start_1.ogg",
+  "sfx/round_start_2.ogg",
+  "sfx/round_start_3.ogg",
+  "sfx/round_start_4.ogg",
+  "sfx/round_start_5.ogg",
+  "sfx/round_start_6.ogg",
+  "sfx/round_start_7.ogg",
+  "sfx/round_start_8.ogg",
+  "sfx/round_start_9.ogg",
+  "sfx/round_start_10.ogg",
+  "sfx/round_start_11.ogg",
+  "sfx/round_start_12.ogg"
+ ],
+ "codes": {
+  "0x82": "sfx/sfx_82.ogg",
+  "0x83": "sfx/sfx_83.ogg",
+  "0x84": "sfx/sfx_84.ogg",
+  "0x85": "sfx/sfx_85.ogg",
+  "0x86": "sfx/sfx_86.ogg",
+  "0x87": "sfx/sfx_87.ogg",
+  "0x88": "sfx/sfx_88.ogg",
+  "0x89": "sfx/round_start_1.ogg",
+  "0x8A": "sfx/sfx_8A.ogg",
+  "0x8B": "sfx/sfx_8B.ogg",
+  "0x8C": "sfx/sfx_8C.ogg",
+  "0x8D": "sfx/sfx_8D.ogg",
+  "0x8E": "sfx/sfx_8E.ogg",
+  "0x8F": "sfx/sfx_8F.ogg",
+  "0x90": "sfx/sfx_90.ogg",
+  "0x91": "sfx/sfx_91.ogg",
+  "0x93": "sfx/sfx_93.ogg",
+  "0x94": "sfx/sfx_94.ogg",
+  "0x96": "sfx/sfx_96.ogg",
+  "0x81": "songs/music_game.ogg",
+  "0x92": "songs/music_bonus.ogg",
+  "0x95": "songs/music_title.ogg"
+ },
+ "engine_names": {
+  "title": "songs/music_title.ogg",
+  "gameplay": "songs/music_game.ogg",
+  "bonus": "songs/music_bonus.ogg",
+  "round_clear": "songs/music_bonus.ogg",
+  "jump": "sfx/sfx_85.ogg",
+  "land": "sfx/sfx_8A.ogg",
+  "pickup1": "sfx/sfx_84.ogg",
+  "pickup2": "sfx/sfx_88.ogg",
+  "pickup3": "sfx/sfx_87.ogg",
+  "death": "sfx/sfx_8E.ogg",
+  "hurt": "sfx/sfx_8B.ogg",
+  "extra_life": "sfx/sfx_82.ogg",
+  "round_start": "sfx/round_start_1.ogg"
+ }
+}

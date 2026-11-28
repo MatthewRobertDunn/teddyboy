@@ -1,140 +1,164 @@
-"""Audio: thin wrapper over the extracted PSG player (audio/psg.py+player.py).
+"""Audio: plays the ROM-accurate rendered sound set from assets/audio/.
 
-* Songs/SFX are rendered with the pure-Python SN76489 into a pygame Sound
-  (cached, so repeated SFX are cheap) and played through the mixer.
-* If numpy/the PSG module is unavailable, or the mixer cannot start (e.g.
-  SDL_VIDEODRIVER=dummy with no audio), everything degrades to a silent
-  no-op and the game keeps running.
+Every song and every SFX of the original ROM's PSG driver (SN76489, port
+0x7F, dispatch table 0x4D7C/0x4DA8, codes 0x81-0x96) was captured from the
+actual sound-driver code running in an emulator and is shipped as OGG Vorbis
+(44100 Hz stereo) in assets/audio/songs + assets/audio/sfx.  This module is
+file playback only - there is no synthesiser/fallback path: if a file is
+missing, the sound is silently skipped (one log line).
 
-SFX ids map to the ROM's one-shot codes written to RAM 0xC080
-(dispatch table 0x4D7C): 0x82 jump/land, 0x84/85/88 pickups, 0x86 death,
-0x87 round clear, 0x89 round start, 0x8B hurt, 0x8E title.
+Song/SFX -> ROM code mapping lives in assets/audio/audio_map.json (see
+audio/FIX_NOTES.md for the full scene -> code -> file table).
 """
+import json
 import os
-import sys
-import threading
 
 import pygame
 
-import game.constants as C
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_AUDIO_DIR = os.path.join(_ROOT, 'assets', 'audio')
+_MAP_PATH = os.path.join(_AUDIO_DIR, 'audio_map.json')
 
-_AUDIO_DIR = os.path.join(os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))), 'audio')
-
+# engine name -> ROM SFX code (see audio_map.json "engine_names" for files)
 SFX_CODES = {
-    'jump': 0x82, 'land': 0x83, 'pickup1': 0x84, 'pickup2': 0x85,
-    'death': 0x86, 'round_clear': 0x87, 'pickup3': 0x88,
-    'round_start': 0x89, 'extra_life': 0x8A, 'hurt': 0x8B,
-    'title': 0x8E,
+    'jump': '0x85', 'land': '0x8A', 'pickup1': '0x84', 'pickup2': '0x88',
+    'pickup3': '0x87', 'death': '0x8E', 'round_clear': '0x92',
+    'round_start': '0x89', 'extra_life': '0x82', 'hurt': '0x8B',
+    'title': '0x95',
 }
+# songs loop seamlessly (the ROM driver loops them via its E5 stream jumps)
+LOOPING_SONGS = {'title', 'gameplay'}
+
+
+def _init_mixer():
+    # 44100 Hz matches the rendered files exactly (no resampling artefacts);
+    # stereo, 16-bit signed, small buffer for low latency SFX.
+    try:
+        pygame.mixer.pre_init(frequency=44100, size=-16, channels=2, buffer=512)
+        if pygame.get_init():
+            pygame.mixer.quit()
+        pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=1024)
+        return True
+    except Exception as e:                                  # pragma: no cover
+        print('audio: mixer unavailable (%s)' % e)
+        return False
 
 
 class Audio:
+    """File playback: music via pygame.mixer.music, SFX via Sound channels."""
+
     def __init__(self):
-        self.enabled = False
+        self.enabled = _init_mixer()
         self.muted = False
-        self._player = None
-        self._sounds = {}
-        self._songs = {}
-        self._rendering = set()
+        self._map = {}
+        self._sounds = {}          # key -> pygame.mixer.Sound
+        self._missing = set()
         self._current = None
-        try:
-            pygame.mixer.init(frequency=22050, size=-16, channels=1,
-                              buffer=1024)
-            self.enabled = True
-        except Exception:
-            self.enabled = False
         if self.enabled:
             try:
-                sys.path.insert(0, _AUDIO_DIR)
-                from player import Player, SONG_NAMES  # noqa: E402
-                self._song_names = SONG_NAMES
-                self._player = Player()
-            except Exception as e:                 # pragma: no cover
-                print('audio: PSG player unavailable (%s)' % e)
-                self._player = None
+                with open(_MAP_PATH) as f:
+                    self._map = json.load(f)
+            except Exception as e:                          # pragma: no cover
+                print('audio: audio_map.json missing (%s)' % e)
 
-    # ---------------------------------------------------------------- API
+    # ------------------------------------------------------------------ API
     def play_song(self, name):
+        """Start a song by engine name ('title'/'gameplay'/'bonus')."""
         if self.muted or not self.enabled:
             return
-        key = name if isinstance(name, str) else C.__dict__.get(name, name)
-        if self._current == key or key in self._rendering:
+        key = name if isinstance(name, str) else str(name)
+        if self._current == ('song', key):
             return
+        path = self._resolve_song(key)
+        if path is None:
+            return
+        try:
+            pygame.mixer.music.load(path)
+            loops = -1 if key in LOOPING_SONGS else 0
+            pygame.mixer.music.play(loops)
+            self._current = ('song', key)
+        except Exception as e:                              # pragma: no cover
+            self._warn(path, e)
+
+    def play_round_start(self, rnd=1):
+        """Round-start jingle; the ROM plays a different variant per round."""
         self.stop_music()
-        # the pure-Python PSG render of a full song takes seconds; do it in
-        # the background so the game never freezes on a scene change
-        self._rendering.add(key)
-
-        def _go():
-            try:
-                snd = self._render_song(key)
-                if snd is not None and not self.muted and self.enabled:
-                    self._current = key
-                    self._channel = snd.play(loops=-1, fade_ms=200)
-            finally:
-                self._rendering.discard(key)
-
-        threading.Thread(target=_go, daemon=True).start()
+        idx = ((int(rnd) - 1) % 12) + 1
+        self._play_sfx_file('sfx/round_start_%d.ogg' % idx)
 
     def play_sfx(self, name):
+        """Play a one-shot SFX by engine name or ROM code ('0x86')."""
         if self.muted or not self.enabled:
             return
-        snd = self._sounds.get(name)
-        if snd is None:
-            snd = self._render_sfx(name)
-            self._sounds[name] = snd
-        if snd is not None:
-            snd.play()
+        code = SFX_CODES.get(name, name)
+        if str(code) == '0x89':                 # per-round round-start jingle
+            self.play_round_start()
+            return
+        path = self._map.get('codes', {}).get(str(code)) \
+            if not str(code).startswith('sfx/') else str(code)
+        if path is None:
+            path = self._map.get('engine_names', {}).get(name)
+        if path is None:
+            self._warn('sfx:%s' % name, 'no mapping')
+            return
+        self._play_sfx_file(path)
 
     def stop_music(self):
         if self.enabled:
-            pygame.mixer.stop()
+            try:
+                pygame.mixer.music.stop()
+                pygame.mixer.music.unload()
+            except Exception:
+                pass
         self._current = None
 
     def toggle_mute(self):
         self.muted = not self.muted
         if self.muted:
             self.stop_music()
+            pygame.mixer.stop()
         return self.muted
 
-    # ------------------------------------------------------------ internals
-    def _render_song(self, name):
-        if self._player is None:
+    # ------------------------------------------------------------- internals
+    def _resolve_song(self, key):
+        files = {
+            'title': 'songs/music_title.ogg',
+            'gameplay': 'songs/music_game.ogg',
+            'bonus': 'songs/music_bonus.ogg',
+            'round_clear': 'songs/music_bonus.ogg',
+        }
+        path = files.get(key)
+        if path is None:
+            path = self._map.get('engine_names', {}).get(key)
+        if path is None:
+            self._warn('song:%s' % key, 'no mapping')
             return None
-        key = ('song', name)
-        if key not in self._songs:
-            try:
-                data = self._player.render_song(
-                    self._song_names.index(name)
-                    if isinstance(name, str) else int(name), seconds=8.0)
-                self._songs[key] = self._make_sound(data)
-            except Exception as e:                 # pragma: no cover
-                print('audio: song render failed (%s)' % e)
-                self._songs[key] = None
-        return self._songs[key]
+        full = os.path.join(_AUDIO_DIR, path)
+        if not os.path.isfile(full):
+            self._warn(full, 'missing file')
+            return None
+        return full
 
-    def _render_sfx(self, name):
-        if self._player is None:
-            return None
-        code = SFX_CODES.get(name)
-        if code is None:
-            return None
-        key = ('sfx', name)
-        if key not in self._sounds:
+    def _play_sfx_file(self, rel):
+        full = os.path.join(_AUDIO_DIR, rel)
+        snd = self._sounds.get(rel)
+        if snd is None:
+            if not os.path.isfile(full):
+                self._warn(full, 'missing file')
+                self._sounds[rel] = False
+                return
             try:
-                data = self._player.render_sfx(code, seconds=0.5)
-                self._sounds[key] = self._make_sound(data)
-            except Exception as e:                 # pragma: no cover
-                print('audio: sfx render failed (%s)' % e)
-                self._sounds[key] = None
-        return self._sounds.get(key)
+                snd = pygame.mixer.Sound(full)
+            except Exception as e:                          # pragma: no cover
+                self._warn(full, e)
+                self._sounds[rel] = False
+                return
+            self._sounds[rel] = snd
+        if snd:
+            snd.play()
 
-    def _make_sound(self, data):
-        if data is None:
-            return None
-        import numpy as np
-        arr = np.asarray(data, dtype=np.float32)
-        arr = np.clip(arr, -1.0, 1.0)
-        pcm = (arr * 16000).astype(np.int16)
-        return pygame.sndarray.make_sound(pcm)
+    def _warn(self, what, e):
+        if what in self._missing:
+            return
+        self._missing.add(what)
+        print('audio: skipping %s (%s)' % (what, e))
