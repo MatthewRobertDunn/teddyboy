@@ -11,10 +11,11 @@ from game import atlas
 from game.level import Level
 from game.player import Player
 from game.enemy import EnemyManager
+from game.dice import DiceManager          # DICE: game/dice.py (ROM 0x071D/0x079C)
 from game.projectile import BulletManager
 from game.particles import Particles
 from game.hud import Hud
-from game.scoring import Score, BonusTally
+from game.scoring import BonusTally
 from scenes import Scene
 
 
@@ -26,6 +27,7 @@ class PlayScene(Scene):
         self.level = None
         self.player = Player()
         self.enemies = None
+        self.dice = None                   # DICE: DiceManager (game/dice.py)
         self.bullets = BulletManager()
         self.particles = Particles()
         self.hud = None
@@ -54,11 +56,20 @@ class PlayScene(Scene):
         self.level = Level(number)
         self.pal = atlas.gameplay_palette(self.level.backdrop_color)
         self.level_surface = self.level.build_surface(self.pal[0])
-        # types 0-6 place a 3x3 BG block (ROM 0x529D) that the enemy hatches out of
-        for t, col, row in self.level.block_entities():
-            self.level.draw_block(self.level_surface, t, col, row, self.pal[0])
         self.player.reset(86, facing_left=True)
         self.enemies = EnemyManager(self.level)
+        # ---- DICE hook (game/dice.py) -------------------------------------
+        # Entity types 0-6 are dice: DiceManager stamps their 3x3 blocks
+        # (block_bytes + face tiles), runs the shared hatch scheduler and owns
+        # the hatch/shrink/eyeball lifecycle.  EnemyManager keeps only the
+        # direct sprite entities (types 7-15).
+        self.dice = DiceManager(self.level, self.level_surface, self.pal[0],
+                                self.enemies)
+        self.enemies.enemies = [e for e in self.enemies.enemies
+                                if e.type > 6]
+        self.enemies.groups = [g for g in self.enemies.groups
+                               if g.get('enemy') is None or g['enemy'].type > 6]
+        # ---------------------------------------------------------------------
         self.bullets = BulletManager()
         self.hud = Hud(self.state)
         self.hud.timer_frames = C.TIMER_START_UNITS * 256
@@ -164,8 +175,10 @@ class PlayScene(Scene):
                 if (abs(((b.x - ex + C.MAP_W_PX / 2) % C.MAP_W_PX) -
                         C.MAP_W_PX / 2) < 12 and
                         abs(b.y - ey) < 20):
-                    if e.on_shot():
-                        self.state.score += C.ENEMY_SHOOT_SCORE
+                    if e.on_shot(b.dx):          # DICE: dir = knock-back (0x1D69)
+                        gained, extra = self.state.add_score(C.ENEMY_SHOOT_SCORE)
+                        if extra:
+                            self.audio.play_sfx('extra_life')
                         self.particles.pop(ex, ey)
                         self.audio.play_sfx('pickup2')
                     b.dead = True
@@ -173,17 +186,29 @@ class PlayScene(Scene):
         self.bullets.bullets = [b for b in self.bullets.bullets
                                 if not b.dead]
 
-        # 5. enemies
+        # 5. enemies + the shared DICE hatch scheduler (ROM 0x071D/0x079C)
         self.enemies.update(self.level)
+        self.dice.update()
 
         # 6. player vs enemies
         px, py = self.player.x, self.player.y
         for e in self.enemies.enemies:
             ex, ey = e.screen_pos(self.cam, self.player.vscroll)
             if abs(ex - px) < 14 and abs(ey - py) < 22:
+                # DICE collect (ROM 0x1E84): touching a shrunk die monster
+                # collects it - +200, die counter, scheduler re-arm, timer
+                if self.dice.collect(e):
+                    gained, extra = self.state.add_score(C.DICE_COLLECT_SCORE)
+                    if extra:
+                        self.audio.play_sfx('extra_life')
+                    self.particles.collect(ex, ey)
+                    self.audio.play_sfx('pickup3')
+                    continue
                 if e.can_collect():
                     e.state = e.COLLECTED
-                    self.state.score += C.ENEMY_COLLECT_SCORE
+                    gained, extra = self.state.add_score(C.ENEMY_COLLECT_SCORE)
+                    if extra:
+                        self.audio.play_sfx('extra_life')
                     self.particles.collect(ex, ey)
                     self.audio.play_sfx('pickup3')
                     for g in self.enemies.groups:
@@ -194,8 +219,14 @@ class PlayScene(Scene):
                     self._die()
                     return
 
-        # 7. round clear (ROM 0x071D)
-        if self.enemies.round_clear():
+        # 7. round clear (ROM 0x071D): every die hatched (pips==0) AND every
+        # die-done flag set.  With no eyeball bugs alive the bonus game state
+        # is entered (ROM 0x074C), otherwise the round completes.  (A round
+        # with no dice at all - e.g. round 97 - falls back to the generic
+        # enemy-group placeholder.)
+        if self.dice.round_clear() or \
+                (not self.dice.dice and self.enemies.round_clear()):
+            self.state.dice_bonus = self.dice.bonus_eligible()
             self.mode = 'clearing'
             self.timer = 0
             self.audio.play_sfx('round_clear')

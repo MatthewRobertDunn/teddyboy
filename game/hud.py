@@ -19,19 +19,31 @@ class Hud:
         self.p2 = p2
         self.timer_frames = C.TIMER_START_UNITS * 256  # coarse unit = 256f
         self.timer_units = C.TIMER_START_UNITS
+        # ROM 0xC037 divider (init/reload 0x80): the visible TIME bar drains
+        # exactly 1 px per 128 frames, regardless of eyeball bugs (measured
+        # frame-exact in dice/dyn/sess1 - px drops at f641/769/897/1030/...).
+        self.bar_divider = C.TIMER_FRAMES_PER_PX
+        self.bar_px = C.TIMER_CELLS * C.TILE          # 56 px full bar
 
     def tick(self):
+        # visible bar: 1 px per 128 frames (ROM 0x1492 + divider 0xC037)
+        self.bar_divider -= 1
+        if self.bar_divider <= 0:
+            self.bar_divider = C.TIMER_FRAMES_PER_PX
+            if self.bar_px > 0:
+                self.bar_px -= 1
+        # the 0xC030 unit clock (kept for the bonus tally, dec 1/256f)
         self.timer_frames -= 1
         if self.timer_frames % 256 == 0:
             self.timer_units = max(0, self.timer_units - 1)
 
     @property
     def time_fraction(self):
-        total = C.TIMER_START_UNITS * 256.0
-        return max(0.0, min(1.0, self.timer_frames / total))
+        return max(0.0, min(1.0,
+                           self.bar_px / float(C.TIMER_CELLS * C.TILE)))
 
     def time_up(self):
-        return self.timer_frames <= 0
+        return self.bar_px <= 0
 
     # ---------------------------------------------------------------- draw
     def draw(self, surf, pal):
@@ -53,8 +65,9 @@ class Hud:
 
     def draw_time(self, surf, spr_pal):
         """The ROM's TIME bar: 7 sprites at Y=176, X=104..152, patterns 5..11;
-        the rightmost cell shrinks 1 px per ~120 frames.  (The ROM draws no
-        text label - the first cell, pattern 5, is the 'T' box.)"""
+        the rightmost cell shrinks 1 px per 128 frames (divider 0xC037).
+        (The ROM draws no text label - the first cell, pattern 5, is the
+        'T' box.)"""
         cells = C.TIMER_CELLS
         px_left = self.time_fraction * cells * 8
         for i in range(cells):

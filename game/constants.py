@@ -110,8 +110,44 @@ TIMER_CELLS = 7
 TIMER_Y = 176
 TIMER_X = 104
 TIMER_PATTERNS = list(range(5, 12))
-TIMER_FRAMES_PER_PX = 120                # MEASURED d_idle f660-f1080
+# MEASURED frame-exact from the dice spec (ROM 0x1492 waits on the divider
+# 0xC037, init/reload 0x80, then `dec (hl)`): the visible TIME bar drains
+# exactly 1 px per 128 frames, regardless of eyeball bugs (measured px drops
+# at f641/769/897/1030/... in dice/dyn/sess1 - identical with eyeballs alive).
+# The earlier 120 was a coarser measurement (d_idle f660-f1080); the 0xC037
+# divider value 0x80 = 128 is the frame-exact one.
+TIMER_FRAMES_PER_PX = 128               # ROM 0xC037 divider (0x80) - MEASURED
 TIMER_START_UNITS = 0x32                 # ROM 0x1E90: RAM 0xC030 starts at 50
+
+# ------------------------------------------------------------------ dice
+# DICE / hatch / shrink / eyeball-bug (dice_mechanic.md; sess1 + shoot1..3).
+# Face tile groups by pip count (f1..f4 at (r+1,c+1),(r+1,c+2),(r+2,c+1),(r+2,c+2)):
+DIE_FACE_TILES = {4: (0x90, 0x91, 0x92, 0x8F),
+                  3: (0x8C, 0x8D, 0x8E, 0x8F),
+                  2: (0x88, 0x89, 0x8A, 0x8B),
+                  1: (0x84, 0x85, 0x86, 0x87)}
+DIE_TICK_BUDGET_INIT = 8                 # ROM 0xC041 at round init (8 ticks in
+                                         # the passive sess1 run: f671..f951)
+DIE_TICK_FIRST_FRAMES = 30               # ROM 0xC042 init 0x1E (set at 0x1E8B)
+DIE_TICK_PERIOD_FRAMES = 40              # ROM 0xC042 reload 0x28
+DIE_EMERGE_FRAMES = 16                   # type 0x11 -> species (measured
+                                         # f671 0x11 -> f687 species 5)
+DIE_MONSTER_SLOTS = 8                    # ROM object records k4-k11 (0xC290+)
+DIE_BLOB_PATTERN = 20                    # emerging/shrunk 8x8 SAT pattern
+                                         # (measured sess1 f00680: 1 slot, pat 20)
+EYEBALL_TILE = 0x6D                      # 8x8 eyeball: VRAM 0x2DBF/0x2DBC ->
+                                         # BG pattern cell 109 = nametable 0x16D
+SHRINK_LIFE_FIRST_FRAMES = 120           # ROM 0x1D init 0x78 (handler 0x1DC6)
+SHRINK_LIFE_PHASE_FRAMES = 240           # ROM 0x1D reload 0xF0
+SHRINK_LIFE_PHASES = 4                   # ROM 0x16 init 4  => 120+3*240 = 840f
+SHRUNK_SPEED_8_8 = 0x200                 # ROM 0x1D69 velocity +-0x200 = +-2 px/f
+EYEBALL_LIFE_FRAMES = 104                # MEASURED 2159 -> 2262 (0x2CF2 chain)
+EYEBALL_SPEED = 2                         # ROM 0x2CF2 velocity +-2
+TIMER_UNIT_INIT = 0x32                   # ROM 0xC030 reload 0x32 per collect
+                                         # (0x1E90); 0xC031 counts expiries
+DICE_SHOOT_SCORE = 10                    # manual p.8: shooting a monster
+DICE_COLLECT_SCORE = 200                  # manual p.8: miniature contact
+
 
 # ------------------------------------------------------------- player animation
 ANIM_CYCLE = 4                           # ROM 0x306A (0xC071 ticks 0..3)

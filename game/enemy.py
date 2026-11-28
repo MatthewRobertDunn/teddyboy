@@ -90,32 +90,49 @@ class Enemy:
                                   C.TILE % C.MAP_ROWS)):
                 self.dir = -self.dir
             return
-        nx = self.wx + self.speed * self.dir
-        lead = int(nx + (C.PLAYER_W if self.dir > 0 else 0))
-        col = lead // C.TILE % C.MAP_COLS
         rows = [r % C.MAP_ROWS for r in
                 range(int(self.wy) // C.TILE, int(self.wy) // C.TILE + 3)]
-        wall = any(level.solid(col, r) for r in rows)
-        # support under the feet (stay on platforms)
-        foot = (int(self.wy) + C.PLAYER_H) // C.TILE % C.MAP_ROWS
-        supported = any(level.solid(c, foot)
-                        for c in range(int(self.wx) // C.TILE % C.MAP_COLS,
-                                       col + 1))
-        if wall:
-            self.dir = -self.dir
-        else:
-            self.wx = nx % C.MAP_W_PX
-        # gravity: unsupported enemies fall (PLACEHOLDER - the real per-type
-        # table may keep some types glued to their platform)
-        foot = (int(self.wy) + C.PLAYER_COLLISION_H + C.VSCROLL_Y) \
-            // C.TILE % C.MAP_ROWS
         c0 = int(self.wx) // C.TILE % C.MAP_COLS
-        if not any(level.solid(c, foot) for c in range(c0, c0 + 2)):
+        # support under the feet (stay on platforms).  wy/wx are WORLD
+        # coordinates, so the foot row is computed without any extra scroll
+        # offset (adding VSCROLL_Y here put the support row 2 rows too low
+        # and glued enemies to platforms they had already fallen past).
+        foot = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
+
+        def _wall_at(wx, dir):
+            lead = int(wx + self.speed * dir +
+                       (C.PLAYER_W if dir > 0 else 0))
+            col = lead // C.TILE % C.MAP_COLS
+            return (any(level.solid(col, r) for r in rows), col)
+
+        wall, col = _wall_at(self.wx, self.dir)
+        if wall:
+            # turn around and try the OTHER side before giving up: flipping
+            # the direction without re-testing froze enemies that had a
+            # solid tile on both sides (they flipped every frame, never moved)
+            self.dir = -self.dir
+            wall, col = _wall_at(self.wx, self.dir)
+            if not wall:
+                self.wx = (self.wx + self.speed * self.dir) % C.MAP_W_PX
+        else:
+            self.wx = (self.wx + self.speed * self.dir) % C.MAP_W_PX
+        # gravity: unsupported enemies fall (PLACEHOLDER - the real per-type
+        # table may keep some types glued to their platform).  The support
+        # range spans the whole body, sorted so it is never empty when the
+        # enemy moves left (range(c0, col+1) was empty for col < c0, which
+        # made left-walkers fall through platforms at tile crossings).
+        c0 = int(self.wx) // C.TILE % C.MAP_COLS
+        lo, hi = sorted((c0, col))
+        if not any(level.solid(c, foot) for c in range(lo, hi + 1)):
             self.wy = (self.wy + C.ENEMY_FALL_SPEED_4_4 / 16.0) % C.VSCROLL_WRAP
         self.anim += 1
 
-    def on_shot(self):
-        """Bullet hit: start shrinking (arcade: shoot -> shrink -> collect)."""
+    def on_shot(self, shot_dir=None):
+        """Bullet hit: start shrinking (arcade: shoot -> shrink -> collect).
+
+        ``shot_dir`` (optional, supplied by scenes/play.py from the bullet's
+        dx) is used by the dice monsters (game/dice.py) for the knock-back
+        direction (ROM 0x1D69 +-0x200); the plain Enemy ignores it."""
         if self.state != self.ALIVE:
             return False
         self.state = self.DYING
