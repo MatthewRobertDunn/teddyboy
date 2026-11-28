@@ -1,0 +1,219 @@
+"""Gameplay scene: the scrolling torus world, player, enemies, bullets, HUD.
+
+Frame order mirrors the ROM's VBlank flow (0x00FE):
+    input -> camera scroll -> player physics -> entities -> bullets ->
+    collisions -> particles -> HUD/timer -> render
+"""
+import pygame
+
+import game.constants as C
+from game import atlas
+from game.level import Level
+from game.player import Player
+from game.enemy import EnemyManager
+from game.projectile import BulletManager
+from game.particles import Particles
+from game.hud import Hud
+from game.scoring import Score, BonusTally
+from scenes import Scene
+
+
+class PlayScene(Scene):
+    name = 'play'
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.level = None
+        self.player = Player()
+        self.enemies = None
+        self.bullets = BulletManager()
+        self.particles = Particles()
+        self.hud = None
+        self.cam = 0
+        self.mode = 'play'           # play | dying | clearing | timeup
+        self.timer = 0
+        self.pal = None
+        self.level_surface = None
+
+    # ------------------------------------------------------------- set-up
+    def enter(self, round_number=None, lives=None, score=None):
+        """(Re)load the round. Called by the app before the scene runs."""
+        if round_number:
+            self.state_round(round_number)
+        if lives is not None:
+            self.state.lives = lives
+        if score is not None:
+            self.state.score = score
+        self._load_round(self.state.round)
+        self.audio.play_song('gameplay')
+
+    def state_round(self, n):
+        self.state.round = n
+
+    def _load_round(self, number):
+        self.level = Level(number)
+        self.pal = atlas.gameplay_palette(self.level.backdrop_color)
+        self.level_surface = self.level.build_surface(self.pal[0])
+        # types 0-6 place a 3x3 BG block (ROM 0x529D) that the enemy hatches out of
+        for t, col, row in self.level.block_entities():
+            self.level.draw_block(self.level_surface, t, col, row, self.pal[0])
+        self.player.reset(86, facing_left=True)
+        self.enemies = EnemyManager(self.level)
+        self.bullets = BulletManager()
+        self.hud = Hud(self.state)
+        self.hud.timer_frames = C.TIMER_START_UNITS * 256
+        self.cam = 0
+        self.mode = 'play'
+        self.timer = 0
+        self.particles = Particles()
+
+    # -------------------------------------------------------------- update
+    def update(self, inp):
+        super().update(inp)
+        self.timer += 1
+        if inp.pressed('pause'):
+            return 'pause'
+        if inp.pressed('mute'):
+            self.audio.toggle_mute()
+
+        if self.mode == 'play':
+            self._update_play(inp)
+        elif self.mode == 'dying':
+            if self.player.update_death():
+                if self.state.lives > 1:
+                    self.state.lives -= 1
+                    return 'intro'
+                self.state.lives -= 1
+                self.state.game_over = True
+                return 'gameover'
+        elif self.mode == 'clearing':
+            self.timer += 1
+            if self.timer >= 90:
+                self.state.bonus = BonusTally()
+                self.state.bonus.time = self.hud.timer_units
+                self.state.bonus.enemies = len(self.enemies.groups)
+                return 'bonus'
+        elif self.mode == 'timeup':
+            if self.timer >= 60:
+                if self.state.lives > 1:
+                    self.state.lives -= 1
+                    return 'intro'
+                self.state.lives -= 1
+                self.state.game_over = True
+                return 'gameover'
+        self.particles.update()
+        return None
+
+    def _update_play(self, inp):
+        # 1. camera scroll (world moves, player screen X is locked)
+        if inp.down('right'):
+            d = self.player.walk(self.level, +1, self.cam)
+            self.cam = (self.cam + d) % C.MAP_W_PX
+            self.player.walk_anim_frame = 1 if d else 0
+        elif inp.down('left'):
+            # walk() already returns a SIGNED delta (-step when walking left),
+            # so it must always be added to the camera.  Subtracting it made
+            # holding left scroll the world right, i.e. the player walked
+            # right for both left and right input.
+            d = self.player.walk(self.level, -1, self.cam)
+            self.cam = (self.cam + d) % C.MAP_W_PX
+            self.player.walk_anim_frame = 1 if d else 0
+        else:
+            self.player.walk_anim_frame = 0
+
+        # 2. gravity / torus fall
+        if not self.player.fall(self.level):
+            self._die()
+            return
+
+        # 3. fire
+        if self.player.want_fire(inp):
+            b = self.player.fire(None)
+            if b:
+                self.bullets.fire(b['x'], b['y'], b['dx'])
+                self.particles.muzzle(b['x'], b['y'])
+                self.audio.play_sfx('pickup1')
+        if self.player.fire_cooldown:
+            self.player.fire_cooldown -= 1
+
+        # 4. bullets
+        self.bullets.update()
+        for b in self.bullets.bullets:
+            for e in self.enemies.enemies:
+                if e.state != e.ALIVE or not e.active:
+                    continue
+                ex, ey = e.screen_pos(self.cam)
+                if (abs(((b.x - ex + C.MAP_W_PX / 2) % C.MAP_W_PX) -
+                        C.MAP_W_PX / 2) < 12 and
+                        abs(b.y - ey) < 20):
+                    if e.on_shot():
+                        self.state.score += C.ENEMY_SHOOT_SCORE
+                        self.particles.pop(ex, ey)
+                        self.audio.play_sfx('pickup2')
+                    b.dead = True
+                    break
+        self.bullets.bullets = [b for b in self.bullets.bullets
+                                if not b.dead]
+
+        # 5. enemies
+        self.enemies.update(self.level)
+
+        # 6. player vs enemies
+        px, py = self.player.x, self.player.y
+        for e in self.enemies.enemies:
+            ex, ey = e.screen_pos(self.cam)
+            if abs(ex - px) < 14 and abs(ey - py) < 22:
+                if e.can_collect():
+                    e.state = e.COLLECTED
+                    self.state.score += C.ENEMY_COLLECT_SCORE
+                    self.particles.collect(ex, ey)
+                    self.audio.play_sfx('pickup3')
+                    for g in self.enemies.groups:
+                        if g.get('enemy') is e:
+                            g['collected'] += 1
+                            g['done'] = True
+                elif e.is_lethal():
+                    self._die()
+                    return
+
+        # 7. round clear (ROM 0x071D)
+        if self.enemies.round_clear():
+            self.mode = 'clearing'
+            self.timer = 0
+            self.audio.play_sfx('round_clear')
+            return
+
+        # 8. timer
+        self.hud.tick()
+        if self.hud.time_up():
+            self.mode = 'timeup'
+            self.timer = 0
+            self.audio.play_sfx('hurt')
+
+    def _die(self):
+        if self.player.hurt():
+            self.mode = 'dying'
+            self.particles.pop(self.player.x, self.player.y)
+            self.audio.play_sfx('death')
+            self.particles.shake = 6
+
+    # ---------------------------------------------------------------- draw
+    def draw(self, surf):
+        bg, spr = self.pal
+        ox, oy = self.particles.offset
+        # the world blits at -cam with horizontal wrap (torus)
+        # torus blit: the 256x192 playfield wraps on both axes
+        x0 = -int(self.cam) % C.MAP_W_PX
+        y0 = -C.VSCROLL_Y + oy
+        for dx in (0, -C.MAP_W_PX):
+            for dy in (0, C.MAP_H_PX):
+                surf.blit(self.level_surface, (x0 + dx + ox, y0 + dy))
+        # entities & player
+        self.enemies.draw(surf, self.cam, spr)
+        if self.mode != 'dying' or self.player.state == self.player.STATE_FLOAT:
+            self.player.draw(surf, spr)
+        self.bullets.draw(surf, spr)
+        self.particles.draw(surf)
+        # HUD + TIME bar
+        self.hud.draw(surf, self.pal)
+        self.hud.draw_time(surf, spr)

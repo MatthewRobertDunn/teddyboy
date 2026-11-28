@@ -1,0 +1,166 @@
+"""Teddy Boy - Modern Edition. Every tunable number in one place.
+
+Sources are cited per constant:
+  ROM 0x....   = byte/word at that address in "Teddy Boy (USA, Europe).sms"
+  MEASURED     = derived from per-frame emulator dumps (/workspace/front2)
+  SEEDED       = reverse-engineering agent's static analysis, unverified at
+                 runtime; safe to tune (the rest of the engine reads only
+                 these names, so a value can be swapped without touching code).
+"""
+
+# --------------------------------------------------------------- screen / map
+NATIVE_W, NATIVE_H = 256, 192            # SMS mode 4 active area
+MAP_COLS, MAP_ROWS = 32, 24              # playfield tiles (torus, both axes)
+TILE = 8                                 # px per tile
+MAP_W_PX = MAP_COLS * TILE               # 256
+MAP_H_PX = MAP_ROWS * TILE               # 192
+# MEASURED: the ROM scrolls the playfield 16 px up (RAM 0xC023 / VDP reg 9 = 16
+# during play) so the nametable's HUD rows 0-1 are hidden and the visible
+# window is map rows 2..25.  All map<->screen Y conversion in this engine goes
+# through VSCROLL_Y.
+VSCROLL_Y = 16
+
+# ------------------------------------------------------------------- camera
+# MEASURED (e_walk_r / v1 runs, RAM 0xC024): camera advances +2,+1,+1,+1 px
+# over 4 frames = 1.25 px/frame. It is a 4.4 fixed point accumulator driven
+# by HORIZ_SPEED (ROM 0x2FC2 = 0x10 = 1.0 in that 4.4 notation, snapped with
+# the `cp 0x20` window) but the observable behaviour is the period-4 pattern.
+WALK_SPEED_NUM, WALK_SPEED_DEN = 5, 4    # MEASURED 5 px / 4 frames
+WALK_FRACTION = [2, 1, 1, 1]             # MEASURED per-frame px deltas
+PLAYER_SCREEN_X = 120                    # MEASURED SAT slot 7..12 X = 120/128
+PLAYER_W = 16                            # 2 sprite columns
+PLAYER_H = 24                            # 3 sprite rows
+# MEASURED: the ROM's collision box is 2 px taller than the sprite - the
+# player rests at Y = platform_top - 26 (86 on the spawn platform whose top
+# is at screen y=112), not 24.  Kept separate so it can be tuned.
+PLAYER_COLLISION_H = 26
+# MEASURED (e_walk_r / v1 runs): walking right stops dead at camera = 109 and
+# walking left at camera = 51 (round 1).  With screen X locked at 120 that puts
+# the leading collision edge at x+11 => the hit box is 12 px wide, not the
+# full 16 px sprite.
+PLAYER_COLLISION_W = 11
+
+# ------------------------------------------------------------------ gravity
+# ROM 0x2FFE = 0x08, ROM 0x3000 = 0xE0, ROM 0x2FC8 writes vertical velocity.
+# The 4.4 fixed point values: 0x08 = 0.5 px/frame^2, cap 0xE0 = 14 px/frame.
+GRAVITY_4_4 = 0x08                       # ROM 0x2FFE
+TERMINAL_VELOCITY_4_4 = 0xE0             # ROM 0x3000
+GRAVITY = GRAVITY_4_4 / 16.0             # 0.5 px/frame^2 (float form, engine
+                                         # uses ints where possible)
+TERMINAL_VELOCITY = TERMINAL_VELOCITY_4_4 / 16.0
+
+# ------------------------------------------------------------------ jump
+# ROM 0x1A05 writes C214=0xFD, ROM 0x1A01 writes C215=0x20  ->  0xFD20
+# signed 8.8 fixed point = -736/256 = -2.875 px/frame upward (init velocity).
+JUMP_VELOCITY = -736 / 256.0             # ROM 0x1A05/0x1A01: 0xFD20
+# ROM 0x1A32-0x1A3E adds 0x0020 to the velocity each frame.
+JUMP_GRAVITY = 0x20 / 256.0              # ROM 0x1A32-0x1A3E: +0.125 px/frame^2
+# ROM 0x1A20-0x1A2B: held C002 fall-clamp high byte B: default 5, Up (bit0) 4,
+# Down (bit1) 6.
+FALL_CLAMP_DEFAULT = 5                   # ROM 0x1A20-0x1A2B
+FALL_CLAMP_UP = 4                        # ROM 0x1A20-0x1A2B (Up = slow fall)
+FALL_CLAMP_DOWN = 6                      # ROM 0x1A20-0x1A2B (Down = fast fall)
+# ROM 0x183A: state 9 = jump/airborne; ROM 0x1AA2: landing selects state 8.
+PLAYER_STATE_GROUNDED = 8                # ROM 0x1AA2 / grounded
+PLAYER_STATE_JUMP = 9                    # ROM 0x183A / airborne (no double jump)
+# ROM 0x1787-0x178C: grounded check C20B == 0x56 (86 screen px).
+JUMP_GROUNDED_Y = 0x56                   # ROM 0x1787-0x178C
+# Pit death: ROM 0x053D kills the player when its Y goes below 10 after wrap.
+PIT_DEATH_Y = 10                         # ROM 0x053D (see decomp SUMMARY)
+
+# ------------------------------------------------------- death float animation
+# MEASURED (idle2 f747-f924, v1 f741-f920): Y -= 1,1,0 repeating = 0.625 px/f.
+DEATH_FLOAT_NUM, DEATH_FLOAT_DEN = 5, 8  # MEASURED 5 px / 8 frames
+DEATH_HIDDEN_FRAMES = 30                 # MEASURED: state 0xC026 0 for ~30f
+                                         # before the float starts
+DEATH_FLOAT_FRAMES = 180                 # MEASURED: float runs ~137f to Y=0,
+                                         # then off-screen at ~f924 (~180f)
+ROUND_CARD_FRAMES = 130                  # MEASURED: card visible ~130 frames
+
+# ------------------------------------------------------------------- bullets
+# MEASURED (j_early f460): slot 13 pattern 0x02, dx = -5 px/frame, 24 frames.
+BULLET_SPEED = 5                         # MEASURED 5 px/frame
+BULLET_LIFE = 24                         # MEASURED 24 frames (~120 px)
+BULLET_PATTERN = 0x02                    # MEASURED sprite pattern 2
+BULLET_SIZE = 8
+
+# ----------------------------------------------------------------- timer bar
+# MEASURED: 7 sprites, Y=176, X=104..152, patterns 5..11, rightmost cell
+# shrinks 1 px per ~120 frames.  Full bar 56 px  =>  128 s per round.
+TIMER_CELLS = 7
+TIMER_Y = 176
+TIMER_X = 104
+TIMER_PATTERNS = list(range(5, 12))
+TIMER_FRAMES_PER_PX = 120                # MEASURED d_idle f660-f1080
+TIMER_START_UNITS = 0x32                 # ROM 0x1E90: RAM 0xC030 starts at 50
+
+# ------------------------------------------------------------- player animation
+ANIM_CYCLE = 4                           # ROM 0x306A (0xC071 ticks 0..3)
+WALK_ANIM_INTERVAL = 4                   # MEASURED: walk pose alternates every
+                                         # 4 frames while the scroll advances
+IDLE_ANIM_INTERVAL = 8                   # MEASURED: idle pose swaps ~8 frames
+
+# Player sprite pattern blocks (MEASURED from SAT slots 7-12, 2x3 of 8x8).
+# Order: top-left, top-right, mid-left, mid-right, low-left, low-right.
+PLAYER_PATTERNS_IDLE_A = (33, 35, 37, 39, 41, 43)
+PLAYER_PATTERNS_IDLE_B = (21, 23, 25, 27, 29, 31)
+PLAYER_PATTERNS_WALK_A = (24, 22, 28, 26, 32, 30)
+PLAYER_PATTERNS_WALK_B = (36, 34, 40, 38, 44, 42)
+PLAYER_PATTERNS_FLOAT_A = (21, 22, 23, 24, 25, 26)
+PLAYER_PATTERNS_FLOAT_B = (27, 28, 29, 30, 31, 32)
+PLAYER_PATTERNS_FLOAT_C = (33, 34, 35, 36, 37, 38)
+# Enemy blocks (MEASURED from SAT slots 13+/51+ in d_play, 2x3 of 8x8, same
+# TL,TR,ML,MR,LL,LR order as the player).  Walk frame B is the player's walk
+# frame A shifted by +0x2F (24,22,28,26,32,30 -> 71,69,75,73,79,77); walk
+# frame A is the player's walk frame B shifted by +0x17
+# (36,34,40,38,44,42 -> 59,57,63,61,67,65).  Both orders were read straight
+# off the sprite attribute table (d_play/f00618 = frame A, f00628 = frame B)
+# and are pixel-identical to the emulator VRAM.
+ENEMY_PATTERN_OFFSET = 0x2F
+ENEMY_WALK_A = (59, 57, 63, 61, 67, 65)
+ENEMY_WALK_B = (71, 69, 75, 73, 79, 77)
+
+# ------------------------------------------------------------------- enemies
+# SEEDED until the behaviour table lands: patrol AI values. Every one of these
+# is also flagged in enemy.py so a future table can replace it wholesale.
+ENEMY_SPEED_4_4 = 0x10                   # SEEDED (same 4.4 fixed point as walk)
+ENEMY_SPEED = ENEMY_SPEED_4_4 / 16.0     # 1.0 px/frame
+ENEMY_FALL_SPEED_4_4 = 0x50              # SEEDED from decomp 0x1BB2 (0x0500)
+ENEMY_TURN_ON_WALL = True                # SEEDED (wall bounce, bit 1 flags)
+ENEMY_SHRINK_FRAMES = 16                 # SEEDED: shrink animation length
+ENEMY_COLLECT_SCORE = 100                # SEEDED (points per collected enemy)
+ENEMY_SHOOT_SCORE = 50                   # SEEDED (points per shrinking hit)
+ENEMY_PATROL = 'platform'                # 'platform' | 'bounce' | 'vertical'
+
+# Entity type -> behaviour class (SEEDED approximation of the spawn table).
+# types 0-6 place a 3x3 BG block (ROM 0x529D+9i) and hatch walkers,
+# types 7-15 are direct sprite enemies (all hatch as 'walk' variants).
+ENTITY_TYPES_BG_BLOCKS = range(0, 7)
+ENTITY_TYPES_SPRITE = range(7, 16)
+
+# --------------------------------------------------------------------- tiles
+TILE_SOLID_MIN, TILE_SOLID_MAX = 0x80, 0x83   # ROM 0x2FDB/0x3078/0x3095
+TILE_BRICK = 0x83                             # breakable brick tile
+BRICK_HITS_TO_BREAK = 3                       # decomp 0x1BB2 (3 hits per tile)
+TILE_BLANK_MAP_BYTE = 0x00
+NAMETABLE_TILE_BASE = 0x100                   # tile = map_byte | 0x100
+
+# ------------------------------------------------------------------- scoring
+# SEEDED (points table at ROM 0x355C could not be attributed per event yet;
+# the values below are a reasonable arcade-style spread, all in one place).
+SCORE_EXTRA_LIFE_CARRY = 4               # decomp: BCD carry >= 4 -> extra life
+SCORE_EXTRA_LIFE_AT = 20000              # classic arcade-style thresholds
+
+# -------------------------------------------------------------------- rounds
+LIVES_START = 3                          # MEASURED: REMAIN icons = 3 teddies
+ROUNDS_PER_LEVEL_CYCLE = 50              # decomp: round > 50 wraps to 1..50
+ROUNDS_MAX = 101                         # level_data.json holds rounds 1..101
+BONUS_SCREEN_EVERY = 4                   # decomp 0x32B8: every 4th round
+
+# ---------------------------------------------------------------------- flow
+TITLE_ATTRACT_DELAY = 600                # frames before the demo starts
+CARD_DURATION = ROUND_CARD_FRAMES
+
+# --------------------------------------------------------------- presentation
+DEFAULT_SCALE = 4
+FPS = 60

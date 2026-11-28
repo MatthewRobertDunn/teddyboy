@@ -1,0 +1,81 @@
+# Teddy Boy — Modern Edition (design spec)
+
+A faithful, reverse-engineered reimplementation of Sega's 1985 Master System game
+"Teddy Boy" (port of the arcade "Teddy Boy Blues"), written in Python on SDL2
+(pygame-ce). Original 256x192 pixel art and gameplay, modern presentation.
+
+## Source of truth
+- ROM analysed: /workspace/uploads/Teddy Boy (USA, Europe).sms
+- Analysis outputs: /workspace/analysis/ (rom_layout.md, level_data.json,
+  ram_map.json, mechanics.md, tables.json), /workspace/assets/ (atlas + assets.py),
+  /workspace/audio/ (psg.py, player.py, music.json)
+- Emulator oracle: /workspace/gs (Gearsystem libretro core) + /workspace/front2
+  for frame-accurate reference captures.
+
+## Tech
+- Python 3.13, pygame-ce 2.5.8 (SDL 2.32). No other hard deps (numpy ok).
+- Fixed 60 Hz timestep, decoupled render. Internal framebuffer 256x192, drawn to a
+  scaled window (default 4x = 1024x768) with nearest-neighbour integer scaling.
+- All game logic in pixel units of the original; no floats drift.
+
+## Project layout
+    teddyboy/
+      main.py            entry point, window, main loop, scene manager
+      config.py          constants: scale, colors, paths, options
+      input.py           keyboard + gamepad mapping (SMS pad: dpad, A=jump, B=fire, Start)
+      scenes/
+        __init__.py
+        title.py         attract/title screen, 1P/2P select, high score
+        intro.py         "ROUND n / REMAIN / PLAYER 1 GAME START" card
+        play.py          gameplay scene (level, player, enemies, projectiles, HUD)
+        bonus.py         round-clear tally (time/pts/special/perfect bonus)
+        gameover.py      game over + hi-score entry if applicable
+      game/
+        level.py         level load from assets/level_data.json, tile collision grid
+        player.py        physics + state machine + shooting
+        enemy.py         enemy types, AI, spawn/despawn
+        projectile.py    bullets
+        hud.py           TOP / 1UP / 2UP / ROUND / REMAIN / TIME
+        particles.py     modern juice: landing dust, muzzle flash, pop, shake
+        audio.py         thin wrapper over audio/player.py (songs + sfx), mute
+      assets/            copied from /workspace/assets (atlas pngs + json + assets.py)
+      tools/
+        replay.py        headless runner: SDL_VIDEODRIVER=dummy, scripted input,
+                         dumps frames to compare against emulator reference
+    README.md
+    requirements.txt
+    run.sh
+
+## Faithfulness requirements (from /workspace/analysis/mechanics.md)
+- Player: walk speed, acceleration, jump velocity/gravity/airtime, fall cap,
+  tile collision rules, 8px grid, one-way platforms if any — use the measured
+  constants verbatim.
+- Enemies: types, spawn points/timers, patrol behaviour, shrink-on-hit states,
+  collectible state, respawn rules.
+- Projectiles: speed, range, cooldown, what they hit.
+- Scoring: exact point values, HUD updates, extra life threshold if any.
+- Round flow: title -> intro card (needs a press) -> play -> clear condition ->
+  bonus tally -> next round; death -> lose life -> respawn or game over -> title.
+- Level data: all rounds from level_data.json, identical tile layouts and
+  entity placement. Palette per round from assets.
+- Sprites/tiles: use the ripped atlas; animation frame order and cadence from
+  assets/animations.json.
+
+## Modern presentation (the "modern version" part)
+- Integer-scaled crisp pixels, optional scanline/CRT shader toggle, fullscreen.
+- Widescreen: 4:3 playfield centred with a decorative animated border.
+- 60 fps smooth animation, particle effects (dust, sparks, screen shake).
+- Gamepad support (SDL_Joystick via pygame), remappable keys, pause (P/Esc).
+- Persistent high score (JSON in user dir), options menu, mute (M).
+- Chiptune music + SFX via the extracted PSG data (audio/player.py).
+- No network, no telemetry.
+
+## Verification
+- tools/replay.py must reproduce the emulator's behaviour for a fixed input
+  script: compare rendered frames against /workspace/d_* reference frames
+  (allow small diffs from particles; compare tilemap + sprite positions).
+- A headless smoke test must run the title -> intro -> play flow without error.
+
+## Deliverable
+- Zip of the teddyboy/ directory (self-contained, assets included), sent to the
+  user, plus README with controls and how to run.

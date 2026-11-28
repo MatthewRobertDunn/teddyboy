@@ -1,0 +1,279 @@
+"""Asset loading for Teddy Boy - Modern Edition.
+
+Everything comes from the extracted asset pack in ``teddyboy/assets/`` (built by
+``tools/build_assets.py`` from the reverse-engineering agents' output).
+
+IMPORTANT (VDP setup of this ROM): R4=0xFF -> background pattern base 0x2000,
+R6=0xFB (bit2 clear) -> sprite pattern base 0x0000.  The extracted atlases are
+named the "wrong" way round:
+
+  assets/bg_patterns.json        VRAM 0x2000..  = *background* art, indexed by
+                                 nametable tile number 256..511 (tile = map_byte
+                                 | 0x100, font = 256+ord(c), logo 352-380,
+                                 dice 388-402, platform bricks 384-387)
+  assets/bg_patterns_0x3000.json more background art (same tile numbers)
+  assets/sprite_patterns.json    VRAM 0x0000.. = *sprite* patterns 0..97
+                                 (player 21-44, enemies 56-79, timer bar 5-11,
+                                 bullet 2)
+
+All tile/sprite surfaces are built from the raw 4bpp rows in the JSON so that
+any palette can be applied at load time; they are cached per palette.
+"""
+import json
+import os
+
+import pygame
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(os.path.dirname(HERE), 'assets')
+
+TILE = 8
+pygame = __import__('pygame')
+
+# --------------------------------------------------------------- file loading
+_cache = {}
+_levels = None
+_rom = None
+_palettes = None
+
+
+def _json(name):
+    if name not in _cache:
+        with open(os.path.join(ASSETS, name)) as f:
+            _cache[name] = json.load(f)
+    return _cache[name]
+
+
+def levels():
+    """101 rounds: {index, backdrop_color, entities[], rows[24][32]}"""
+    global _levels
+    if _levels is None:
+        _levels = _json('levels.json')
+    return _levels
+
+
+def rom_data():
+    global _rom
+    if _rom is None:
+        _rom = _json('rom_data.json')
+    return _rom
+
+
+def palettes_data():
+    global _palettes
+    if _palettes is None:
+        _palettes = _json('palettes.json')
+    return _palettes
+
+
+# ------------------------------------------------------------------- palettes
+def palette_rgb(cram_bytes):
+    """16 CRAM entries -> 16 (r,g,b) tuples, exactly like the SMS DAC."""
+    out = []
+    for v in cram_bytes:
+        out.append((((v & 3) * 85) >> 3 << 3,
+                    (((v >> 2) & 3) * 85) >> 2 << 2,
+                    (((v >> 4) & 3) * 85) >> 3 << 3))
+    return out
+
+
+def gameplay_palette(backdrop=None):
+    """(bg 16 rgb, sprite 16 rgb) for the play screen.
+
+    The ROM writes CRAM[0] (backdrop) per round from 0x0FC4+round on top of the
+    base CRAM loaded at init (0x0EDD).
+    """
+    cram = list(rom_data()['base_cram'])
+    if backdrop is not None:
+        cram[0] = backdrop & 0x3F
+        cram[16] = backdrop & 0x3F
+    rgb = palette_rgb(cram)
+    return rgb[:16], rgb[16:]
+
+
+def state_palette(name):
+    """Named CRAM state from the asset pack (title/round_intro/...)."""
+    for st in palettes_data()['states']:
+        if st.get('name') == name:
+            hx = st.get('cram_hex') or st.get('cram_bytes')
+            if isinstance(hx, str):
+                cram = [int(hx[i * 2:i * 2 + 2], 16) for i in range(32)]
+            else:
+                cram = hx
+            rgb = palette_rgb(cram)
+            return rgb[:16], rgb[16:]
+    raise KeyError(name)
+
+
+# ------------------------------------------------------------- tile surfaces
+def _surface(rows, pal, transparent_first=False):
+    """rows: 8 strings of 8 hex digits (4bpp indices) -> 8x8 Surface."""
+    s = pygame.Surface((TILE, TILE),
+                       pygame.SRCALPHA if transparent_first else 0)
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            i = int(ch, 16)
+            if transparent_first and i == 0:
+                continue
+            s.set_at((x, y), pal[i])
+    return s
+
+
+_bg_cache = {}
+_spr_cache = {}
+_glyph_cache = {}
+_bg_index = None          # vram tile number -> (json name, index)
+_spr_index = None         # vram pattern number -> atlas index
+
+# sprite_patterns.json is *almost* vram-ordered (atlas index k usually holds
+# VRAM pattern k-1) but a few patterns were re-extracted twice: the first copy
+# is garbage, the second is the real art.  Verified pixel-exact against the
+# emulator VRAM (d_play/f00618): for these vram numbers the second copy is the
+# one that matches the SMS VDP.  (The 24 junk entries at atlas indices 74-97
+# duplicate vram 21-38/63/76 and are wrong; first-copy-wins ignores them.)
+_SPR_DUPLICATE_FIX = {24: 26, 36: 39, 61: 54, 75: 69, 76: 70}
+
+
+def _build_spr_index():
+    """Map VRAM sprite-pattern numbers onto sprite_patterns.json indices."""
+    global _spr_index
+    _spr_index = {}
+    d = _json('sprite_patterns.json')
+    for k in sorted(d['tiles'], key=lambda s: int(s)):
+        t = d['tiles'][k]
+        vn = t.get('vram_tile_number')
+        if vn is None:
+            vn = int(k)
+        _spr_index.setdefault(vn, int(k))       # first copy wins
+    _spr_index.update(_SPR_DUPLICATE_FIX)
+
+
+def _build_bg_index():
+    """Map nametable tile numbers (256..511) onto the two BG atlas files.
+
+    bg_patterns.json holds VRAM 0x2000.. (tiles 256-383) and
+    bg_patterns_0x3000.json holds VRAM 0x3000.. (tiles 384-447: platform
+    bricks 384-387, dice faces 388-402, spares).
+    """
+    global _bg_index
+    _bg_index = {}
+    for fname in ('bg_patterns.json', 'bg_patterns_0x3000.json'):
+        d = _json(fname)
+        for idx, t in d['tiles'].items():
+            vn = t.get('vram_tile_number')
+            if vn is None:
+                vn = 256 + int(idx) if fname == 'bg_patterns.json' \
+                    else 384 + int(idx)
+            # the 0x3000 atlas wins for tiles >= 384 (dice/platform art)
+            if vn not in _bg_index or fname.endswith('0x3000.json'):
+                _bg_index[vn] = (fname, int(idx))
+
+
+def bg_tile(tile_number, bg_pal):
+    """Background art for a nametable tile number (256..511)."""
+    key = (tile_number, tuple(bg_pal))
+    if key not in _bg_cache:
+        if _bg_index is None:
+            _build_bg_index()
+        hit = _bg_index.get(tile_number)
+        if hit is None:                     # unknown tile -> backdrop colour
+            s = pygame.Surface((TILE, TILE))
+            s.fill(bg_pal[0])
+            _bg_cache[key] = s
+        else:
+            fname, idx = hit
+            d = _json(fname)['tiles'][str(idx)]
+            _bg_cache[key] = _surface(d['pixels'], bg_pal)
+    return _bg_cache[key]
+
+
+def sprite_pattern(pattern, spr_pal):
+    """Sprite-pattern tile (VRAM pattern number 0..97) as an 8x8 RGBA surface.
+
+    ``pattern`` is the VRAM pattern number (the number that appears in the
+    sprite attribute table: player 21-44, enemies 56-79, timer 5-11, bullet
+    2), NOT an index into sprite_patterns.json - the atlas is not ordered by
+    vram_tile_number (atlas index 68 holds VRAM pattern 75, index 3 holds
+    pattern 2, ...).  Everything is resolved through ``_spr_index``.
+    """
+    key = (pattern, tuple(spr_pal))
+    if key not in _spr_cache:
+        if _spr_index is None:
+            _build_spr_index()
+        idx = _spr_index.get(pattern)
+        d = None if idx is None else \
+            _json('sprite_patterns.json')['tiles'].get(str(idx))
+        if d is None:
+            s = pygame.Surface((TILE, TILE), pygame.SRCALPHA)
+        else:
+            s = _surface(d['pixels'], spr_pal, transparent_first=True)
+        _spr_cache[key] = s
+    return _spr_cache[key]
+
+
+def glyph(ch, pal):
+    """8x8 font glyph (tile = 256 + ord(c))."""
+    key = (ch, tuple(pal))
+    if key not in _glyph_cache:
+        g = _json('glyphs.json')['glyphs'].get(ch)
+        if g is None:
+            s = pygame.Surface((TILE, TILE), pygame.SRCALPHA)
+        else:
+            s = _surface(g['pixels'], pal, transparent_first=True)
+        _glyph_cache[key] = s
+    return _glyph_cache[key]
+
+
+_png_cache = {}
+SPRITES_DIR = os.path.join(ASSETS, 'sprites')
+
+
+def extracted(name):
+    """Pixel-perfect sprite block extracted from the emulator frames
+    (assets/sprites/<name>.png, 16x24 RGBA, cached)."""
+    if name not in _png_cache:
+        path = os.path.join(SPRITES_DIR, name + '.png')
+        surf = None
+        try:
+            surf = pygame.image.load(path)          # PNG keeps its alpha
+            try:
+                surf = surf.convert_alpha()         # only valid with a display
+            except Exception:
+                pass
+        except Exception:
+            surf = None
+        if surf is None:
+            surf = pygame.Surface((16, 24), pygame.SRCALPHA)
+        _png_cache[name] = surf
+    return _png_cache[name]
+
+
+def text(surf, s, x, y, pal, spacing=8):
+    """Blit a string of glyphs (SMS font, tile = 256+ord)."""
+    for i, ch in enumerate(s):
+        surf.blit(glyph(ch, pal), (x + i * spacing, y))
+
+
+# ------------------------------------------------------------ composed blocks
+def sprite_block(patterns, spr_pal, flip=False):
+    """2 columns x 3 rows of 8x8 sprite patterns -> 16x24 RGBA Surface.
+
+    ``patterns`` = (top-left, top-right, mid-left, mid-right, low-left,
+    low-right) as measured in the sprite attribute table.
+    """
+    key = (patterns, tuple(spr_pal), flip)
+    c = _spr_cache.setdefault(('block',), {})
+    if key not in c:
+        s = pygame.Surface((16, 24), pygame.SRCALPHA)
+        for i, p in enumerate(patterns):
+            t = sprite_pattern(p, spr_pal)
+            if flip:
+                # mirroring a 2-wide sprite must also SWAP the columns, else
+                # each half stays in place and the figure splits in two
+                t = pygame.transform.flip(t, True, False)
+                col = 1 - (i % 2)
+            else:
+                col = i % 2
+            s.blit(t, (col * 8, (i // 2) * 8))
+        c[key] = s
+    return c[key]
