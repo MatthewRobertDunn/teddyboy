@@ -6,9 +6,10 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
 
 ## Source of truth
 - ROM analysed: /workspace/uploads/Teddy Boy (USA, Europe).sms
-- Analysis outputs: /workspace/analysis/ (rom_layout.md, level_data.json,
-  ram_map.json, mechanics.md, tables.json), /workspace/assets/ (atlas + assets.py),
-  /workspace/audio/ (psg.py, player.py, music.json)
+- Analysis outputs: /workspace/analysis/ (rom_layout.md, ram_map.json,
+  mechanics.md, tables.json; the extracted level data is levels.json),
+  /workspace/assets/ (the pattern/glyph atlas JSON), /workspace/audio/
+  (psg.py, player.py, music.json)
 - Emulator oracle: /workspace/gs (Gearsystem libretro core) + /workspace/front2
   for frame-accurate reference captures.
 
@@ -29,16 +30,19 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
     teddyboy/
       main.py            entry point, window, main loop, scene manager
       config.py          constants: scale, colors, paths, options
-      input.py           keyboard + gamepad mapping (SMS pad: dpad, button1=JUMP, button2=SHOOT, Start)
+      input.py           keyboard + gamepad mapping (SMS pad: dpad, button 1 = JUMP
+                         = engine input 'a', button 2 = SHOOT = engine input 'b',
+                         Start)
       scenes/
-        __init__.py
-        title.py         attract/title screen, 1P/2P select, high score
+        __init__.py      Scene base + GameState (score/lives via game/scoring.Score)
+        title.py         attract/title screen (renders the demo player), 1P/2P, hi-score
         intro.py         "ROUND n / REMAIN / PLAYER 1 GAME START" card
         play.py          gameplay scene (level, player, enemies, projectiles, HUD)
         bonus.py         round-clear tally (time/pts/special/perfect bonus)
         gameover.py      game over + hi-score entry if applicable
       game/
-        level.py         level load from assets/level_data.json, tile collision grid
+        level.py         level load from assets/levels.json (101 rounds), tile
+                         collision grid
         player.py        physics + state machine + jump (8.8 fixed-point
                          velocity accumulator driving vscroll) + shooting
         enemy.py         enemy types, AI, spawn/despawn
@@ -46,10 +50,17 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
         hud.py           TOP / 1UP / 2UP / ROUND / REMAIN / TIME
         particles.py     modern juice: landing dust, muzzle flash, pop, shake
         audio.py         thin wrapper over audio/player.py (songs + sfx), mute
-      assets/            copied from /workspace/assets (atlas pngs + json + assets.py)
+      assets/            the extracted asset pack copied from /workspace/assets
+                         (bg_patterns*.json, sprite_patterns.json, glyphs.json,
+                         levels.json, rom_data.json, palettes.json, sprites/);
+                         there is no assets.py - game/atlas.py loads the JSON
+                         directly.  The pack was produced by the analysis agents
+                         (no in-repo build script; tools/build_assets.py does not
+                         exist in this repo).
       tools/
-        replay.py        headless runner: SDL_VIDEODRIVER=dummy, scripted input,
-                         dumps frames to compare against emulator reference
+        replay.py        headless runner (argparse): SDL_VIDEODRIVER=dummy,
+                         scripted input, dumps frames + trace.json to compare
+                         against the emulator reference (compare_emu.py)
     README.md
     requirements.txt
     run.sh
@@ -64,10 +75,13 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
 - Scoring: exact point values, HUD updates, extra life threshold if any.
 - Round flow: title -> intro card (needs a press) -> play -> clear condition ->
   bonus tally -> next round; death -> lose life -> respawn or game over -> title.
-- Level data: all rounds from level_data.json, identical tile layouts and
-  entity placement. Palette per round from assets.
-- Sprites/tiles: use the ripped atlas; animation frame order and cadence from
-  assets/animations.json.
+- Level data: all rounds from assets/levels.json, identical tile layouts and
+  entity placement. Palette per round from assets/palettes.json + the
+  per-round backdrop byte in assets/rom_data.json.
+- Sprites/tiles: use the ripped atlas (assets/*.json via game/atlas.py);
+  animation frame order and cadence are the measured pattern blocks in
+  game/constants.py (PLAYER_PATTERNS_*/ENEMY_WALK_*, ANIM intervals) -
+  there is no assets/animations.json.
 
 ## Modern presentation (the "modern version" part)
 - Integer-scaled crisp pixels, optional scanline/CRT shader toggle, fullscreen.

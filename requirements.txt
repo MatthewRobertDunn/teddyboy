@@ -1,2 +1,12 @@
-pygame-ce>=2.5.8
-numpy>=1.26        # audio/psg.py (SN76489) - optional, audio silently no-ops without it
+# Teddy Boy - Modern Edition dependencies.
+# The project is developed and verified against pygame-ce 2.5.8 (SDL 2.32);
+# pin it exactly so the headless replay/verification numbers stay reproducible.
+pygame-ce==2.5.8
+
+# OPTIONAL: numpy is only needed by the pure-Python SN76489 PSG renderer
+# (audio/psg.py + audio/player.py).  Without it the game runs fully silent:
+# game/audio.py catches the ImportError and degrades to a no-op
+# ("audio: PSG player unavailable"), so do NOT install it if you only want
+# to play headless / without sound.  Install with:
+#   pip install "numpy>=1.26"
+# numpy>=1.26

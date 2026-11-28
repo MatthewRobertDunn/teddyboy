@@ -53,6 +53,25 @@ python3 tools/compare_emu.py /tmp/out/trace.json /path/to/emulator_dumps 1
 | Fullscreen | F11 | — |
 | Scale −/+ | − / + | — |
 
+## Audio
+
+All music and SFX are rendered from the ROM's own PSG data and shipped as
+OGG files (`assets/audio/`); the engine only plays files — there is no
+synth/fallback path.  Mixer: `pygame.mixer.init(44100, -16, 2)`; songs play
+via `mixer.music` (title/gameplay loop seamlessly, loop points measured from
+the ROM's driver: in-game theme 1024 frames = 17.09 s, round-clear jingle
+768 frames = 12.82 s, title theme 488-frame one-shot that the game
+re-triggers), SFX via cached `mixer.Sound`s.  `M` still mutes.
+
+* Title screen → title theme (ROM code 0x95); round intro → round-start
+  jingle 0x89 (a different 2-note slide per round, 12 variants shipped) +
+  0x8B tick + 0x8D chord; gameplay → in-game theme 0x81 + pickup/kill/death
+  SFX; round clear / bonus → 0x92; game over → 0x93.  Full
+  scene → code → file table: `audio/FIX_NOTES.md`, machine-readable map:
+  `assets/audio/audio_map.json`.  Verify headlessly with
+  `SDL_AUDIODRIVER=dummy python3 tools/verify_audio.py` (band test +
+  playback of all 34 files).
+
 * **Jump** — SMS Button 1 (Z/Space/gamepad B) while grounded: state 8→9,
   velocity 0xFD20 = −2.875 px/f, gravity +0.125 px/f², apex 39 px at ~23 f
   with the measured 8-frame apex hang, airtime 48 f, landing back to state 8.
@@ -105,21 +124,33 @@ measurement from per-frame emulator dumps).  Highlights:
 * **Gravity** 0x08 (4.4 fixed = 0.5 px/f²) and terminal velocity 0xE0
   (14 px/f) from ROM 0x2FFE/0x3000; falling off the bottom wraps (torus) and
   `Y < 10` is a pit death (ROM 0x053D).
-* **Bricks break after 3 hits** (ROM 0x1BB2, hit counter at map_ptr+0x400);
-  0x80–0x82 are unbreakable walls, 0x83 is the brick.
-* **Bullets**: button A fires in the facing direction, 5 px/frame, 24-frame
-  life, 8×8 pattern 2 (measured, SAT slot 13).
+* **Breakable tiles**: a bullet that reaches a solid map tile dies
+  (ROM 0x1BB2, entity type 0x0D, SFX 0x87) and wears the tile down — the ROM
+  counts hits per tile at map_ptr+0x400 (0x80–0x82 wall blocks) and after
+  **3 hits** the tile becomes its broken byte 0x06 (nametable 0x106, SFX
+  0x8E; measured in `d_play` f00597/635/726 and a fresh `front2` capture).
+  This engine also lets the 0x83 platform bricks break (superset of the ROM,
+  which excludes 0x83 at ROM 0x1C1E); dice/entity-block bytes
+  (`Level.block_bytes`) stay solid and unbreakable.
+* **Bullets**: button 2 (input `b`, X) fires in the facing direction,
+  5 px/frame, 24-frame life, 8×8 pattern 2 (measured, SAT slot 13); the
+  bullet's map cell is baked at the fire frame like the ROM
+  (entity y = 0x62 + vscroll).
 * **Death**: enemy contact → state 0xC026 3 → 0 (hidden ~30 f) → 1 (float up,
   −1,−1,0 repeating = 0.625 px/frame).
 * **Timer bar**: 7 sprites at Y=176, X=104..152, patterns 5–11, the rightmost
-  cell shrinks 1 px per ~120 frames ⇒ ~128 s per round; coarse unit counter
-  starts at 0x32 (ROM 0x1E90).
-* **Level data**: all 101 rounds from `analysis/level_data.json` (identical
+  cell shrinks 1 px per 128 frames (ROM divider 0xC037 = 0x80, measured
+  frame-exact in the dice sessions) ⇒ 56 px × 128 f = ~120 s per round; the
+  coarse 0xC030 unit counter starts at 0x32 (ROM 0x1E90) and feeds the bonus
+  tally.
+* **Level data**: all 101 rounds from `assets/levels.json` (identical
   tile layouts and entity placement), solidity = `map_byte & 0x80`
   (0x80–0x83), tile = `map_byte | 0x100`, entity 3×3 blocks from ROM 0x529D.
 * **Round flow**: title → attract demo (ROM 0x403C input script, 294 recorded
-  pairs) → round card → play → round advance (round > 50 wraps to 1–50 with a
-  different backdrop byte) → bonus tally every 4th round → continue/game over.
+  pairs, rendered on the title screen) → round card (REMAIN shows the reserve
+  lives, the icon row the total) → play → round advance (round > 50 wraps to
+  1–50 with a different backdrop byte) → bonus tally every 4th round with the
+  points scored → continue/game over.
 * **Palettes**: the ROM's base CRAM (0x0EDD) with the per-round backdrop byte
   (0x0FC4+round) written into CRAM[0], exactly as the game does.
 * **Win condition** (ROM 0x071D): every enemy-spawn group's collected count
@@ -133,9 +164,12 @@ measurement from per-frame emulator dumps).  Highlights:
   hatch delays and the shrink animation length are SEEDED in
   `game/constants.py` (flagged there).  `game/enemy.py` is structured so a
   real per-type table can replace `Enemy.update()` wholesale.
-* **Score values** are SEEDED (`game/scoring.py`); the ROM's point table is at
-  0x355C (3 BCD bytes/entry) but the events that consume each entry are not
-  attributed yet — swap the constants once that lands.
+* **Scoring** routes through `game/scoring.py`: ROM 0x34CF BCD add with the
+  extra-life rule (result top byte >= 4 -> one extra life per round, ROM
+  0x351C) and the point table at ROM 0x355C (`rom_data['score_table']`,
+  3 BCD bytes/entry, points = 10 × entry; the measured monster shoot=10 /
+  collect=200 land on entries 1/3).  Per-event values remain SEEDED where the
+  ROM event attribution is still open.
 * **Shrink/collect art** uses the small effect sprite (pattern 20) until the
   real shrink frames are confirmed.
 * **Title colour cycling** cycles three extracted palette states rather than
@@ -148,7 +182,9 @@ measurement from per-frame emulator dumps).  Highlights:
   wall cells) are not reproduced; only the platform top edges above solid
   rows are (measured from the emulator nametable).
 * **Attract mode**: `game/attract_demo.py` replays the ROM's demo input
-  script but is not yet connected to drive gameplay from the title.
+  script (button masks renamed to BTN_JUMP=0x10/BTN_SHOOT=0x20 to match
+  engine `a`=button 1=jump, `b`=button 2=shoot) and the title screen renders
+  the demo player it drives.
 * Level data uses the extracted 24-row map; the ROM's nametable is 32×28.
 
 ## Verification
@@ -167,8 +203,10 @@ list of fixed bugs and remaining TODOs, zip acceptance test) are in
                        hud, particles, scoring, audio, attract_demo
     assets/            extracted atlases (bg/sprite patterns, glyphs),
                        levels.json, rom_data.json, sprites/player_*.png
-    audio/             pure-Python SN76489 PSG player: psg.py, player.py,
-                       music.json
+    audio/             FIX_NOTES.md - how the shipped audio was produced,
+                       root causes of the old wrong sound, verification
+    assets/audio/      the shipped sound set (OGG): songs/ + sfx/ +
+                       audio_map.json (ROM code -> file mapping)
     tools/             replay.py (headless scripted runner), compare_emu.py
     verification/      replay vs emulator comparison PNG + summary
     VERIFICATION.md    final QA report (what was tested, numbers, TODOs)

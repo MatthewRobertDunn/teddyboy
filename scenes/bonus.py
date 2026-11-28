@@ -26,6 +26,13 @@ class BonusScene(Scene):
         if self.frame % 20 == 0 and self.shown < 4:
             self.shown += 1
             self.audio.play_sfx('pickup1')
+        # M5: add the tally to the score exactly once, when all four rows
+        # have been shown (BonusTally.points(), game/scoring.py)
+        if not self.scored and self.shown >= 4 and self.state.bonus:
+            self.scored = True
+            gained = self.state.add_score(self.state.bonus.points())
+            if gained[1]:
+                self.audio.play_sfx('extra_life')
         if self.wait <= 0 or inp.pressed('start'):
             self.state.round += 1
             if self.state.round > C.ROUNDS_MAX:

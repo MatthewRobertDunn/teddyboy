@@ -140,34 +140,39 @@ unchanged: `a` = button 1 = jump, `b` = button 2 = shoot.
 
 ## 1. Headless smoke test
 
+Script buttons use the **current** mapping: `a` = SMS button 1 = JUMP,
+`b` = button 2 = SHOOT (in `front2`/emulator scripts the names are swapped:
+front2 `b` = button 1 = jump, front2 `a` = button 2 = shoot — §0.3).
+
 ```bash
 cd /workspace/teddyboy
 printf '120 126 a\n200 206 a\n300 500 right\n520 526 a\n' > /tmp/qa_script.txt
 SDL_VIDEODRIVER=dummy python3 tools/replay.py 2000 /tmp/qa /tmp/qa_script.txt --shot 25 --trace
 ```
 
-Result: **no exceptions**, 2000 frames, scene histogram
-`{'title': 29, 'intro': 220, 'play': 1751}` (title → round card → play, one
-death/respawn cycle), 80 PNGs + `trace.json` written. Trace: player screen X
-is always **120**, resting Y is **86** (1572/1751 play frames), camera deltas
-`{0: 1736, 1: 9, 2: 4}` (the `+2,+1,+1,+1` walk pattern), player state
-`{8: 1493, 9: 48, 1: 180, 0: 30}` — state 8 = grounded, 9 = the one scripted
-jump (48 airborne frames = the ROM's 48-frame airtime), 0/1 = one enemy-contact
-death → float → respawn (0xC026 machine), lives 3→2. The trace now also
-records `vscroll` and `vvel` per frame for jump comparison (§0).
-Re-run after the jump rework: identical histogram, and the scripted `a` press
-now produces the byte-exact ROM jump arc (§0.2); a 3400-frame no-input run
-keeps vscroll constant at 16 (the attract path never jumps, as in the ROM).
+Result (re-run after the input remap): **no exceptions**, 2000 frames, scene
+histogram `{'title': 324, 'intro': 242, 'play': 1134, 'gameover': 300}`
+(title → round card → play → … → game over → title), 80 PNGs + `trace.json`
+written. Trace: player screen X is always **120**, resting Y is **86**
+(597/1134 play frames), the scripted `a` press produces exactly **48**
+airborne frames (state 9) = the ROM's 48-frame airtime (§0), vscroll stays
+16 while grounded, and the run now shows **three natural enemy-contact
+deaths** (lives 3→2→1→0, states 0/1 = hidden/float) — the enemies patrol and
+kill the idle player, which is the M1 acceptance behaviour (see §8).
+`tools/replay.py --help` prints usage (argparse) and malformed script lines
+are a hard error, not silently skipped.
 
 ## 2. Comparison against the emulator oracle
 
-Reference capture with the same input script, aligned on gameplay start
-(ROM: `a` on the title at frame 200 → card 204 → play at 336; note the SMS
-START button does nothing on the ROM title, button A starts it):
+Reference capture with the same input script, aligned on gameplay start.
+NOTE the button-name swap between the two harnesses: in `front2` scripts
+`a` = SMS button 2 (SHOOT) and `b` = button 1 (JUMP), while in
+`tools/replay.py` scripts `a` = button 1 (JUMP) and `b` = button 2 (SHOOT)
+(§0.3) — a front2 `b` press is a replay `a` press and vice versa:
 
 ```bash
 cd /workspace
-printf '200 206 a\n336 342 a\n416 422 a\n516 716 right\n736 742 a\n' > /tmp/qa_emu_script.txt
+printf '200 206 b\n336 342 b\n416 422 b\n516 716 right\n736 742 b\n' > /tmp/qa_emu_script.txt
 ./front2 "/workspace/uploads/Teddy Boy (USA, Europe).sms" 800 /tmp/qa_ref /tmp/qa_emu_script.txt 1 25
 # game: same actions relative to its play start (loop frame 119)
 cd /workspace/teddyboy && SDL_VIDEODRIVER=dummy python3 tools/replay.py 660 /tmp/qa_s /tmp/qa_script.txt --shot 1 --trace
@@ -221,7 +226,47 @@ Audio degradation, all verified:
   SFX play, mute (M) works;
 * bogus audio driver: `pygame.mixer.init` fails → silent no-op, game runs and
   exits cleanly;
-* numpy hidden: `audio: PSG player unavailable (no numpy)` → silent no-op.
+* numpy hidden: (obsolete) the audio stack no longer needs numpy.
+* Files missing: `audio: skipping <file> (missing file)` → silent no-op.
+
+## 3b. Audio rework (rendered ROM sound set)
+
+The original engine's audio was wrong for three stacked reasons (see
+`audio/FIX_NOTES.md` §1): the song renderer never played the ROM's streams
+(an 8-note arpeggio from the note table), the PSG model decoded periods wrong
+and ignored the chip clock (43 Hz instead of 218 Hz for N=512), and the mixer
+conversion hard-clipped every sample to full scale on a 22050 Hz mono mixer.
+
+The shipped audio now comes from the ROM's own sound driver, captured as a
+PSG register-write log while the real driver code runs in an instrumented
+Gearsystem core, and rendered with that same core (blargg `Sms_Snd_Emu`,
+clock 3579545, bass_freq 100).  Everything is played back as OGG files
+(`assets/audio/`, 34 files, 1.16 MB) — **no synthesiser/fallback path**.
+
+Verification numbers (full detail in `audio/FIX_NOTES.md`):
+
+* Pitch spot-check against the ROM note table 0x51EB: title ch0 stream byte
+  0xA0 → NOTE[32]=171 (654.2 Hz); the driver's envelope writes 160 (699.1 Hz)
+  at note onset and converges onto the note (the ROM's pitch scoop — the old
+  engine could not produce any of this).
+* Loop points measured from the driver's own timeline: in-game music 0x81 =
+  1024 frames = 17.09 s (665/665 frames identical), round-clear 0x92 = 768
+  frames = 12.82 s (925/925 identical); title 0x95 = 488-frame one-shot that
+  the game re-triggers.  Files are cut exactly to one loop (no seam click).
+* Per-round round-start jingles: 12 distinct captures (0x89 + C081 = round).
+* Title theme vs the user's reference recording (verification only): ref
+  peaks {579,729}/{487,648,730,815}/{435,546} Hz vs ours
+  {435,546,649}/{577,729}/{548,649} — same pitch clusters; band energies
+  (30-90 Hz / 200-4 kHz / 8-18 kHz): ref 0.008/0.594/0.186, ours
+  0.011/0.675/0.122.
+* `tools/verify_audio.py` (SDL_AUDIODRIVER=dummy): **33/33 shipped files
+  pass** decode + playback + band test; the first capture path (emulator WAV
+  callback) failed 33/33 with a frame-synced buzz (30-90 Hz band 0.02-0.026,
+  59.9 Hz line 2-4× the music, 8-18 kHz 0.37-0.44) and was replaced by the
+  write-log render.
+* Scene walk smoke test with audio live (SDL dummy driver, 1100 frames,
+  title → intro → play): no exceptions; every `play_song`/`play_sfx` call
+  site resolves to an existing file.
 
 ## 4. Bugs found and fixed during QA
 
@@ -277,12 +322,9 @@ Audio degradation, all verified:
 * The semi-transparent **HUD strip on top during play** is an intentional
   modern addition — the ROM scrolls its HUD rows off-screen (vscroll=16) and
   shows no text HUD while playing.
-* Enemy patrol freeze (review M1), TIME bar drain rate (M3), bonus cadence /
-  scoring (M4/M5) and brick-break wiring (M7) were left to the follow-up agent
-  by instruction — `game/enemy.py`, `game/hud.py`, `scenes/bonus.py` scoring
-  and `Level.hit_tile` are untouched by this rework (except the 224-wrap
-  geometry in enemy.py and the enter() reset in bonus.py, which the review
-  required).
+* Enemy patrol freeze (M1), bonus cadence/scoring (M4/M5) and brick-break
+  wiring (M7) were fixed by the follow-up agent (see §8); the TIME bar rate
+  (M3) is owned by the dice agent (128 f/px, ROM divider 0xC037).
 
 ## 6. Bug fixes (round-1 report)
 
@@ -381,3 +423,121 @@ cd /tmp/zt/teddyboy && SDL_VIDEODRIVER=dummy python3 tools/replay.py 600 /tmp/zt
 `teddyboy/` at top level, no `__pycache__`): frames + scene histogram printed,
 PNGs written.  The zip was rebuilt after the bug fixes and the acceptance test
 passes on the new zip.
+
+## 8. Review-fix verification (M1, M4, M5, M7, m5/m6/m9/m10/m12/m13/m14, nits)
+
+All runs headless (`SDL_VIDEODRIVER=dummy`, pygame-ce 2.5.8 / SDL 2.32.10 /
+Python 3.13.18), round 1, from a fresh boot with the auto-start script
+(`30 34 start`, `200 204 start` → play from loop frame 159).
+
+### 8.1 M1 — enemies patrol and kill the idle player (acceptance)
+
+```bash
+SDL_VIDEODRIVER=dummy python3 tools/replay.py 3400 /tmp/noinput /tmp/s_none.txt --shot 0 --trace
+```
+
+* 3400 frames, no input, **no exceptions**; scene histogram
+  `{'title': 1576, 'intro': 390, 'play': 1134, 'gameover': 300}`.
+* Enemy screen positions are no longer frozen: 127 / 87 / 47 / 7 distinct
+  positions per hatched monster over the run (x ranges e.g. 31–143).
+* **3 natural deaths** without any scripted input: lives 3 → 2 (frame 667)
+  → 1 (frame 1175) → 0 → game over. Player state machine shows the ROM's
+  0xC026 sequence 8 → 0 (hidden ~30 f) → 1 (float) per death.
+* Fix: `game/enemy.py` — on a wall hit the enemy now flips direction AND
+  re-tests the other side before moving (previously it flipped every frame
+  and never moved when walled on both sides); the foot/support row is
+  computed in world space without the double `+VSCROLL_Y`; the support range
+  is `sorted((c0, col))` so it is never empty when walking left.
+
+### 8.2 M7 — brick breaking, engine vs a fresh emulator capture
+
+Engine (`/tmp/brick_engine.py` equivalent, script: walk right to cam 12,
+jump, fire while vscroll ∈ {1, 222} so the bullet flies along map row 12):
+shots at loop frames 244 / 285 / 298 → `Level.hits[12][19]` 1 → 2 → reset 0,
+`map[12][19]` 0x83 → **0x06**, `solid(19,12)` False, `cell_tile` = **0x106**,
+`particles.brick()` + SFX 0x87/0x88/0x8E fired.
+
+Emulator (fresh capture `/tmp/emu_brick2`,
+`./front2 "…sms" 800 out script 1 0`, script `300 306 a`, `440 520 right`,
+jump `560 562 b`, shots `565 566 a`, `603 604 a`, `620 622 b`, `625 626 a`):
+bullet (entity type 0x0C) at world (224, 99) → hits the 0x80 wall at (30,12)
+at f00569/f00607/f00629; counter at **map_ptr+0x400 = RAM 0xCC00+12*32+30**
+goes 1 → 2 → (3 → reset 0), map byte (30,12) 0x80 → **0x06**, nametable
+(30,12) 0x180 → **0x106**, bullet entity → type 0x0E.
+
+**Diff:** none in behaviour — both engines count 3 hits per tile in a
+map+0x400-style counter, reset it on break, write map byte 0x06 (nametable
+0x106) and clear solidity. The only intentional divergence: the ROM damages
+only 0x80–0x82 (ROM 0x1C1E `cp 0x83; ret nc` excludes 0x83), while this engine
+also lets the 0x83 platform bricks break (the advertised "bricks break after
+3 hits"); hits on the 0x81/0x82 tiles below a wall are attributed to the wall
+top in the ROM (column walk) — our extracted map has single-tile walls, so
+the hit lands on the wall tile directly. Dice/entity-block bytes
+(`Level.block_bytes`, 0x9x) stay solid and unbreakable in both.
+
+### 8.3 M4/M5/m9 — bonus cadence, scoring, clearing length
+
+`SDL_VIDEODRIVER=dummy python3 tools/test_bonus.py` (new):
+* round 3 clear → **no** bonus screen, clearing pause 90 f, round 3 → 4,
+  straight to `intro`, score unchanged;
+* round 4 clear → bonus screen **181 f** (full 180 f wait), score 0 → **1300**
+  = `BonusTally.points()` added **once**, round 4 → 5;
+* round 8 clear → 2nd bonus screen also **181 f** (not 1 f), round 8 → 9;
+* round advances exactly once per clear on both paths.
+* `ALL BONUS CADENCE/SCORING CHECKS PASSED`.
+
+### 8.4 Regression gates
+
+* `tools/test_jump.py` — ALL JUMP VERIFICATION CHECKS PASSED (49/49 frames
+  byte-identical to `jump_trace.csv`, apex 39 px, airtime 48 f, clamps 4/5/6,
+  no double jump).
+* `tools/test_input_hold.py` — OK (1 KEYDOWN holds 11+ frames, edge once).
+* `tools/replay.py 2000 … --trace` — no exceptions, 2000+ frames, X always
+  120, resting Y 86 (597/1134), scenes title → intro → play.
+* Timer bar (M3) is owned by the dice agent (128 f/px); `game/hud.py` was not
+  touched by this pass and the HUD still renders/ticks in every run above.
+
+### 8.5 Minors / nits landed with these fixes
+
+* m5: `game/attract_demo.py` masks renamed `BTN_JUMP=16`/`BTN_SHOOT=32`
+  (`'a'`→BTN_JUMP, `'b'`→BTN_SHOOT; the ROM demo script's 0x14 = left+jump)
+  and `scenes/title.py` now **renders** the demo player it drives (verified:
+  demo strip pixels change and demo_x moves 40 → 198 over frames 600–760).
+* m6: `TitleScene.enter()` now resets the scene frame counter as well (the
+  attract delay is measured from it, so without the reset the demo
+  re-triggered instantly on every game-over → title revisit; verified:
+  `title.frame` = 0 after `set_scene('title')`); m9: the `clearing` double
+  timer increment removed — pause is 90 f.
+* m10: fresh-boot `front2` dump (card at f00310, lives byte 0xC01B = 3, icon
+  row = 3 teddies) shows REMAIN digit **1**; the digit never tracks lives in
+  any captured card (stays 1 as 0xC01B goes 3→2→1→0) while the icons do —
+  `scenes/intro.py` now prints the reserve `lives-1` in the digit cell and
+  keeps the icon row on the total.
+* m12: `tools/replay.py` uses argparse (`--help` prints usage), malformed
+  script lines raise instead of being skipped, dead `save_options`
+  monkeypatch removed; `tools/compare_emu.py` parses frame names of any
+  length (`f100000.bin`).
+* m13: `requirements.txt` pins `pygame-ce==2.5.8`; numpy commented out as
+  optional (audio/psg.py only; without it audio silently no-ops).
+* m14: `game/atlas.py` logs once per key (warnings module) whenever a
+  file/pattern/glyph/PNG lookup falls back to a blank surface.
+* nits: byte-identical `EnemyManager.__init__` branches collapsed,
+  dead `EnemyManager.hit_test` and `Player.cols` deleted (no callers),
+  `game/scoring.py` `_bcd_add` replaced by a correct ROM 0x34CF `bcd_add`,
+  the `Score` class is now the live scoring path (extra life when the BCD
+  result's top byte ≥ 4, one-shot per round, ROM 0x351C) wired through
+  `GameState.add_score()` + `rom_data['score_table']` (`table_points`),
+  `Player.sprite_name()` no longer mutates timers during draw (new
+  `update_anim()` called from `PlayScene.update`), `particles.py` dead
+  `_spawn` removed and the magic RGB literals replaced by named SMS-DAC
+  constants, `input.py` hat loop rewritten as a plain `if` and joysticks
+  are re-scanned on JOYDEVICEADDED/REMOVED, `config.py` `AUDIO_DIR` (outside
+  the repo, unused) deleted, and `NATIVE_W/H` + `DEFAULT_SCALE`/`FPS` now
+  have one source of truth (`game/constants.py`, re-exported by `config.py`).
+* docs: README's `verification/play_vs_emulator.png` is now committed
+  (.gitignore keeps generated verification output out but un-ignores the
+  screenshot); `game/atlas.py`'s docstring now explains the real VRAM-base
+  swap (R4=0xFF → BG at 0x2000, sprites at 0x0000) and that the atlas FILES
+  are named correctly — do not "fix" them; DESIGN.md no longer references
+  the non-existent `assets/level_data.json`, `assets/animations.json`,
+  `assets/assets.py` or `tools/build_assets.py`.

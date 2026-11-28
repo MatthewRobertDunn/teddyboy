@@ -1,7 +1,18 @@
-"""Particles / screen shake (modern presentation juice; not in the original)."""
+"""Particles / screen shake (modern presentation juice; not in the original).
+
+Colours are named constants in SMS DAC levels (2 bits/channel * 85, see
+config.SMS_LEVELS / atlas.palette_rgb) instead of magic RGB literals.
+"""
 import random
 
 import pygame
+
+# SMS DAC levels (0, 85, 170, 255) - the bright end of the original palette
+WHITE = (255, 255, 255)
+YELLOW = (255, 255, 0)
+RED = (255, 0, 0)
+GREEN = (0, 255, 0)
+CYAN = (0, 255, 255)
 
 
 class Particle:
@@ -21,13 +32,6 @@ class Particles:
         self.shake = 0
         self.flash = 0
 
-    def _spawn(self, x, y, n, colors, speed, life, size=1):
-        for _ in range(n):
-            a = random.uniform(0, 6.283)
-            s = random.uniform(0.2, speed)
-            self.items.append(Particle(x, y, s * 3 * (a and 1) * a, 0,
-                                       life, random.choice(colors), size))
-
     # ------------------------------------------------------------ emitters
     def dust(self, x, y):
         """Landing dust."""
@@ -35,14 +39,14 @@ class Particles:
             self.items.append(Particle(
                 x + random.uniform(-6, 6), y,
                 random.uniform(-0.4, 0.4), random.uniform(-0.6, -0.1),
-                random.randint(8, 16), (248, 252, 248), 1))
+                random.randint(8, 16), WHITE, 1))
 
     def muzzle(self, x, y):
         self.flash = 3
         for _ in range(5):
             self.items.append(Particle(
                 x, y, random.uniform(-1.5, 1.5), random.uniform(-0.5, 0.5),
-                random.randint(4, 8), (248, 252, 0), 1))
+                random.randint(4, 8), YELLOW, 1))
 
     def pop(self, x, y):
         self.shake = max(self.shake, 4)
@@ -50,7 +54,7 @@ class Particles:
             self.items.append(Particle(
                 x + 8, y + 12, random.uniform(-1.6, 1.6),
                 random.uniform(-1.6, 1.0), random.randint(10, 22),
-                random.choice([(248, 0, 0), (248, 252, 0), (0, 252, 0)]), 2))
+                random.choice([RED, YELLOW, GREEN]), 2))
 
     def brick(self, col, row):
         self.shake = max(self.shake, 3)
@@ -58,13 +62,13 @@ class Particles:
             self.items.append(Particle(
                 col * 8 + 4, row * 8 + 4, random.uniform(-1.2, 1.2),
                 random.uniform(-1.6, -0.2), random.randint(10, 20),
-                random.choice([(248, 252, 248), (0, 252, 248)]), 1))
+                random.choice([WHITE, CYAN]), 1))
 
     def collect(self, x, y):
         for _ in range(10):
             self.items.append(Particle(
                 x + 8, y + 12, random.uniform(-1, 1), random.uniform(-1.4, -0.2),
-                random.randint(12, 24), (248, 252, 0), 1))
+                random.randint(12, 24), YELLOW, 1))
 
     # ------------------------------------------------------------- update
     def update(self):

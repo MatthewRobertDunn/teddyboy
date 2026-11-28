@@ -1,18 +1,19 @@
-"""Teddy Boy - Modern Edition. Runtime configuration."""
+"""Teddy Boy - Modern Edition. Runtime configuration.
+
+The framebuffer size and the presentation defaults live in
+game/constants.py (the single source of truth) and are re-exported here so
+both `config.NATIVE_W` and `game.constants.NATIVE_W` keep working.
+"""
 import os
 
-# Internal SMS-native framebuffer (the game is designed for this)
-NATIVE_W, NATIVE_H = 256, 192
+from game.constants import (NATIVE_W, NATIVE_H, DEFAULT_SCALE, FPS)  # noqa: F401
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
-AUDIO_DIR = os.path.join(os.path.dirname(BASE_DIR), "audio")
 USER_DIR = os.path.join(os.path.expanduser("~"), ".teddyboy")
 
-FPS = 60
-
-# Window / presentation defaults
-DEFAULT_SCALE = 4           # 1024x768
+# Window / presentation defaults (SCALE_OPTIONS etc. stay here: they are pure
+# runtime UI config, not game constants)
 SCALE_OPTIONS = [2, 3, 4, 5, 6]
 CRT_DEFAULT = False
 FULLSCREEN_DEFAULT = False

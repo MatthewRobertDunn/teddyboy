@@ -9,6 +9,8 @@ Sources are cited per constant:
 """
 
 # --------------------------------------------------------------- screen / map
+# NATIVE_W/H, DEFAULT_SCALE and FPS are the single source of truth here;
+# config.py re-exports them (config.NATIVE_W etc. keep working).
 NATIVE_W, NATIVE_H = 256, 192            # SMS mode 4 active area
 MAP_COLS, MAP_ROWS = 32, 24              # playfield tiles (torus, both axes)
 TILE = 8                                 # px per tile
@@ -197,6 +199,11 @@ ENTITY_TYPES_SPRITE = range(7, 16)
 TILE_SOLID_MIN, TILE_SOLID_MAX = 0x80, 0x83   # ROM 0x2FDB/0x3078/0x3095
 TILE_BRICK = 0x83                             # breakable brick tile
 BRICK_HITS_TO_BREAK = 3                       # decomp 0x1BB2 (3 hits per tile)
+# ROM 0x1BB2: when a breakable tile's counter (map_ptr+0x400) reaches 3 the
+# tile byte becomes 0x06 (nametable 0x106 - measured in d_play f00726).
+# The extracted bg atlas has no tile 0x106, so a broken tile renders as the
+# backdrop colour (atlas logs the fallback once).
+TILE_BROKEN_MAP_BYTE = 0x06
 TILE_BLANK_MAP_BYTE = 0x00
 NAMETABLE_TILE_BASE = 0x100                   # tile = map_byte | 0x100
 
@@ -211,6 +218,9 @@ LIVES_START = 3                          # MEASURED: REMAIN icons = 3 teddies
 ROUNDS_PER_LEVEL_CYCLE = 50              # decomp: round > 50 wraps to 1..50
 ROUNDS_MAX = 101                         # level_data.json holds rounds 1..101
 BONUS_SCREEN_EVERY = 4                   # decomp 0x32B8: every 4th round
+CLEARING_FRAMES = 90                     # round-clear pause before the next
+                                         # card/bonus (review m9: was 45 due to
+                                         # a double timer increment)
 
 # ---------------------------------------------------------------------- flow
 TITLE_ATTRACT_DELAY = 600                # frames before the demo starts

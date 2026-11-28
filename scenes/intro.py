@@ -53,7 +53,11 @@ class IntroScene(Scene):
         atlas.text(surf, '%d' % st.round, 136, 24, bg)
         atlas.text(surf, '1UP', 16, 48, bg)
         atlas.text(surf, '%d' % st.score, 72, 64, bg)
-        atlas.text(surf, '%d' % st.lives, 136, 64, bg)
+        # m10: the card's REMAIN digit is the RESERVE lives (lives - 1), not
+        # the total - the ROM card never shows the total (fresh-boot dump:
+        # lives byte 0xC01B = 3, REMAIN digit = 1; the icon row carries the
+        # lives count, 3 -> 2 -> 1 as they are lost).
+        atlas.text(surf, '%d' % max(0, st.lives - 1), 136, 64, bg)
         # three life icons (2 cols x 3 rows of player sprite, as in the ROM card)
         for i in range(max(0, min(3, st.lives))):
             img = atlas.sprite_block(C.PLAYER_PATTERNS_IDLE_A, spr)

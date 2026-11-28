@@ -30,6 +30,15 @@ class Input:
         self.joysticks = []
         try:
             pygame.joystick.init()
+        except Exception:
+            pass
+        self._scan_joysticks()
+
+    def _scan_joysticks(self):
+        """(Re)build the joystick list; called on init and on hot-plug
+        (JOYDEVICEADDED/JOYDEVICEREMOVED)."""
+        self.joysticks = []
+        try:
             for i in range(pygame.joystick.get_count()):
                 js = pygame.joystick.Joystick(i)
                 js.init()
@@ -48,12 +57,14 @@ class Input:
                     if x > 0.5: out.add("right")
                     if y < -0.5: out.add("up")
                     if y > 0.5: out.add("down")
-                for hat in (js.get_numhats() and range(js.get_numhats()) or ()):
-                    hx, hy = js.get_hat(hat)
-                    if hx < 0: out.add("left")
-                    if hx > 0: out.add("right")
-                    if hy < 0: out.add("down")
-                    if hy > 0: out.add("up")
+                num_hats = js.get_numhats()
+                if num_hats:
+                    for hat in range(num_hats):
+                        hx, hy = js.get_hat(hat)
+                        if hx < 0: out.add("left")
+                        if hx > 0: out.add("right")
+                        if hy < 0: out.add("down")
+                        if hy > 0: out.add("up")
                 n = js.get_numbuttons()
                 if n > 0 and js.get_button(0): out.add("a")
                 if n > 1 and js.get_button(1): out.add("b")
@@ -77,6 +88,11 @@ class Input:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.quit_event = True
+            elif event.type == pygame.JOYDEVICEADDED:
+                # gamepad plugged in at runtime: re-scan the device list
+                self._scan_joysticks()
+            elif event.type == pygame.JOYDEVICEREMOVED:
+                self._scan_joysticks()
             elif event.type == pygame.KEYDOWN:
                 self._held.add(event.key)
             elif event.type == pygame.KEYUP:

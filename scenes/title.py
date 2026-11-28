@@ -37,15 +37,30 @@ class TitleScene(Scene):
         from game.attract_demo import DemoInput
         self.demo = DemoInput()
         self.demo_input = None
+        # m5: the attract demo is rendered - a demo player walks along the
+        # bottom of the title screen, driven by the ROM's recorded script
+        self.demo_x = 40
+        self.demo_y = 160
+        self.demo_dir = 1
+        self.demo_moving = False
+        self.demo_anim = 0
 
     def enter(self):
         """Reset per-entry state (set_scene runs this on every re-entry):
         restarts the title song after game-over -> title and re-arms the
-        attract-demo delay.  Scene.frame is reset by the base class."""
+        attract-demo delay.  The frame counter is reset as well: the attract
+        delay is measured from it (m6), so without the reset the demo would
+        re-trigger instantly on every revisit."""
+        self.frame = 0
         self.demo_frames = 0
         self.demo_active = False
         self.starting = False
         self.start_timer = 0
+        self.demo_x = 40
+        self.demo_y = 160
+        self.demo_dir = 1
+        self.demo_moving = False
+        self.demo_anim = 0
         self.audio.play_song('title')
 
     # -------------------------------------------------------------- update
@@ -69,6 +84,16 @@ class TitleScene(Scene):
         if self.demo_active:
             self.demo.update()
             self.demo_frames += 1
+            # drive the visible demo player from the recorded script
+            if self.demo.down('right'):
+                self.demo_dir, self.demo_moving = 1, True
+            elif self.demo.down('left'):
+                self.demo_dir, self.demo_moving = -1, True
+            else:
+                self.demo_moving = False
+            if self.demo_moving:
+                self.demo_x = (self.demo_x + self.demo_dir) % C.NATIVE_W
+                self.demo_anim += 1
             if self.demo_frames > 1800 or self.demo.done:
                 self.demo_active = False
                 self.demo_frames = 0
@@ -101,3 +126,17 @@ class TitleScene(Scene):
         atlas.text(surf, 'PUSH 2PLAY START BUTTON', 32, 128, col)
         # copyright (ROM row 19, col 10 -> x=80; '©' is glyph 0x5B in the font)
         atlas.text(surf, '© SEGA 1985', 80, 152, bg)
+        # m5: attract demo - render the demo player so the demo is visible
+        # (the ROM plays itself during attract; here its recorded script
+        # walks a player sprite along the bottom of the title screen)
+        if self.demo_active:
+            if self.demo_moving:
+                pats = (C.PLAYER_PATTERNS_WALK_A
+                        if (self.demo_anim // 4) % 2 == 0
+                        else C.PLAYER_PATTERNS_WALK_B)
+            else:
+                pats = (C.PLAYER_PATTERNS_IDLE_A
+                        if (self.frame // 8) % 2 == 0
+                        else C.PLAYER_PATTERNS_IDLE_B)
+            img = atlas.sprite_block(pats, spr, flip=self.demo_dir < 0)
+            surf.blit(img, (int(self.demo_x), int(self.demo_y) + 1))  # Y+1

@@ -1,26 +1,35 @@
 """Asset loading for Teddy Boy - Modern Edition.
 
-Everything comes from the extracted asset pack in ``teddyboy/assets/`` (built by
-``tools/build_assets.py`` from the reverse-engineering agents' output).
+Everything comes from the extracted asset pack in ``teddyboy/assets/`` (the
+reverse-engineering agents' output, copied from /workspace/assets).
 
 IMPORTANT (VDP setup of this ROM): R4=0xFF -> background pattern base 0x2000,
-R6=0xFB (bit2 clear) -> sprite pattern base 0x0000.  The extracted atlases are
-named the "wrong" way round:
+R6=0xFB (bit2 clear) -> sprite pattern base 0x0000.  Because of that the VRAM
+bases are SWAPPED relative to the usual SMS layout: VRAM 0x2000.. holds the
+*background* art and VRAM 0x0000.. the *sprite* patterns.  The extracted
+atlas FILES are therefore named correctly (they are named after what they
+contain, not after their VRAM address) and this module resolves every tile
+through explicit vram->file indexes - do NOT "fix" the file names to match
+the VRAM bases, that would swap the art:
 
-  assets/bg_patterns.json        VRAM 0x2000..  = *background* art, indexed by
-                                 nametable tile number 256..511 (tile = map_byte
-                                 | 0x100, font = 256+ord(c), logo 352-380,
-                                 dice 388-402, platform bricks 384-387)
-  assets/bg_patterns_0x3000.json more background art (same tile numbers)
-  assets/sprite_patterns.json    VRAM 0x0000.. = *sprite* patterns 0..97
-                                 (player 21-44, enemies 56-79, timer bar 5-11,
-                                 bullet 2)
+   assets/bg_patterns.json        background art, indexed by nametable tile
+                                  number 256..511 (tile = map_byte | 0x100,
+                                  font = 256+ord(c), logo 352-380,
+                                  dice 388-402, platform bricks 384-387)
+   assets/bg_patterns_0x3000.json more background art (same tile numbers,
+                                  VRAM 0x3000.. = tiles 384-447)
+   assets/sprite_patterns.json    sprite patterns 0..97 (VRAM 0x0000..;
+                                  player 21-44, enemies 56-79, timer bar
+                                  5-11, bullet 2)
 
 All tile/sprite surfaces are built from the raw 4bpp rows in the JSON so that
-any palette can be applied at load time; they are cached per palette.
+any palette can be applied at load time; they are cached per palette.  Any
+lookup that falls back to a blank surface (missing file/pattern/tile) is
+logged once through the warnings module (m14).
 """
 import json
 import os
+import warnings
 
 import pygame
 
@@ -28,19 +37,33 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), 'assets')
 
 TILE = 8
-pygame = __import__('pygame')
 
 # --------------------------------------------------------------- file loading
 _cache = {}
 _levels = None
 _rom = None
 _palettes = None
+_warned = set()
+
+
+def _warn_once(key, msg):
+    """Log a missing-asset fallback exactly once per key (m14)."""
+    if key not in _warned:
+        _warned.add(key)
+        warnings.warn('atlas: %s - falling back to a blank surface' % msg,
+                      stacklevel=3)
 
 
 def _json(name):
     if name not in _cache:
-        with open(os.path.join(ASSETS, name)) as f:
-            _cache[name] = json.load(f)
+        path = os.path.join(ASSETS, name)
+        try:
+            with open(path) as f:
+                _cache[name] = json.load(f)
+        except OSError as e:
+            _warn_once('file:' + name, 'asset file %s missing (%s)' % (path, e))
+            _cache[name] = {'tiles': {}, 'glyphs': {}} if name != 'levels.json' \
+                else []
     return _cache[name]
 
 
@@ -180,6 +203,8 @@ def bg_tile(tile_number, bg_pal):
             _build_bg_index()
         hit = _bg_index.get(tile_number)
         if hit is None:                     # unknown tile -> backdrop colour
+            _warn_once('bg:%d' % tile_number,
+                       'no art for nametable tile %d' % tile_number)
             s = pygame.Surface((TILE, TILE))
             s.fill(bg_pal[0])
             _bg_cache[key] = s
@@ -207,6 +232,8 @@ def sprite_pattern(pattern, spr_pal):
         d = None if idx is None else \
             _json('sprite_patterns.json')['tiles'].get(str(idx))
         if d is None:
+            _warn_once('spr:%d' % pattern,
+                       'no art for sprite pattern %d' % pattern)
             s = pygame.Surface((TILE, TILE), pygame.SRCALPHA)
         else:
             s = _surface(d['pixels'], spr_pal, transparent_first=True)
@@ -220,6 +247,7 @@ def glyph(ch, pal):
     if key not in _glyph_cache:
         g = _json('glyphs.json')['glyphs'].get(ch)
         if g is None:
+            _warn_once('glyph:%r' % ch, 'no glyph for %r' % ch)
             s = pygame.Surface((TILE, TILE), pygame.SRCALPHA)
         else:
             s = _surface(g['pixels'], pal, transparent_first=True)
@@ -243,8 +271,10 @@ def extracted(name):
                 surf = surf.convert_alpha()         # only valid with a display
             except Exception:
                 pass
-        except Exception:
+        except Exception as e:
             surf = None
+            _warn_once('png:%s' % name, 'sprite PNG %s unreadable (%s)'
+                       % (path, e))
         if surf is None:
             surf = pygame.Surface((16, 24), pygame.SRCALPHA)
         _png_cache[name] = surf

@@ -4,9 +4,13 @@ from game import atlas
 
 
 class Bullet:
-    def __init__(self, x, y, dx):
-        self.x = x
-        self.y = y
+    def __init__(self, x, y, dx, wy=None):
+        self.x = x                    # screen x (the world scrolls under it)
+        self.y = y                    # screen y
+        # world (name-table) y, baked in at spawn exactly like the ROM
+        # (0x1BCD: entity y = 0x62 + vscroll at the fire frame) so the bullet
+        # keeps testing the same map row even while the world scrolls
+        self.wy = y if wy is None else wy
         self.dx = dx
         self.life = C.BULLET_LIFE
         self.dead = False
@@ -29,9 +33,9 @@ class BulletManager:
     def __init__(self):
         self.bullets = []
 
-    def fire(self, x, y, dx):
+    def fire(self, x, y, dx, wy=None):
         if len(self.bullets) < 4:
-            self.bullets.append(Bullet(x, y, dx))
+            self.bullets.append(Bullet(x, y, dx, wy))
 
     def update(self):
         for b in self.bullets:

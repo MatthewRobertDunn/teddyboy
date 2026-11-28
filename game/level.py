@@ -53,6 +53,18 @@ class Level:
     def is_brick(self, col, row):
         return self.tile(col, row) == C.TILE_BRICK
 
+    def breakable(self, col, row):
+        """True for map tiles a bullet can wear down.
+
+        ROM 0x1BB2 damages the solid map bytes 0x80-0x82 (the wall blocks;
+        the 0x83 platform bricks are excluded there but are kept breakable
+        here so the advertised "bricks break after 3 hits" holds for them
+        too).  Entity-block/dice bytes live in ``block_bytes``, never in the
+        map, so they stay solid and unbreakable.
+        """
+        b = self.tile(col, row)
+        return C.TILE_SOLID_MIN <= b <= C.TILE_SOLID_MAX
+
     # ------------------------------------------------------------ rendering
     def cell_tile(self, col, row):
         """Nametable tile number to draw in one cell of the world.
@@ -120,15 +132,26 @@ class Level:
 
     # ---------------------------------------------------------- destruction
     def hit_tile(self, col, row):
-        """Break a brick. ROM 0x1BB2: 3 hits -> tile becomes broken (0x00)."""
+        """Wear a breakable tile down by one bullet hit.
+
+        ROM 0x1BB2: each bullet that reaches a breakable solid tile
+        increments that tile's counter (map_ptr+0x400 in the ROM, mirrored
+        by ``self.hits``); at BRICK_HITS_TO_BREAK (3) the counter resets and
+        the tile becomes the ROM's broken-brick byte (0x06 -> nametable
+        0x106, measured in d_play f00726).
+        """
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
-        if self.tile(col, row) != C.TILE_BRICK:
+        if not self.breakable(col, row):
             return False
         self.hits[row][col] += 1
         if self.hits[row][col] >= C.BRICK_HITS_TO_BREAK:
-            self.map[row][col] = C.TILE_BLANK_MAP_BYTE
+            self.hits[row][col] = 0
+            self.map[row][col] = C.TILE_BROKEN_MAP_BYTE
             self.repaint_tile(col, row)
+            # the cell above decorates itself from the row below, so repaint
+            # it too (a vanished platform edge must not stay on screen)
+            self.repaint_tile(col, row - 1)
             return True
         return False
 

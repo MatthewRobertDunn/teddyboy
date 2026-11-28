@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compare a replay trace against the emulator dumps (/workspace/d_* or a
-fresh front2 capture).
+fresh front2 capture; frame files are fNNNNN.bin, any number of digits).
 
 Per frame it compares the values the ROM keeps in RAM, not pixels:
   * camera position      RAM 0xC024        (the play scene's self.cam)
@@ -40,7 +40,8 @@ def main():
     cams, ys, states = [], [], []
     rows = []
     for fn in sorted(glob.glob(os.path.join(dump_dir, 'f*.bin'))):
-        n = int(os.path.basename(fn)[1:6])
+        # frame names are fNNNNN.bin but may grow past 5 digits (f100000.bin)
+        n = int(os.path.basename(fn)[1:].split('.')[0])
         if n % dump_every:
             continue
         d = load_dump(fn)

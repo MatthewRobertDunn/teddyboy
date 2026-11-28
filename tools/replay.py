@@ -2,15 +2,18 @@
 """Headless replay runner: SDL_VIDEODRIVER=dummy + a scripted input file.
 
 Runs the real game loop (title -> intro card -> play) for N frames with an
-emulator-style input script ("from to button" lines; a=A/fire, b=B, start,
-right/left) and saves PNG frames + a per-frame state trace.
+emulator-style input script ("from to button" lines; a = SMS button 1 = jump,
+b = button 2 = shoot, start/left/right/up/down) and saves PNG frames + a
+per-frame state trace.
 
 Usage:
   python3 tools/replay.py FRAMES OUTDIR [scriptfile] [--shot N] [--trace]
+  python3 tools/replay.py --help
 
 Compare against the emulator with tools/compare_emu.py (tilemap + entity
 positions rather than pixels, because particles/shake are a modern addition).
 """
+import argparse
 import json
 import os
 import sys
@@ -24,13 +27,29 @@ import pygame  # noqa: E402
 
 
 def parse_script(path):
+    """Read an emulator-style script: lines of "from to button".
+
+    Malformed lines are a hard error (they used to be skipped silently, which
+    made a typo'd script look like "no input").
+    """
     out = []
     if path and os.path.exists(path):
         with open(path) as f:
-            for line in f:
+            for lineno, line in enumerate(f, 1):
+                line = line.strip()
+                if not line or line.startswith('#'):
+                    continue
                 p = line.split()
-                if len(p) >= 3:
-                    out.append((int(p[0]), int(p[1]), p[2]))
+                if len(p) != 3:
+                    raise SystemExit('%s:%d: malformed script line %r '
+                                     '(expected "from to button")'
+                                     % (path, lineno, line))
+                try:
+                    a, b = int(p[0]), int(p[1])
+                except ValueError:
+                    raise SystemExit('%s:%d: malformed frame numbers in %r'
+                                     % (path, lineno, line))
+                out.append((a, b, p[2]))
     return out
 
 
@@ -60,8 +79,6 @@ def run(frames, outdir, script, shot_every=60, trace_out=None,
 
     os.makedirs(outdir, exist_ok=True)
     trace = []
-    saved_opts = game.save_options
-    game.save_options = lambda o: None
     n = 0
     try:
         while n < frames:
@@ -96,7 +113,6 @@ def run(frames, outdir, script, shot_every=60, trace_out=None,
                                   os.path.join(outdir, 'f%05d.png' % n))
             n += 1
     finally:
-        game.save_options = saved_opts
         pygame.quit()
     if trace_out:
         with open(trace_out, 'w') as f:
@@ -104,18 +120,27 @@ def run(frames, outdir, script, shot_every=60, trace_out=None,
     return trace
 
 
-def main():
-    frames = int(sys.argv[1]) if len(sys.argv) > 1 else 600
-    outdir = sys.argv[2] if len(sys.argv) > 2 else '/tmp/replay'
-    script = parse_script(sys.argv[3]) if len(sys.argv) > 3 else []
-    shot_every = 60
-    if '--shot' in sys.argv:
-        shot_every = int(sys.argv[sys.argv.index('--shot') + 1])
-    trace_out = os.path.join(outdir, 'trace.json') if '--trace' in sys.argv \
-        else None
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog='replay.py',
+        description='Headless replay of the real game loop with a scripted '
+                    'input file (SDL_VIDEODRIVER=dummy).')
+    ap.add_argument('frames', nargs='?', type=int, default=600,
+                    help='number of frames to run (default 600)')
+    ap.add_argument('outdir', nargs='?', default='/tmp/replay',
+                    help='output directory for PNG frames (default /tmp/replay)')
+    ap.add_argument('script', nargs='?', default=None,
+                    help='input script file: lines of "from to button"')
+    ap.add_argument('--shot', type=int, default=60, metavar='N',
+                    help='save a PNG every N frames, 0 = none (default 60)')
+    ap.add_argument('--trace', action='store_true',
+                    help='write trace.json (per-frame state) into OUTDIR')
+    args = ap.parse_args(argv)
+    script = parse_script(args.script) if args.script else []
+    trace_out = os.path.join(args.outdir, 'trace.json') if args.trace else None
     if trace_out:
-        os.makedirs(outdir, exist_ok=True)
-    trace = run(frames, outdir, script, shot_every, trace_out)
+        os.makedirs(args.outdir, exist_ok=True)
+    trace = run(args.frames, args.outdir, script, args.shot, trace_out)
     scenes = {}
     for r in trace:
         scenes[r['scene']] = scenes.get(r['scene'], 0) + 1

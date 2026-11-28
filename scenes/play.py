@@ -77,6 +77,8 @@ class PlayScene(Scene):
         self.mode = 'play'
         self.timer = 0
         self.particles = Particles()
+        # new round: re-arm the one-shot extra-life flag (ROM round_flags)
+        self.state.scorer.begin_round()
 
     # -------------------------------------------------------------- update
     def update(self, inp):
@@ -98,12 +100,25 @@ class PlayScene(Scene):
                 self.state.game_over = True
                 return 'gameover'
         elif self.mode == 'clearing':
-            self.timer += 1
-            if self.timer >= 90:
-                self.state.bonus = BonusTally()
-                self.state.bonus.time = self.hud.timer_units
-                self.state.bonus.enemies = len(self.enemies.groups)
-                return 'bonus'
+            # m9: self.timer is already incremented once per frame in
+            # update() - incrementing it again here made the clear pause
+            # 45 frames instead of 90.
+            if self.timer >= C.CLEARING_FRAMES:
+                if self.state.round % C.BONUS_SCREEN_EVERY == 0:
+                    # M4: the ROM shows the bonus tally only every 4th
+                    # round (decomp 0x32B8); BonusScene advances the round
+                    # on exit, so this path must not.
+                    self.state.bonus = BonusTally()
+                    self.state.bonus.time = self.hud.timer_units
+                    self.state.bonus.enemies = len(self.enemies.groups)
+                    return 'bonus'
+                # not a bonus round: advance exactly once and go straight to
+                # the next round card
+                self.state.round += 1
+                if self.state.round > C.ROUNDS_MAX:
+                    self.state.game_over = True
+                    return 'gameover'
+                return 'intro'
         elif self.mode == 'timeup':
             if self.timer >= 60:
                 if self.state.lives > 1:
@@ -112,6 +127,9 @@ class PlayScene(Scene):
                 self.state.lives -= 1
                 self.state.game_over = True
                 return 'gameover'
+        # animation timers advance in update(), not in draw() (a headless run
+        # that never draws must not freeze the walk/idle cycle)
+        self.player.update_anim()
         self.particles.update()
         return None
 
@@ -159,7 +177,8 @@ class PlayScene(Scene):
         if self.player.want_fire(inp):
             b = self.player.fire(None)
             if b:
-                self.bullets.fire(b['x'], b['y'], b['dx'])
+                self.bullets.fire(b['x'], b['y'], b['dx'],
+                                  wy=b['y'] + self.player.vscroll)
                 self.particles.muzzle(b['x'], b['y'])
                 self.audio.play_sfx('pickup1')
         if self.player.fire_cooldown:
@@ -167,6 +186,26 @@ class PlayScene(Scene):
 
         # 4. bullets
         self.bullets.update()
+        # 4b. bullets vs the world tiles - ROM 0x1BB2 (the type-0x0C bullet
+        # handler): the bullet's map cell is ((x+cam+2)>>3, (wy+3)>>3) with
+        # wy = y+vscroll baked in at the fire frame (sub_0646).  A solid
+        # cell kills the bullet (entity type 0x0D, SFX
+        # 0x87); a breakable tile additionally takes one of the 3 hits that
+        # break it (per-tile counter at map_ptr+0x400 in the ROM = Level.hits,
+        # SFX 0x88 per hit / 0x8E when it breaks).
+        for b in self.bullets.bullets:
+            # ROM sub_0646: col = (x_world + 2) >> 3, row = (y_world + 3) >> 3
+            bcol = (int(b.x) + int(self.cam) + 2) // C.TILE % C.MAP_COLS
+            brow = (int(b.wy) + 3) // C.TILE % (C.VSCROLL_WRAP // C.TILE)
+            if self.level.solid(bcol, brow):
+                b.dead = True
+                self.audio.play_sfx('0x87')          # ROM 0x1C10: bullet hit
+                if self.level.breakable(bcol, brow):
+                    if self.level.hit_tile(bcol, brow):
+                        self.audio.play_sfx('0x8E')  # ROM 0x1C4D: broken
+                    else:
+                        self.audio.play_sfx('0x88')  # ROM 0x1C38: hit
+                    self.particles.brick(int(b.x) // C.TILE, int(b.y) // C.TILE)
         for b in self.bullets.bullets:
             for e in self.enemies.enemies:
                 if e.state != e.ALIVE or not e.active:

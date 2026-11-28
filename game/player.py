@@ -113,12 +113,6 @@ class Player:
         r0 = ((vscroll + C.PLAYER_SCREEN_Y) % C.VSCROLL_WRAP) // C.TILE
         return [(r0 + i) % C.MAP_ROWS for i in range(3)]
 
-    def cols(self, lead=None):
-        """Tile columns covered; lead=+1 gives the column ahead (moving right)."""
-        x = self.x + (C.PLAYER_W if lead else 0)
-        c0 = x // C.TILE
-        return c0 % C.MAP_COLS, (x + C.PLAYER_W - 1) // C.TILE % C.MAP_COLS
-
     # --------------------------------------------------- ROM collision cells
     def cell_solid(self, level, cam, offset):
         """ROM sub_0630 cell test: row = ((vscroll+offset) mod 224)>>3,
@@ -335,6 +329,16 @@ class Player:
         return False
 
     # ----------------------------------------------------------- animation
+    def update_anim(self):
+        """Advance the animation timers (called from update(), never from
+        draw(): a headless run that skips draw() must not freeze the anim)."""
+        self.anim_timer += 1
+        limit = (C.IDLE_ANIM_INTERVAL if not self.walk_anim_frame
+                 else C.WALK_ANIM_INTERVAL)
+        if self.anim_timer >= limit:
+            self.anim_timer = 0
+            self.anim_index ^= 1
+
     def sprite_name(self):
         """Name of the extracted (pixel-perfect) sprite block to draw."""
         if self.state == self.STATE_FLOAT:
@@ -344,12 +348,6 @@ class Player:
                     'player_33_34_35_36_37_38')[i]
         if self.state == self.STATE_HURT:
             return 'player_21_22_23_24_25_26'
-        self.anim_timer += 1
-        limit = (C.IDLE_ANIM_INTERVAL if not self.walk_anim_frame
-                 else C.WALK_ANIM_INTERVAL)
-        if self.anim_timer >= limit:
-            self.anim_timer = 0
-            self.anim_index ^= 1
         if self.walk_anim_frame:
             return ('player_24_22_28_26_32_30' if self.anim_index == 0
                     else 'player_36_34_40_38_44_42')

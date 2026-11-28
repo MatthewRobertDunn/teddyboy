@@ -177,15 +177,12 @@ class EnemyManager:
         self.groups = []          # list of dicts {required, collected, done}
         for e in level.entities:
             t, col, row = e['type'], e['col'], e['row']
-            if t <= 6:
-                # BG block entity: hatches one walker per block
-                n = self.spawn(t, col, row, variant=len(self.enemies))
-                self.groups.append({'required': 1, 'collected': 0,
-                                    'done': False, 'enemy': n})
-            else:
-                n = self.spawn(t, col, row, variant=len(self.enemies))
-                self.groups.append({'required': 1, 'collected': 0,
-                                    'done': False, 'enemy': n})
+            # types 0-6 place a 3x3 BG block that hatches one walker; types
+            # 7-15 are direct sprite enemies.  Both are one group per entity
+            # until the real group table arrives (ROM 0x071D).
+            n = self.spawn(t, col, row, variant=len(self.enemies))
+            self.groups.append({'required': 1, 'collected': 0,
+                                'done': False, 'enemy': n})
 
     def spawn(self, etype, col, row, variant=0):
         e = Enemy(etype, col, row, variant)
@@ -203,18 +200,6 @@ class EnemyManager:
     def round_clear(self):
         return (all(g['collected'] >= g['required'] for g in self.groups)
                 and all(g['done'] for g in self.groups))
-
-    def hit_test(self, rect):
-        """Enemy hit by a bullet -> returns the enemy or None."""
-        bx, by, bw, bh = rect
-        for e in self.enemies:
-            if e.state != Enemy.ALIVE or not e.active:
-                continue
-            ex, ey = e.screen_pos(0)
-            if bx < ex + C.PLAYER_W and bx + bw > ex and \
-               by < ey + C.PLAYER_H and by + bh > ey:
-                return e
-        return None
 
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         for e in self.enemies:
