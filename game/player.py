@@ -1,39 +1,91 @@
-"""Player: state machine walker with jump, gravity, brick breaking, shooting.
+"""Player: state-machine walker with a faithful ROM jump, brick breaking,
+shooting.
 
-Faithful model (reverse-engineered from SMS ROM):
+Vertical model (reverse-engineered from the SMS ROM and validated FRAME-BY-FRAME
+against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
+/workspace/jumpdyn/runs - see VERIFICATION.md "Jump implementation"):
 
-* The player's sprite remains fixed at screen Y 86 during normal walking and jumping.
-  Screen X is locked to 120.
-* Jump is triggered by a rising edge on SMS button 1 ('a') when grounded (state 8, Y==86).
-  Grounded = state 8, airborne = state 9.
-* Jump physics: initial vertical velocity = -2.875 px/frame (0xFD20 8.8 signed fixed point),
-  gravity = +0.125 px/frame² (+0x20). Apex occurs at ~23 frames (~33 px total upward displacement),
-  total airtime ~46 frames.
-* Vertical camera scrolling (vscroll) tracks the player's world Y position modulo 192.
-* Holding Up clamps descent speed to 4 px/frame; Down to 6 px/frame; default 5 px/frame.
-* Button 2 ('b') fires a bullet (5 px/frame, 24-frame life, 8x8 pattern 2).
-* Death float: sprite Y rises 0.625 px/frame after enemy contact (only death moves sprite Y).
+* The sprite NEVER moves during a jump: screen Y stays 86 (ROM 0x1787: the
+  grounded check is object Y == 0x56) and screen X stays 120.  A jump moves
+  the WORLD: the vertical camera byte (RAM 0xC023 / VDP reg 9) is advanced
+  every frame by the *integer part* (floor) of the signed 8.8 velocity
+  accumulator, wrapping mod 224 (the 28-row name table).  The maze is a torus
+  that wraps on both axes, so the world scrolls down as the player rises.
+* Jump trigger: RISING EDGE of pad button 1 (input name 'a') only, only while
+  grounded (object state < 9; grounded = state 0/8) and at the anchored
+  screen Y 86.  Airborne state 9 cannot re-trigger (no double jump, no
+  buffering: a press made in the air is dropped, and holding through landing
+  is not a new edge - measured c2_double / e7_uphold_b).  On trigger: state
+  0xC200 = 9 (ROM 0x183A) and the velocity accumulator = 0xFD20
+  (ROM 0x1A05/0x1A01) = -2.875 px/frame.
+* Frame pipeline (exactly as measured; c1_b500 matches byte-for-byte):
+    trigger frame: acc = 0xFD20, NO scroll advance, no collision tests;
+    every later frame: acc += 0x20 (ROM 0x1A32-0x1A3E, +0.125 px/f^2);
+      on the negative->positive wrap the phase flips to "descending" and the
+      accumulator low byte is zero (that single rule produces the measured
+      8-frame apex hang, f520-f527, with no special-case timer);
+      descending: acc is clamped to 4/5/6 px/f (ROM 0x1A20-0x1A2B: Up/none/
+      Down; the normal jump peaks at 3.5 px/f so the clamp only engages on
+      long falls);
+      vscroll += floor(acc)  (the high byte of the signed 8.8 accumulator);
+      ascent: if the ceiling cell is solid -> acc = 0, phase = descending
+      (ROM 0x1AFD-0x1B0E; measured walk_b: the rise stops after 9 px under
+      the round-1 ceiling/dice);
+      descent: if the feet cell is solid -> land: state 9 -> 8 (ROM 0x1AA2)
+      and vscroll snaps to the solid row boundary (measured landings at
+      vscroll 16/16/48/80).
+* Collision cells (ROM sub_0630 + the DE offsets at 0x1874/0x1A60/0x1ADC):
+  row = ((vscroll + D) mod 224) >> 3 with D = 0x5E (94 = head+8) for the
+  ceiling test and 0x70 (112 = feet, 86 + 26 collision box) for the
+  landing/support tests; columns = ((124 + cam) mod 256) >> 3 and
+  ((131 + cam) mod 256) >> 3 (the 12 px collision box edges).  Solidity =
+  map byte & 0x80 (0x80-0x83 plus the entity-block bytes such as the dice
+  0x90/0x91/0x92 - measured: the walk_b bump hit dice byte 0x92).
+* State 10 = falling (walked off a ledge / fell through a hole): entered from
+  the grounded support check (ROM sub_186Dh, the same feet cells), the
+  accumulator re-initialised to +2.875 px/f (measured 0x02E0 at c5_walkL
+  f534) on the frame after the transition, then the same
+  gravity/advance/landing pipeline.  Falls wrap on the 224 px torus and land
+  on the first solid row (measured c5_walkL: two 32 px falls, landings at
+  vscroll 48 and 80) - there is no pit death in the jump/fall path.
+* Horizontal during a jump: the L/R direction is latched at the press frame
+  (ROM 0x1842-0x1850); walking is PAUSED while rising and at the apex and
+  resumes with the fall at the walk speed (measured c5_walkL).
+* Death float is unchanged and is the only thing that moves the sprite
+  vertically: enemy contact -> hidden ~30 f -> float up at 0.625 px/frame.
 """
 import game.constants as C
 from game import atlas
 
 
 class Player:
-    # state ids mirror RAM 0xC200 / ROM state machine
+    # state ids mirror the ROM player record RAM 0xC200:
+    # 0 = standing, 8 = walking/grounded, 9 = jump, 10 = falling.
+    # Death reuses the separate 0xC026 machine (0 = hidden, 1 = float).
     STATE_IDLE = 0
-    STATE_GROUNDED = C.PLAYER_STATE_GROUNDED # 8
-    STATE_JUMP = C.PLAYER_STATE_JUMP         # 9
-    STATE_HURT = 0                           # death hidden state
-    STATE_FLOAT = 1                          # death float state
+    STATE_GROUNDED = 8
+    STATE_JUMP = 9
+    STATE_FALL = 10
+    STATE_HURT = 0                          # death: hidden (0xC026 = 0)
+    STATE_FLOAT = 1                         # death: float (0xC026 = 1)
+
+    # 8.8 fixed point velocity constants (ROM 0x1A05/0x1A01 and 0x20 gravity)
+    V_INIT_JUMP = 0xFD20                    # -2.875 px/frame
+    V_INIT_FALL = 0x02E0                    # +2.875 px/frame
+    V_GRAVITY = 0x20
+    V_WRAP = 0x10000
 
     def __init__(self):
         self.reset(86, facing_left=True)
 
     def reset(self, y=86, facing_left=True):
         self.x = C.PLAYER_SCREEN_X            # screen X, always 120
-        self.y = y                            # screen Y (always 86 except death float)
-        self.world_y = 0.0                    # world Y position (0 = anchored standing)
-        self.vy = 0.0                         # vertical velocity in px/frame (signed)
+        self.y = y                            # screen Y, always 86 except death
+        self.vacc = 0                         # signed 8.8 velocity accumulator
+        self.vphase = 0                       # 0 = ascent, 1 = descent (0xC217)
+        self.jsub = 0                         # jump init frame pending
+        self.fsub = 0                         # fall init frame pending
+        self.vscroll = C.VSCROLL_Y            # vertical camera byte (RAM 0xC023)
         self.facing_left = facing_left
         self.anim_timer = 0
         self.anim_index = 0
@@ -43,16 +95,23 @@ class Player:
         self.walk_anim_frame = 0
         self.scroll_fraction = 0              # +2,+1,+1,+1 pattern pointer
         self.pending_scroll = 0
+        self.air_dir = 0                      # L/R latched at the jump press
 
     # ------------------------------------------------------------- geometry
     @property
     def rect(self):
         return (self.x, self.y, C.PLAYER_W, C.PLAYER_H)
 
-    def rows(self, vscroll=0):
-        """Tile rows the sprite overlaps (torus-wrapped, VSCROLL-aware)."""
-        r0 = (self.y + vscroll) // C.TILE
-        return [r % C.MAP_ROWS for r in range(r0, r0 + 3)]
+    def sprite_row(self):
+        """Name-table row of the sprite top: ((vscroll + 86) mod 224) >> 3."""
+        return ((self.vscroll + C.PLAYER_SCREEN_Y) % C.VSCROLL_WRAP) // C.TILE
+
+    def rows(self, vscroll=None):
+        """Tile rows the sprite overlaps (torus-wrapped, vscroll-aware)."""
+        if vscroll is None:
+            vscroll = self.vscroll
+        r0 = ((vscroll + C.PLAYER_SCREEN_Y) % C.VSCROLL_WRAP) // C.TILE
+        return [(r0 + i) % C.MAP_ROWS for i in range(3)]
 
     def cols(self, lead=None):
         """Tile columns covered; lead=+1 gives the column ahead (moving right)."""
@@ -60,89 +119,198 @@ class Player:
         c0 = x // C.TILE
         return c0 % C.MAP_COLS, (x + C.PLAYER_W - 1) // C.TILE % C.MAP_COLS
 
+    # --------------------------------------------------- ROM collision cells
+    def cell_solid(self, level, cam, offset):
+        """ROM sub_0630 cell test: row = ((vscroll+offset) mod 224)>>3,
+        cols = ((124+cam) mod 256)>>3 and ((131+cam) mod 256)>>3
+        (the 12 px collision box edges).  Solidity = map byte & 0x80."""
+        row = ((self.vscroll + offset) % C.VSCROLL_WRAP) // C.TILE
+        c0 = (((124 + cam) % 256) >> 3)
+        c1 = (((131 + cam) % 256) >> 3)
+        return (level.solid(c0, row) or level.solid(c1, row))
+
     # ------------------------------------------------------------- movement
-    def walk(self, level, direction, cam_now=0, particles=None, vscroll=0):
+    def walk(self, level, direction, cam_now=0, particles=None, vscroll=None):
         """direction: +1 right / -1 left.  Advances the camera; returns the
-        camera delta in px (0 when blocked).
+        camera delta in px (0 when blocked or when horizontal motion is
+        paused, i.e. rising/apex during a jump).
+
+        ``cam_now`` is the current camera position; the leading tile column is
+        evaluated at the *new* position (that is where the sprite will be).
         """
-        if self.state not in (self.STATE_GROUNDED, self.STATE_JUMP):
+        if self.state not in (self.STATE_IDLE, self.STATE_GROUNDED,
+                              self.STATE_JUMP, self.STATE_FALL):
             return 0
-        i = self.scroll_fraction % 4
-        step = C.WALK_FRACTION[i]
-        self.scroll_fraction += 1
-        cam = direction * step
+        if self.state == self.STATE_JUMP and self._int_part(self.vacc) < 1:
+            # Direction is latched at the press frame, but horizontal motion
+            # is paused during the rise AND the apex (measured walk_b: the
+            # camera freezes at the press value until the fall's first
+            # -/+1 px scroll step, i.e. while floor(vel) < 1).
+            return 0
+        cam = direction * C.WALK_FRACTION[self.scroll_fraction % 4]
         cam_new = cam_now + cam
         if direction > 0:
             self.facing_left = False
+            # leading edge: x + PLAYER_COLLISION_W (measured, see constants)
             col = (self.x + C.PLAYER_COLLISION_W + cam_new) // C.TILE % C.MAP_COLS
         else:
             self.facing_left = True
             col = (self.x - 1 + cam_new) // C.TILE % C.MAP_COLS
+        # Measured against the emulator (d_scroll): holding right scrolls the
+        # camera 0 -> 109 with uninterrupted +2,+1,+1,+1 deltas; the 0x83
+        # bricks at head height (round 1 row 12, cols 18-22) neither block nor
+        # break - only the 0x80-0x82 walls stop the walk (lead col 30).
         blocked = any(level.solid(col, r) and not level.is_brick(col, r)
                       for r in self.rows(vscroll))
         if blocked:
             return 0
+        # cadence advances only when the step is actually applied, so the
+        # +2,+1,+1,+1 phase does not drift after wall contact
+        self.scroll_fraction += 1
         self.pending_scroll += cam
         return cam
 
-    # ------------------------------------------------------------- jump & gravity
-    def try_jump(self, inp):
-        """Initiate jump on rising edge of button 1 ('a') if grounded (state < 9, y == 86)."""
-        if self.state < self.STATE_JUMP and self.y == C.JUMP_GROUNDED_Y:
-            if inp.pressed('a'):
-                self.state = self.STATE_JUMP
-                self.vy = C.JUMP_VELOCITY # -2.875 px/f
+    # ----------------------------------------------------------- jump input
+    def want_jump(self, inp):
+        """True on this frame's rising edge of button 1 while grounded.
 
-    def update_vertical(self, level, inp):
-        """Update vertical physics (jumping/falling) and update world_y.
-        Returns True if alive.
+        ROM 0x1804 `bit 4,b` (edge latch) -> 0x1834: `cp 9 / ret nc` rejects
+        any state >= 9 (no double jump), 0x1787 requires the anchored
+        screen Y 0x56.  A press held in the air is dropped (no buffering);
+        holding through landing produces no new edge.
         """
-        if self.state not in (self.STATE_GROUNDED, self.STATE_JUMP):
-            return True
+        return (inp.pressed('a') and
+                self.state in (self.STATE_IDLE, self.STATE_GROUNDED) and
+                self.y == C.JUMP_GROUNDED_Y)
 
+    def jump(self, inp=None):
+        """Enter jump state 9 with the ROM's initial velocity 0xFD20.
+
+        ``inp`` (optional) samples the held L/R for the air-direction latch
+        (ROM 0x1842-0x1850: both directions cancel)."""
+        self.state = self.STATE_JUMP
+        self.vacc = self.V_INIT_JUMP
+        self.vphase = 0
+        self.jsub = 0
+        if inp is not None:
+            self.air_dir = (1 if inp.down('right')
+                            else -1 if inp.down('left') else 0)
+
+    # ---------------------------------------------------- vertical dynamics
+    def vy(self):
+        """Velocity in px/frame (float, signed) for telemetry."""
+        v = self.vacc
+        return (v - self.V_WRAP) / 256.0 if v >= 0x8000 else v / 256.0
+
+    def _int_part(self, acc):
+        """floor(acc / 256) of the signed 8.8 accumulator = its high byte."""
+        h = (acc >> 8) & 0xFF
+        return h - 256 if h >= 128 else h
+
+    def _snap_to_row(self):
+        """Snap the vertical camera to the solid row boundary under the feet
+        (measured: every ROM landing restores vscroll to the exact row base -
+        16/16/48/80 in the probe runs).  The feet sit at screen Y 112, so the
+        row base is ((vscroll + 112) & 0xF8) - 112."""
+        feet = C.PLAYER_SCREEN_Y + C.PLAYER_FEET_OFF          # 112
+        self.vscroll = (((self.vscroll + feet) & 0xF8) - feet) % C.VSCROLL_WRAP
+
+    def update_vertical(self, level, inp, cam):
+        """One frame of vertical physics.  Returns False only when the death
+        float finished (handled elsewhere); the jump/fall path never kills."""
         if self.state == self.STATE_JUMP:
-            # Gravity: add +0.125 per frame
-            self.vy += C.JUMP_GRAVITY
-            
-            # Apply fall speed clamp during descent (vy > 0)
-            if self.vy > 0:
+            if self.jsub == 0:
+                # trigger frame: accumulator initialised, NO advance yet
+                # (measured: vscroll stays 16 on the press frame, f500)
+                self.jsub = 1
+                return True
+            old = self.vacc
+            self.vacc = (old + self.V_GRAVITY) % self.V_WRAP
+            if old >= 0xFFE0:
+                # negative->positive wrap: phase flip to descent, low byte 0
+                # (ROM 0x1A3F-0x1A41; this IS the apex hang: floor(0)=0)
+                self.vphase = 1
+            if self.vphase == 0:
+                # ascent: ceiling test with the PRE-advance vscroll
+                # (ROM 0x1ADC-0x1B0E, cell offset 0x5E = head + 8)
+                if self.cell_solid(level, cam, 0x5E):
+                    self.vacc = 0
+                    self.vphase = 1
+                    return True
+            else:
+                # descent: fall clamp 4/5/6 px/f (ROM 0x1A20-0x1A2B)
                 clamp = C.FALL_CLAMP_DEFAULT
                 if inp.down('up'):
                     clamp = C.FALL_CLAMP_UP
                 elif inp.down('down'):
                     clamp = C.FALL_CLAMP_DOWN
-                self.vy = min(self.vy, float(clamp))
+                if self.vacc > (clamp << 8):
+                    self.vacc = (clamp << 8) | (self.vacc & 0xFF)
+            # scroll advance = floor(accumulator), mod 224
+            self.vscroll = (self.vscroll + self._int_part(self.vacc)) \
+                % C.VSCROLL_WRAP
+            if self.vphase == 1:
+                # descent: landing test with the POST-advance vscroll
+                # (feet cells, offset 0x70 = 86 + 26)
+                if self.cell_solid(level, cam, 0x70):
+                    self.state = self.STATE_GROUNDED
+                    self._snap_to_row()
+            return True
 
-            # Integrate world_y
-            self.world_y += self.vy
-
-            # Landing check: if returned to baseline (or below) and unsupported/landing
-            if self.world_y >= 0 and self.vy >= 0:
-                self.world_y = 0.0
-                self.vy = 0.0
+        if self.state == self.STATE_FALL:
+            if self.fsub == 0:
+                # frame after the transition: (re)initialise the accumulator
+                # downward (ROM state-10 init, measured 0x02E0 at f534)
+                self.vacc = self.V_INIT_FALL
+                self.fsub = 1
+                return True
+            self.vacc = (self.vacc + self.V_GRAVITY) % self.V_WRAP
+            clamp = C.FALL_CLAMP_DEFAULT
+            if inp.down('up'):
+                clamp = C.FALL_CLAMP_UP
+            elif inp.down('down'):
+                clamp = C.FALL_CLAMP_DOWN
+            if self.vacc > (clamp << 8):
+                self.vacc = (clamp << 8) | (self.vacc & 0xFF)
+            self.vscroll = (self.vscroll + self._int_part(self.vacc)) \
+                % C.VSCROLL_WRAP
+            if self.cell_solid(level, cam, 0x70):
                 self.state = self.STATE_GROUNDED
+                self._snap_to_row()
+            return True
 
-        # Torus fall check (if falling off gaps)
-        # Note: sprite stays at Y 86 during normal jump; world_y expresses offset.
+        # grounded (states 0/8): support check with the frame-start camera
+        # (ROM sub_186Dh, the same feet cells).  No support -> falling.
+        if not self.cell_solid(level, cam, 0x70):
+            self.state = self.STATE_FALL
+            self.vphase = 0
+            self.fsub = 0
+            self.vacc = 0
         return True
 
     # -------------------------------------------------------------- weapons
     def want_fire(self, inp):
-        """Button 2 ('b') fires bullet."""
-        return self.state in (self.STATE_GROUNDED, self.STATE_JUMP) and inp.pressed('b')
+        """Button 2 ('b') fires - rising edge, as in the ROM."""
+        return (self.state in (self.STATE_IDLE, self.STATE_GROUNDED,
+                               self.STATE_JUMP, self.STATE_FALL) and
+                inp.pressed('b'))
 
     def fire(self, world):
         if self.fire_cooldown > 0:
             return None
         self.fire_cooldown = 12
         dx = -C.BULLET_SPEED if self.facing_left else C.BULLET_SPEED
-        return {'x': self.x + (0 if self.facing_left else C.PLAYER_W),
-                'y': self.y + 14, 'dx': dx, 'life': C.BULLET_LIFE}
+        # MEASURED (j_early f460): the bullet SAT slot 13 spawns at Y = 98
+        # (= sprite top + 12) and the first left-facing bullet at x = 124
+        # (= sprite left + 4)
+        return {'x': self.x + (4 if self.facing_left else C.PLAYER_W),
+                'y': self.y + 12, 'dx': dx, 'life': C.BULLET_LIFE}
 
     # --------------------------------------------------------------- damage
     def hurt(self):
         """Enemy contact: 0xC026 3 -> 0 (hidden) -> 1 (float)."""
-        if self.state not in (self.STATE_GROUNDED, self.STATE_JUMP):
+        if self.state not in (self.STATE_IDLE, self.STATE_GROUNDED,
+                              self.STATE_JUMP, self.STATE_FALL):
             return False
         self.state = self.STATE_HURT
         self.float_timer = 0
@@ -157,9 +325,10 @@ class Player:
                 self.float_timer = 0
             return False
         if self.state == self.STATE_FLOAT:
-            # MEASURED: -1,-1,0 repeating = 0.625 px/frame upward
-            k = self.float_timer % 3
-            self.y -= 2 if k < 2 else 0
+            # MEASURED (idle2 f747-f883): -1 on 5 of every 8 frames
+            # = 5 px / 8 f = 0.625 px/frame upward (DEATH_FLOAT_NUM/DEN)
+            if self.float_timer % C.DEATH_FLOAT_DEN < C.DEATH_FLOAT_NUM:
+                self.y -= 1
             if self.float_timer >= C.DEATH_FLOAT_FRAMES:
                 self.state = self.STATE_IDLE
                 return True
@@ -193,4 +362,3 @@ class Player:
             img = atlas.pygame.transform.flip(img, True, False)
         # the SMS VDP draws a sprite one scanline below its SAT Y value
         surf.blit(img, (self.x, self.y + 1))
-

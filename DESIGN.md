@@ -17,12 +17,19 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
 - Fixed 60 Hz timestep, decoupled render. Internal framebuffer 256x192, drawn to a
   scaled window (default 4x = 1024x768) with nearest-neighbour integer scaling.
 - All game logic in pixel units of the original; no floats drift.
+- Vertical world metrics: the ROM's name table is 28 rows (224 px) and the
+  vertical camera byte (RAM 0xC023 / VDP reg 9) wraps mod 224.  This engine
+  renders a 256x224 level surface: the 24 extracted map rows plus the ROM's
+  4 pre-wrapped rows (rows 24-27 = a repeat of rows 0-3), so the on-screen
+  wrap matches the ROM exactly.  All vscroll/camera wrap math uses 224; the
+  collision grid is the 24-row projection (row % 24), which is exact for
+  every solid row - see VERIFICATION.md "Jump implementation".
 
 ## Project layout
     teddyboy/
       main.py            entry point, window, main loop, scene manager
       config.py          constants: scale, colors, paths, options
-      input.py           keyboard + gamepad mapping (SMS pad: dpad, A=jump, B=fire, Start)
+      input.py           keyboard + gamepad mapping (SMS pad: dpad, button1=JUMP, button2=SHOOT, Start)
       scenes/
         __init__.py
         title.py         attract/title screen, 1P/2P select, high score
@@ -32,7 +39,8 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
         gameover.py      game over + hi-score entry if applicable
       game/
         level.py         level load from assets/level_data.json, tile collision grid
-        player.py        physics + state machine + shooting
+        player.py        physics + state machine + jump (8.8 fixed-point
+                         velocity accumulator driving vscroll) + shooting
         enemy.py         enemy types, AI, spawn/despawn
         projectile.py    bullets
         hud.py           TOP / 1UP / 2UP / ROUND / REMAIN / TIME

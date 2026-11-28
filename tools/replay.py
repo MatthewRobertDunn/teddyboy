@@ -77,6 +77,8 @@ def run(frames, outdir, script, shot_every=60, trace_out=None,
             if scene_name == 'play':
                 ps = app.scene
                 rec.update({'cam': int(ps.cam),
+                            'vscroll': int(ps.player.vscroll),
+                            'vvel': round(ps.player.vy(), 3),
                             'player_x': ps.player.x,
                             'player_y': int(ps.player.y),
                             'player_state': ps.player.state,

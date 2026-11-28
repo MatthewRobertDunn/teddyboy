@@ -27,12 +27,14 @@ class Enemy:
     def __init__(self, etype, col, row, variant=0):
         self.type = etype
         self.variant = variant
-        # world position (px, torus-wrapped)
+        # world position (px).  wx wraps at 256 (the horizontal torus); wy is
+        # the name-table Y and wraps at 224 (the vertical torus, 28 rows) -
+        # spawn rows 24-27 are the ROM's pre-wrapped band.
         self.col = col % C.MAP_COLS          # spawn cell (for the 3x3 block)
-        self.row = row % C.MAP_ROWS
+        self.row = row % (C.VSCROLL_WRAP // C.TILE)
         self.has_block = etype <= 6           # types 0-6 place a BG block
         self.wx = col * C.TILE
-        self.wy = row * C.TILE
+        self.wy = (row % (C.VSCROLL_WRAP // C.TILE)) * C.TILE
         self.state = self.ALIVE
         self.dir = -1 if variant % 2 else 1          # PLACEHOLDER: start dir
         self.anim = 0
@@ -49,9 +51,11 @@ class Enemy:
     def rect(self):
         return (self.wx, self.wy, C.PLAYER_W, C.PLAYER_H)
 
-    def screen_pos(self, cam):
+    def screen_pos(self, cam, vscroll=C.VSCROLL_Y):
         x = int(self.wx - cam) % C.MAP_W_PX
-        y = (int(self.wy) - C.VSCROLL_Y) % C.MAP_H_PX
+        # vertical: the name table is 28 rows (224 px) and vscroll is the
+        # ROM's RAM 0xC023 - the world scrolls under a fixed screen window
+        y = (int(self.wy) - vscroll) % C.VSCROLL_WRAP
         return x, y
 
     # -------------------------------------------------------------- update
@@ -107,7 +111,7 @@ class Enemy:
             // C.TILE % C.MAP_ROWS
         c0 = int(self.wx) // C.TILE % C.MAP_COLS
         if not any(level.solid(c, foot) for c in range(c0, c0 + 2)):
-            self.wy = (self.wy + C.ENEMY_FALL_SPEED_4_4 / 16.0) % C.MAP_H_PX
+            self.wy = (self.wy + C.ENEMY_FALL_SPEED_4_4 / 16.0) % C.VSCROLL_WRAP
         self.anim += 1
 
     def on_shot(self):
@@ -125,10 +129,10 @@ class Enemy:
         return self.state == self.ALIVE and self.active
 
     # ---------------------------------------------------------------- draw
-    def draw(self, surf, cam, spr_pal):
+    def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         if self.state == self.COLLECTED:
             return
-        x, y = self.screen_pos(cam)
+        x, y = self.screen_pos(cam, vscroll)
         if self.state in (self.DYING, self.SHRUNK):
             # shrink: draw the small collectible sprite (pattern 20 = small
             # effect sprite; PLACEHOLDER until the shrink art is confirmed)
@@ -195,6 +199,6 @@ class EnemyManager:
                 return e
         return None
 
-    def draw(self, surf, cam, spr_pal):
+    def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         for e in self.enemies:
-            e.draw(surf, cam, spr_pal)
+            e.draw(surf, cam, spr_pal, vscroll)

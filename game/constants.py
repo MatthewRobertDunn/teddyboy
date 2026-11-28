@@ -50,13 +50,23 @@ GRAVITY = GRAVITY_4_4 / 16.0             # 0.5 px/frame^2 (float form, engine
 TERMINAL_VELOCITY = TERMINAL_VELOCITY_4_4 / 16.0
 
 # ------------------------------------------------------------------ jump
+# The player is an object with a state machine (RAM 0xC200); the real jump
+# trace is /workspace/jumpdyn/jump_trace.csv (run c1_b500, frame-exact):
+#   f500 state 0->9, acc = 0xFD20 (-2.875 px/f); rise f501-f519 (vscroll
+#   16->201 = 39 px up); apex-hold f520-f527 (8 frames, vscroll frozen at
+#   201); fall f528-f547; landing f548 (state 9->8, vscroll back to 16).
+#   Airtime 48 frames, apex height 39 px.  Frame-exact matching requires the
+#   ROM's 8.8 fixed-point pipeline: acc += 0x20 each frame (AFTER the trigger
+#   frame), then vscroll += floor(acc) (the integer/high byte of the signed
+#   16-bit accumulator), mod 224.
 # ROM 0x1A05 writes C214=0xFD, ROM 0x1A01 writes C215=0x20  ->  0xFD20
 # signed 8.8 fixed point = -736/256 = -2.875 px/frame upward (init velocity).
 JUMP_VELOCITY = -736 / 256.0             # ROM 0x1A05/0x1A01: 0xFD20
 # ROM 0x1A32-0x1A3E adds 0x0020 to the velocity each frame.
 JUMP_GRAVITY = 0x20 / 256.0              # ROM 0x1A32-0x1A3E: +0.125 px/frame^2
-# ROM 0x1A20-0x1A2B: held C002 fall-clamp high byte B: default 5, Up (bit0) 4,
-# Down (bit1) 6.
+# ROM 0x1A20-0x1A2B: held C002 fall-clamp byte: default 5, Up (bit 0) 4,
+# Down (bit 1) 6 px/frame - only engages on long falls (the normal jump's
+# descent peaks at 3.5 px/f, measured byte-identical with Up/Down held).
 FALL_CLAMP_DEFAULT = 5                   # ROM 0x1A20-0x1A2B
 FALL_CLAMP_UP = 4                        # ROM 0x1A20-0x1A2B (Up = slow fall)
 FALL_CLAMP_DOWN = 6                      # ROM 0x1A20-0x1A2B (Down = fast fall)
@@ -65,8 +75,17 @@ PLAYER_STATE_GROUNDED = 8                # ROM 0x1AA2 / grounded
 PLAYER_STATE_JUMP = 9                    # ROM 0x183A / airborne (no double jump)
 # ROM 0x1787-0x178C: grounded check C20B == 0x56 (86 screen px).
 JUMP_GROUNDED_Y = 0x56                   # ROM 0x1787-0x178C
-# Pit death: ROM 0x053D kills the player when its Y goes below 10 after wrap.
-PIT_DEATH_Y = 10                         # ROM 0x053D (see decomp SUMMARY)
+# Vertical world metrics.  The ROM's name table is 28 rows (224 px): rows
+# 0-23 = the 24-row map, rows 24-27 = a pre-wrapped copy of map rows 0-3,
+# so vertical scrolling wraps at 224 px (VDP reg 9 = RAM 0xC023; measured
+# c5_walkL fall: vscroll free-runs 16 -> 201 -> ... -> 48 -> 80, wrapping
+# mod 224).  This engine renders a 256x224 level surface with the same
+# pre-wrapped rows; collision rows project mod 24 (row % MAP_ROWS).
+VSCROLL_WRAP = 224                       # 28 rows x 8 px (ROM name table)
+PLAYER_SCREEN_Y = 86                     # ROM 0x1787: the anchored sprite Y
+PLAYER_FEET_OFF = 26                     # sprite top + 26 = feet (collision box)
+# ROM sub_0630 collision-cell columns: (124+cam) and (131+cam) mod 256 >> 3
+# (the 12 px collision box edges, screen x 120..131).
 
 # ------------------------------------------------------- death float animation
 # MEASURED (idle2 f747-f924, v1 f741-f920): Y -= 1,1,0 repeating = 0.625 px/f.

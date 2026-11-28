@@ -14,6 +14,7 @@ from config import DEFAULT_KEYMAP
 class Input:
     def __init__(self, scripted=None):
         self.keys = set()
+        self._held = set()                  # KEYDOWN-latched physical keys
         self.prev = set()
         self.quit_event = False
         self._pad_prev = set()
@@ -66,15 +67,24 @@ class Input:
         self.frame += 1
         self._pad_prev = self.pad if hasattr(self, 'pad') else set()
         self.prev = self.keys
-        self.keys = set()
         self.quit_event = False
+        # Keyboard hold latch: pygame does not repeat KEYDOWN, so rebuilding
+        # self.keys from the event queue alone made a real held key register
+        # for exactly ONE frame (only scripted input and gamepads worked).
+        # KEYDOWN latches the key until its KEYUP; get_pressed() additionally
+        # catches keys already held before the game started (a no-op under
+        # the dummy video driver, which always reports all-False).
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.quit_event = True
             elif event.type == pygame.KEYDOWN:
-                self.keys.add(event.key)
+                self._held.add(event.key)
             elif event.type == pygame.KEYUP:
-                self.keys.discard(event.key)
+                self._held.discard(event.key)
+        held = pygame.key.get_pressed()
+        polled = {code for codes in self.keymap.values()
+                  for code in codes if held[code]}
+        self.keys = self._held | polled
         self.pad = self._pad_buttons()
         if self.scripted:
             for (a, b, btn) in self.scripted:

@@ -105,25 +105,43 @@ class PlayScene(Scene):
         return None
 
     def _update_play(self, inp):
-        # 1. camera scroll (world moves, player screen X is locked)
-        if inp.down('right'):
-            d = self.player.walk(self.level, +1, self.cam)
-            self.cam = (self.cam + d) % C.MAP_W_PX
+        # the collision tests use the camera value at the START of the frame
+        # (the ROM applies the walk displacement to C022 only after the entity
+        # dispatcher; measured c5_walkL f532/f533 support timing)
+        cam0 = self.cam
+        # 1. jump trigger: rising edge of button 1, grounded only (ROM 0x1804
+        #    -> 0x1834; state < 9 and object Y == 0x56); the held L/R is
+        #    latched for the air direction (ROM 0x1842-0x1850)
+        if self.player.want_jump(inp):
+            self.player.jump(inp)
+        # 2. horizontal walk (the world moves, the player screen X is locked;
+        #    during a jump the LATCHED direction walks, paused while
+        #    rising/at the apex and resuming with the fall - walk_b measured)
+        if self.player.state == self.player.STATE_JUMP and \
+                self.player.air_dir:
+            d = self.player.walk(self.level, self.player.air_dir,
+                                 self.cam, vscroll=self.player.vscroll)
+        elif inp.down('right'):
+            d = self.player.walk(self.level, +1, self.cam,
+                                 vscroll=self.player.vscroll)
             self.player.walk_anim_frame = 1 if d else 0
         elif inp.down('left'):
             # walk() already returns a SIGNED delta (-step when walking left),
             # so it must always be added to the camera.  Subtracting it made
             # holding left scroll the world right, i.e. the player walked
             # right for both left and right input.
-            d = self.player.walk(self.level, -1, self.cam)
-            self.cam = (self.cam + d) % C.MAP_W_PX
+            d = self.player.walk(self.level, -1, self.cam,
+                                 vscroll=self.player.vscroll)
             self.player.walk_anim_frame = 1 if d else 0
         else:
             self.player.walk_anim_frame = 0
+            d = 0
+        self.cam = (self.cam + d) % C.MAP_W_PX
 
-        # 2. gravity / torus fall
-        if not self.player.fall(self.level):
-            self._die()
+        # 3. vertical physics: the jump/fall state machine advances the
+        #    vertical camera byte (RAM 0xC023 / VDP reg 9); the sprite never
+        #    moves - the WORLD scrolls (see game/player.py)
+        if not self.player.update_vertical(self.level, inp, cam0):
             return
 
         # 3. fire
@@ -142,7 +160,7 @@ class PlayScene(Scene):
             for e in self.enemies.enemies:
                 if e.state != e.ALIVE or not e.active:
                     continue
-                ex, ey = e.screen_pos(self.cam)
+                ex, ey = e.screen_pos(self.cam, self.player.vscroll)
                 if (abs(((b.x - ex + C.MAP_W_PX / 2) % C.MAP_W_PX) -
                         C.MAP_W_PX / 2) < 12 and
                         abs(b.y - ey) < 20):
@@ -161,7 +179,7 @@ class PlayScene(Scene):
         # 6. player vs enemies
         px, py = self.player.x, self.player.y
         for e in self.enemies.enemies:
-            ex, ey = e.screen_pos(self.cam)
+            ex, ey = e.screen_pos(self.cam, self.player.vscroll)
             if abs(ex - px) < 14 and abs(ey - py) < 22:
                 if e.can_collect():
                     e.state = e.COLLECTED
@@ -182,7 +200,6 @@ class PlayScene(Scene):
             self.timer = 0
             self.audio.play_sfx('round_clear')
             return
-
         # 8. timer
         self.hud.tick()
         if self.hud.time_up():
@@ -201,15 +218,18 @@ class PlayScene(Scene):
     def draw(self, surf):
         bg, spr = self.pal
         ox, oy = self.particles.offset
-        # the world blits at -cam with horizontal wrap (torus)
-        # torus blit: the 256x192 playfield wraps on both axes
+        # the world blits at (-cam, -vscroll) with wrap on BOTH axes (torus).
+        # The level surface is 256x224 (28 rows, the ROM's name table incl.
+        # the 4 pre-wrapped rows) and the vertical camera is the ROM's
+        # RAM 0xC023 / VDP reg 9 - the sprite stays at screen (120, 86) while
+        # the WORLD scrolls (the jump moves the world, not the player).
         x0 = -int(self.cam) % C.MAP_W_PX
-        y0 = -C.VSCROLL_Y + oy
+        y0 = -(int(self.player.vscroll) % C.VSCROLL_WRAP) + oy
         for dx in (0, -C.MAP_W_PX):
-            for dy in (0, C.MAP_H_PX):
+            for dy in (0, C.VSCROLL_WRAP):
                 surf.blit(self.level_surface, (x0 + dx + ox, y0 + dy))
         # entities & player
-        self.enemies.draw(surf, self.cam, spr)
+        self.enemies.draw(surf, self.cam, spr, self.player.vscroll)
         if self.mode != 'dying' or self.player.state == self.player.STATE_FLOAT:
             self.player.draw(surf, spr)
         self.bullets.draw(surf, spr)

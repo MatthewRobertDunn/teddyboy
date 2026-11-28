@@ -28,7 +28,8 @@ SDL_VIDEODRIVER=dummy python3 tools/replay.py 1500 /tmp/out script.txt --shot 10
 ```
 
 `script.txt` uses the same format as the emulator harness: lines of
-`from to button`, e.g. `30 34 start`, `200 700 right`, `300 304 a`.
+`from to button`, e.g. `30 34 start`, `200 700 right`, `300 304 a`
+(`a` = SMS button 1 = jump, `b` = button 2 = shoot).
 `--trace` writes `trace.json` with the per-frame camera / player-Y / enemy
 positions for comparison against the emulator, and `--shot N` saves a PNG every
 N frames.  Compare with:
@@ -52,11 +53,12 @@ python3 tools/compare_emu.py /tmp/out/trace.json /path/to/emulator_dumps 1
 | Fullscreen | F11 | — |
 | Scale −/+ | − / + | — |
 
-* **Jump.** SMS Button 1 (mapped to Z/Space/Gamepad B/cross) initiates a jump
-  from grounded state 8 to airborne state 9 with initial vertical velocity -2.875 px/f
-  (ROM 0xFD20) and gravity +0.125 px/f² (ROM 0x20). Holding Up clamps fall speed to
-  4 px/f, Down to 6 px/f (default 5 px/f). The player sprite stays fixed at screen
-  Y 86; the jump is expressed by vertical world scroll (camera VSCROLL).
+* **Jump** — SMS Button 1 (Z/Space/gamepad B) while grounded: state 8→9,
+  velocity 0xFD20 = −2.875 px/f, gravity +0.125 px/f², apex 39 px at ~23 f
+  with the measured 8-frame apex hang, airtime 48 f, landing back to state 8.
+  The sprite stays at screen (120, 86); the WORLD scrolls vertically
+  (vscroll mod 224).  Up/Down clamp the fall to 4/6 px/f (default 5).
+  Verified frame-by-frame against the emulator (VERIFICATION.md §0).
 
 ## What a user sees
 
@@ -84,11 +86,16 @@ python3 tools/compare_emu.py /tmp/out/trace.json /path/to/emulator_dumps 1
 Every tunable lives in `game/constants.py` with its source (ROM address or a
 measurement from per-frame emulator dumps).  Highlights:
 
-* **Jump mechanics.** SMS Button 1 initiates a jump from state 8 to state 9
-  with initial velocity -2.875 px/f (-0x02E0 in 8.8 fixed point, initialised at ROM
-  0x1A01/0x1A05 as 0xFD20) and gravity +0.125 px/f² (ROM 0x1A32). Airborne states
-  cannot retrigger jump. Vertical camera VSCROLL tracks world-Y movement while
-  player sprite Y stays locked at 86 screen px.
+* **Jump mechanics** (see VERIFICATION.md §0 for the full table): rising edge
+  of button 1 while grounded (state < 9 and object Y == 0x56, ROM 0x1834/
+  0x1787); the 8.8 fixed-point velocity accumulator starts at 0xFD20
+  (ROM 0x1A05/0x1A01 = −2.875 px/f) with +0x20 gravity (ROM 0x1A32-0x1A3E =
+  +0.125 px/f²); the vertical camera (RAM 0xC023 / VDP reg 9) advances by
+  `floor(accumulator)` each frame wrapping mod 224, so the 8-frame apex hang
+  and the 48-frame airtime fall out of the fixed-point pipeline exactly as
+  measured; airborne states cannot retrigger (no double jump, no buffering);
+  head hits zero the velocity (ROM 0x1AFD-0x1B0E); the sprite never moves —
+  the world scrolls.
 * **Walk = 1.25 px/frame** with the measured period-4 pattern `+2,+1,+1,+1`
   (camera RAM 0xC024).  Screen X is hard-locked to 120 (SAT slots 7–12).
 * **Collision box 12 px wide, 26 px tall** — measured from the block points

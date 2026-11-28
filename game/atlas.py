@@ -68,12 +68,15 @@ def palettes_data():
 
 # ------------------------------------------------------------------- palettes
 def palette_rgb(cram_bytes):
-    """16 CRAM entries -> 16 (r,g,b) tuples, exactly like the SMS DAC."""
+    """16 CRAM entries -> 16 (r,g,b) tuples, exactly like the SMS DAC.
+
+    Each 2-bit channel maps to the SMS DAC level v*85 (0, 85, 170, 255 -
+    config.SMS_LEVELS)."""
     out = []
     for v in cram_bytes:
-        out.append((((v & 3) * 85) >> 3 << 3,
-                    (((v >> 2) & 3) * 85) >> 2 << 2,
-                    (((v >> 4) & 3) * 85) >> 3 << 3))
+        out.append(((v & 3) * 85,
+                    ((v >> 2) & 3) * 85,
+                    ((v >> 4) & 3) * 85))
     return out
 
 

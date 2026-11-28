@@ -29,6 +29,10 @@ class Level:
         self.entities = rec['entities']
         # rows[r][c] = map_byte
         self.map = [row[:] for row in rec['rows']]
+        # entity-block map bytes (ROM writes the 3x3 block bytes into its map
+        # array - the dice cells carry bytes like 0x90/0x92 which ARE solid,
+        # measured: the walk_b head bump hit dice byte 0x92)
+        self.block_bytes = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
         # how many hits each brick has taken (ROM 0x1BB2: 3 hits -> broken)
         self.hits = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
         self.surface = None
@@ -40,7 +44,11 @@ class Level:
 
     def solid(self, col, row):
         b = self.tile(col, row)
-        return C.TILE_SOLID_MIN <= b <= C.TILE_SOLID_MAX
+        if C.TILE_SOLID_MIN <= b <= C.TILE_SOLID_MAX:
+            return True
+        # entity-block bytes (dice cubes) are solid when bit 7 is set
+        return bool(self.block_bytes[row % C.MAP_ROWS][col % C.MAP_COLS]
+                    & 0x80)
 
     def is_brick(self, col, row):
         return self.tile(col, row) == C.TILE_BRICK
@@ -69,12 +77,23 @@ class Level:
         return C.NAMETABLE_TILE_BASE
 
     def build_surface(self, bg_pal):
-        """Render the whole 256x192 playfield once; play.py re-blits single
-        tiles when the map changes (brick breaking) so per-frame cost is one
-        blit + 1-3 tile blits."""
-        surf = pygame.Surface((C.MAP_W_PX, C.MAP_H_PX))
+        """Render the whole playfield once; play.py re-blits single tiles when
+        the map changes (brick breaking) so per-frame cost is one blit + 1-3
+        tile blits.
+
+        The surface is 256x224 (28 rows): rows 0-23 = the 24-row map, rows
+        24-27 = a copy of rows 0-3 - the ROM's name table is 28 rows tall with
+        the first four map rows pre-wrapped at the bottom, which is what makes
+        vertical scrolling wrap at 224 px (measured on the emulator dumps)."""
+        surf = pygame.Surface((C.MAP_W_PX, C.VSCROLL_WRAP))
         surf.fill(bg_pal[0])
         for r in range(C.MAP_ROWS):
+            y = r * C.TILE
+            for c in range(C.MAP_COLS):
+                surf.blit(atlas.bg_tile(self.cell_tile(c, r), bg_pal),
+                          (c * C.TILE, y))
+        # pre-wrapped band: the ROM's name-table rows 24-27 repeat rows 0-3
+        for r in range(C.MAP_ROWS, C.VSCROLL_WRAP // C.TILE):
             y = r * C.TILE
             for c in range(C.MAP_COLS):
                 surf.blit(atlas.bg_tile(self.cell_tile(c, r), bg_pal),
@@ -86,10 +105,13 @@ class Level:
     def repaint_tile(self, col, row):
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
-        self.surface.fill(self.bg_pal[0], (col * C.TILE, row * C.TILE, 8, 8))
-        self.surface.blit(
-            atlas.bg_tile(self.cell_tile(col, row), self.bg_pal),
-            (col * C.TILE, row * C.TILE))
+        for rr in (row, row + C.MAP_ROWS):
+            if rr >= C.VSCROLL_WRAP // C.TILE:
+                break
+            self.surface.fill(self.bg_pal[0], (col * C.TILE, rr * C.TILE, 8, 8))
+            self.surface.blit(
+                atlas.bg_tile(self.cell_tile(col, rr), self.bg_pal),
+                (col * C.TILE, rr * C.TILE))
 
     def redraw_rect(self, col, row, w, h):
         for r in range(row, row + h):

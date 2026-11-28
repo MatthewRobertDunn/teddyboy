@@ -13,6 +13,10 @@ class GameOverScene(Scene):
         super().__init__(app)
         self.wait = 300
 
+    def enter(self):
+        """Reset the wait counter on every re-entry (set_scene runs it)."""
+        self.wait = 300
+
     def update(self, inp):
         super().update(inp)
         self.wait -= 1

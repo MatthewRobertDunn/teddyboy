@@ -11,6 +11,14 @@ class BonusScene(Scene):
         super().__init__(app)
         self.wait = 180
         self.shown = 0
+        self.scored = False
+
+    def enter(self):
+        """Reset the tally state - without this the 2nd+ bonus screen skips
+        after 1 frame (set_scene runs on every re-entry)."""
+        self.wait = 180
+        self.shown = 0
+        self.scored = False
 
     def update(self, inp):
         super().update(inp)

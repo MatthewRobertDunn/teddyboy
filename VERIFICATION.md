@@ -4,6 +4,140 @@ Everything below was run independently against the emulator oracle
 (Gearsystem libretro core via `/workspace/front2`, ROM
 `/workspace/uploads/Teddy Boy (USA, Europe).sms`) during final packaging.
 
+## 0. Jump implementation (verified frame-by-frame against the emulator)
+
+The definitive jump spec is `/workspace/jumpdyn/answer.md` (+ the dynamic probe's
+per-frame trace `jump_trace.csv`); the input mapping (button 1 = JUMP,
+button 2 = SHOOT) is `/workspace/jump2/jump_trigger.md`.  All numbers below are
+ROM addresses or measurements from `/workspace/jumpdyn/runs`.
+
+### 0.1 Mechanics as implemented (`game/player.py`, `game/constants.py`)
+
+* **State machine on the ROM's player record (RAM 0xC200):** 0 = standing,
+  8 = grounded/walking, 9 = jump, 10 = falling (walked off a ledge / fell
+  through a hole).  Death reuses the separate 0xC026 machine.
+* **Trigger:** rising edge of pad button 1 (input name `a` = Z/Space/gamepad
+  B/cross) only, only while `state < 9` (ROM 0x1834 `cp 9 / ret nc`) and only
+  at the anchored screen Y `0x56` = 86 (ROM 0x1787-0x178C).  Airborne presses
+  are dropped (no buffering); holding through landing is not a new edge
+  (measured c2_double / e7_uphold_b).  The held L/R is latched at the press
+  frame (ROM 0x1842-0x1850).
+* **The sprite never moves during a jump** — screen Y stays 86, X stays 120.
+  The jump moves the WORLD: the vertical camera byte (RAM 0xC023 / VDP reg 9)
+  is advanced every frame by the integer part (floor) of the signed 8.8
+  velocity accumulator, wrapping **mod 224** (28 name-table rows; the level
+  surface this engine renders is 256×224 = the 24 map rows + the ROM's 4
+  pre-wrapped rows, verified against the emulator nametable).
+* **Constants:** initial velocity 0xFD20 = −2.875 px/f (ROM 0x1A05/0x1A01),
+  gravity +0x20 = +0.125 px/f² (ROM 0x1A32-0x1A3E), descent clamp 4/5/6 px/f
+  for Up/none/Down held (ROM 0x1A20-0x1A2B — only engages on long falls; the
+  normal jump peaks at 3.5 px/f), landing selects state 8 (ROM 0x1AA2),
+  head-hit zeroes the accumulator and flips the phase (ROM 0x1AFD-0x1B0E).
+* **Frame pipeline (exactly as measured):** trigger frame = accumulator set,
+  NO scroll advance (vscroll stays 16 on the press frame); every later frame =
+  `acc += 0x20` → on the negative→positive wrap the phase flips and the low
+  byte zeroes (this single rule produces the measured 8-frame apex hang with
+  no special-case timer) → descent clamp → `vscroll += floor(acc) mod 224` →
+  ascent: ceiling cell solid ⇒ `acc = 0`, phase = descent; descent: feet cell
+  solid ⇒ land (state 8) and snap vscroll to the solid row boundary.
+* **Collision cells (ROM sub_0630 + the DE offsets at 0x1874/0x1A60/0x1ADC):**
+  row = `((vscroll + D) mod 224) >> 3` with D = 0x5E (94, head+8) for the
+  ceiling test and 0x70 (112 = feet = 86 + 26) for landing/support; columns =
+  `((124 + cam) mod 256) >> 3` and `((131 + cam) mod 256) >> 3` (the 12 px
+  collision box edges).  Solidity = map byte & 0x80 — including the entity-
+  block bytes (the dice cube writes bytes like 0x90/0x92 into the ROM's map
+  array; the walk_b bump hit dice byte 0x92), reproduced via
+  `Level.block_bytes`.
+* **State 10 (falling):** entered by the grounded support check (ROM
+  sub_186Dh, the same feet cells) when no solid tile is under the feet;
+  the accumulator is re-initialised to +2.875 px/f on the frame after the
+  transition (measured 0x02E0 at c5_walkL f534); the same
+  gravity/advance/landing pipeline; falls wrap on the 224 px torus and land
+  on the first solid row (measured: two 32 px falls, landings at vscroll 48
+  and 80).  There is no pit death in this path.
+* **Horizontal during a jump:** paused while rising AND at the apex
+  (`floor(vel) < 1`), resumed with the fall at the walk speed in the LATCHED
+  direction (measured walk_b: the camera freezes at the press value until the
+  fall's first ±1 px step; measured c5_walkL: horizontal motion resumes only
+  during the fall).
+* **Death float unchanged** (and still the only sprite-Y mover): 5 px per
+  8 frames = 0.625 px/f upward after enemy contact.
+
+### 0.2 Verification numbers (engine vs emulator, frame-by-frame)
+
+`tools/test_jump.py` replays the engine's state machine against
+`jump_trace.csv` and checks the derived behaviours headlessly:
+
+| check | result |
+|---|---|
+| clean arc f500-f548: state, vscroll AND velocity per frame vs `jump_trace.csv` | **49/49 frames match byte-for-byte (0 mismatches)** |
+| fresh emulator run (`front2`, script `300 306 a` + `500 506 b`, trigger f500) vs the engine, 53 frames | **0 mismatches; max vscroll deviation 0 px; max velocity deviation 0.000 px/f** |
+| apex height | **39 px** (vscroll 16 → 201 mod 224; ≈ 4.9 tiles) |
+| airtime | **48 frames** (trigger f500 → landing f548; state 9 for f500-f547) |
+| apex hold | **8 frames** (f520-f527, vscroll frozen at 201, vel 0.0→0.875) |
+| vscroll deltas | rise −3×6, −2×8, −1×5 (−39 px); fall +1×8, +2×8, +3×4, landing +3 (+39 px) — identical to the ROM |
+| sprite position during the 48 airborne frames | Y ∈ {86}, X ∈ {120} — never moves (ROM identical) |
+| landing | state 9→8, vscroll restored to 16 (the exact row base) |
+| ceiling bump (walk_b) | rise cut at **9 px** (vscroll 16→7), velocity zeroed, falls back to 16 — **exact** |
+| fall clamps (Up/none/Down) | integer fall speed ≤ 4 / 5 / 6 px/f |
+| no double jump | button 1 ignored on all 46 airborne frames; holding through landing does not re-jump |
+| in-game jump (full `tools/replay.py` run, script `a` in play) | 49-frame arc identical to the ROM's canonical arc |
+
+```bash
+cd /workspace/teddyboy
+printf '30 34 start\n200 204 start\n500 504 a\n' > /tmp/jump_script.txt
+SDL_VIDEODRIVER=dummy python3 tools/replay.py 640 /tmp/jumpout /tmp/jump_script.txt --shot 0 --trace
+python3 tools/test_jump.py          # all checks, uses /workspace/jumpdyn/jump_trace.csv
+# fresh emulator oracle:
+cd /workspace && mkdir -p /tmp/emu_jump && printf '300 306 a\n500 506 b\n' > /tmp/emu_jump_script.txt
+./front2 "/workspace/uploads/Teddy Boy (USA, Europe).sms" 620 /tmp/emu_jump /tmp/emu_jump_script.txt 1 100
+```
+
+### 0.3 Input mapping as shipped
+
+| ROM pad | engine name | keyboard | gamepad | action |
+|---|---|---|---|---|
+| Button 1 | `a` | Z / Space | B / cross | **JUMP** |
+| Button 2 | `b` | X | A / circle | **SHOOT** |
+| Up | `up` | ↑ | d-pad up | slow fall (clamp 4 px/f) |
+| Down | `down` | ↓ | d-pad down | fast fall (clamp 6 px/f) |
+| Left/Right | `left`/`right` | ←→ / A D | d-pad / stick | walk |
+| Start | `start` | Enter | Start | start / pause |
+
+The script format used by `tools/replay.py` (and the emulator harness) is
+unchanged: `a` = button 1 = jump, `b` = button 2 = shoot.
+
+### 0.4 Additional fixes landed with the jump rework
+
+* **C1 (critical):** `Input.update` rebuilt the key set from the event queue
+  only — pygame does not repeat KEYDOWN, so a real held keyboard key
+  registered for exactly one frame (keyboard players could not walk).
+  Fixed with a KEYDOWN/KEYUP hold latch plus a `pygame.key.get_pressed()`
+  merge.  Regression test: `tools/test_input_hold.py` (1 KEYDOWN ⇒
+  `down('right')` True for 10+ frames, edge fires once, KEYUP clears).
+* **C3 (critical):** the pause scene was never registered (Esc/P silently
+  did nothing).  Registered in `main.build_scenes`; `set_scene` stores
+  `pause.under`.  Verified headlessly: play → pause → play.
+* **M6/m6:** bonus/game-over/title now reset their wait/shown/counters in
+  `enter()`, and `set_scene` calls `enter()` on every scene (previously the
+  2nd+ bonus tally lasted 1 frame).  Verified: bonus re-entry wait = 180.
+* **M2:** death float corrected to the measured 5 px / 8 frames = 0.625 px/f
+  (was 4/3 px/f), using the previously-unused `DEATH_FLOAT_NUM/DEN`.
+* **m1:** walk collision rows now sample the live vscroll
+  (`rows(vscroll)`; rows 12-14 at rest as verified against d_scroll).
+* **m2:** the +2,+1,+1,+1 walk cadence now advances only when a step is
+  actually applied (no phase drift after wall contact).
+* **m3:** bullet spawn corrected to the measured SAT values: Y = sprite top
+  +12 (= 98) and the left-facing first bullet at x = sprite left + 4
+  (= 124).
+* **M8:** all vertical camera/vscroll wrap math uses 224 px (28 rows); the
+  level surface is 256×224 with the ROM's pre-wrapped rows 24-27; the enemy
+  world-Y lives in the same 224 px space; the 24-row collision projection is
+  documented in DESIGN.md.
+* **m4:** palette levels are now the exact SMS DAC steps `(v&3)*85`
+  (0/85/170/255); previously the R/B maxima were 248 and G 252 (~3 % dark).
+
+
 ## 1. Headless smoke test
 
 ```bash
@@ -17,8 +151,13 @@ Result: **no exceptions**, 2000 frames, scene histogram
 death/respawn cycle), 80 PNGs + `trace.json` written. Trace: player screen X
 is always **120**, resting Y is **86** (1572/1751 play frames), camera deltas
 `{0: 1736, 1: 9, 2: 4}` (the `+2,+1,+1,+1` walk pattern), player state
-`{3: 1541, 1: 180, 0: 30}` (one enemy-contact death → float → respawn), lives
-3→2, score 0→50. Same result after the packaging cleanup.
+`{8: 1493, 9: 48, 1: 180, 0: 30}` — state 8 = grounded, 9 = the one scripted
+jump (48 airborne frames = the ROM's 48-frame airtime), 0/1 = one enemy-contact
+death → float → respawn (0xC026 machine), lives 3→2. The trace now also
+records `vscroll` and `vvel` per frame for jump comparison (§0).
+Re-run after the jump rework: identical histogram, and the scripted `a` press
+now produces the byte-exact ROM jump arc (§0.2); a 3400-frame no-input run
+keeps vscroll constant at 16 (the attract path never jumps, as in the ROM).
 
 ## 2. Comparison against the emulator oracle
 
@@ -138,6 +277,12 @@ Audio degradation, all verified:
 * The semi-transparent **HUD strip on top during play** is an intentional
   modern addition — the ROM scrolls its HUD rows off-screen (vscroll=16) and
   shows no text HUD while playing.
+* Enemy patrol freeze (review M1), TIME bar drain rate (M3), bonus cadence /
+  scoring (M4/M5) and brick-break wiring (M7) were left to the follow-up agent
+  by instruction — `game/enemy.py`, `game/hud.py`, `scenes/bonus.py` scoring
+  and `Level.hit_tile` are untouched by this rework (except the 224-wrap
+  geometry in enemy.py and the enter() reset in bonus.py, which the review
+  required).
 
 ## 6. Bug fixes (round-1 report)
 
@@ -213,9 +358,11 @@ SDL_VIDEODRIVER=dummy python3 tools/replay.py 2000 /tmp/qa /tmp/qa_script.txt --
 * Previously-verified behaviour still holds after the fixes: scene histogram
   `{'title': 29, 'intro': 220, 'play': 1751}`, player screen X always **120**,
   resting Y **86** (1572/1751 play frames), camera deltas `{0: 1736, 1: 9, 2: 4}`
-  (the `+2,+1,+1,+1` walk pattern), player state `{3: 1541, 1: 180, 0: 30}`
-  (one enemy-contact death → float → respawn), lives 3→2, score 0→50, and
-  **all four enemies are still present in every play frame** (dice persist).
+  (the `+2,+1,+1,+1` walk pattern; the cadence now advances only on applied
+  steps, m2), player state `{8/9/10}` (grounded/jump/fall on the ROM's 0xC200
+  record) + `{0: 30, 1: 180}` for the one enemy-contact death → float →
+  respawn, lives 3→2, and **all four enemies are still present in every play
+  frame** (dice persist).
 * `python3 tools/compare_emu.py /tmp/qa/trace.json /tmp/qa_ref 1` runs clean.
 
 ## 7. Zip acceptance test

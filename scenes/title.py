@@ -38,11 +38,19 @@ class TitleScene(Scene):
         self.demo = DemoInput()
         self.demo_input = None
 
+    def enter(self):
+        """Reset per-entry state (set_scene runs this on every re-entry):
+        restarts the title song after game-over -> title and re-arms the
+        attract-demo delay.  Scene.frame is reset by the base class."""
+        self.demo_frames = 0
+        self.demo_active = False
+        self.starting = False
+        self.start_timer = 0
+        self.audio.play_song('title')
+
     # -------------------------------------------------------------- update
     def update(self, inp):
         super().update(inp)
-        if self.frame == 1:
-            self.audio.play_song('title')
         # colour cycle (measured: the title swaps its CRAM periodically)
         if self.frame % 64 == 0:
             self.app.cycle_title_palette()

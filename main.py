@@ -87,15 +87,19 @@ class App:
             'play': PlayScene(self),
             'bonus': BonusScene(self),
             'gameover': GameOverScene(self),
+            'pause': PauseScene(self),
         }
         self.scene = self.scenes['title']
 
     def set_scene(self, name):
+        if name == 'pause':
+            # remember what we paused so the pause scene can resume it
+            self.scenes['pause'].under = self.scene
         self.scene = self.scenes[name]
-        if name == 'play':
-            self.scene.enter()
-        elif name == 'intro':
-            self.scene.enter()
+        # every scene re-initialises its per-entry state through enter()
+        enter = getattr(self.scene, 'enter', None)
+        if enter:
+            enter()
 
     # ------------------------------------------------------------ palettes
     def palette(self, name):
