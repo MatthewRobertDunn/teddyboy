@@ -28,14 +28,28 @@ class IntroScene(Scene):
         self.player_index = 1
 
     def enter(self):
-        """Called by the app when the scene starts (round may have changed)."""
+        """Called by the app when the scene starts (round may have changed).
+
+        The round intro card is the ROM's round setup: the in-game music
+        0x81 is requested there (ROM 0x0E9D, `ld a,0x81 / ld (0xC080),a` in
+        the round-setup routine) and streams through the card AND gameplay
+        (audio_map.json: scene "round intro card + gameplay, states 3/5").
+        It re-triggers on every round (death -> card and clear -> card), so
+        the song starts over with the card instead of the engine going
+        silent on the card and starting the music late, at play entry.
+        """
         self.wait = C.CARD_DURATION
+        self.audio.play_song('gameplay', restart=True)
 
     def update(self, inp):
         super().update(inp)
         self.wait -= 1
         if inp.pressed('start') or inp.pressed('a') or self.wait <= 0:
-            self.audio.play_sfx('round_start')
+            # round-start jingle 0x89 with C081 = round (ROM 0x1E96/0x1E9A):
+            # the ROM fires it while the 0x81 song is still streaming, so the
+            # music must NOT be stopped here - play.enter() then finds the
+            # song already running and does not restart it.
+            self.audio.play_round_start(self.state.round, stop=False)
             return 'play'
         return None
 

@@ -92,6 +92,14 @@ class App:
             'pause': PauseScene(self),
         }
         self.scene = self.scenes['title']
+        # the boot scene must run its enter() too: every other scene entry
+        # goes through set_scene() -> enter(), but the very first one was only
+        # assigned, so TitleScene.enter() never ran and the title song
+        # (ROM 0x95 @0x0826, fired when the real ROM sets its title state up)
+        # was never requested at startup - the game began silent.  run() has
+        # already created app.audio (and the mixer) before build_scenes(), so
+        # the request reaches the mixer.
+        self.set_scene('title')
 
     def set_scene(self, name):
         if name == 'pause':
