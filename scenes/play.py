@@ -4,7 +4,6 @@ Frame order mirrors the ROM's VBlank flow (0x00FE):
     input -> camera scroll -> player physics -> entities -> bullets ->
     collisions -> particles -> HUD/timer -> render
 """
-import pygame
 
 import game.constants as C
 from game import atlas
@@ -38,8 +37,6 @@ class PlayScene(Scene):
         self.pal = None
         self.level_surface = None
         self.floor_fire = FloorFire()      # floor-fire / collapse state machine
-        self._fire_tile_a = None        # cached fire tile surface (frame A)
-        self._fire_tile_b = None        # cached fire tile surface (frame B)
 
     # ------------------------------------------------------------- set-up
     def enter(self, round_number=None, lives=None, score=None):
@@ -82,62 +79,102 @@ class PlayScene(Scene):
         self.timer = 0
         self.particles = Particles()
         self.floor_fire.reset()
-        self._init_fire_tiles()
         # new round: re-arm the one-shot extra-life flag (ROM round_flags)
         self.state.scorer.begin_round()
 
-    def _init_fire_tiles(self):
-        """Create the 8x8 fire tile surfaces (2-frame animation cycle)."""
-        if self._fire_tile_a is not None:
+    # ------------------------------------------------------- floor-fire
+    # ROM 0x2FB9 (entry countdown) -> 0x302C (idle/fire) -> 0x3065 (tick) ->
+    # 0x3074 (tile clear).  The fire is not a map tile: PLAYER_DRAW 0x303E
+    # rewrites THREE nametable cells (0xC074..+2) with tile 0x0E/0x0F, which
+    # is the red/yellow puff art (nametable 0x10E/0x10F) already in
+    # assets/bg_patterns.json.  The engine paints the same tiles onto the
+    # world surface at (col*8, row*8) and repaints the cells from the map when
+    # the collapse clears them.
+
+    def _floor_fire_cell(self, cam):
+        """Map (col, row) the fire starts at (ROM 0xC074).
+
+        The ROM scans the feet column (0x2FD5-0x300E) for the first tile
+        < 0x84 and stores that cell MINUS ONE.  The engine only ignites the
+        0x83 platform the player is standing on (see the walls-immune note
+        below), so the left/right foot cells of the feet row are enough.
+        """
+        p = self.player
+        feet_row = ((p.vscroll + C.PLAYER_SCREEN_Y + C.PLAYER_FEET_OFF)
+                    % C.VSCROLL_WRAP) // C.TILE
+        left = (((124 + cam) % 256) >> 3) % C.MAP_COLS
+        right = (((131 + cam) % 256) >> 3) % C.MAP_COLS
+        for col in (left, right):
+            # ROM 0x2FDB-0x2FE2 accepts 0x80-0x83, but the task scope says
+            # the fire must not mutate 0x80-0x82 walls ("walls immune"), so
+            # the engine only ignites the 0x83 platform under the feet.  The
+            # ROM's second fire (row 20 of round 1, on 0x80 tiles) clears the
+            # wall via the separate wall-break path - deliberately out of
+            # scope here.
+            if self.level.tile(col, feet_row) == 0x83:
+                return ((col - 1) % C.MAP_COLS, feet_row)
+        return None
+
+    def _paint_fire(self):
+        """Draw the current fire tile on the 3 cells, or repaint them from the
+        map when the fire has stopped."""
+        ff = self.floor_fire
+        tile = ff.fire_tile()
+        for col, row in ff.cells():
+            if tile is None:
+                self.level.repaint_tile(col, row)
+            else:
+                self.level_surface.blit(
+                    atlas.bg_tile(tile, self.pal[0]),
+                    (col * C.TILE, row * C.TILE))
+
+    def _update_floor_fire(self, walked, cam):
+        """Advance the floor-fire state machine one frame and apply its
+        rendering / map changes.  Called BEFORE the vertical physics so the
+        tile clear and the support loss land on the same frame (ROM f812-f814
+        clears the 3 cells and the player falls on the last one)."""
+        ff = self.floor_fire
+        grounded = self.player.state == self.player.STATE_GROUNDED
+        if ff.phase == ff.PHASE_OFF:
+            # The countdown only arms while the player stands on a 0x83
+            # platform; walking or jumping disarms it (the ROM continues the
+            # countdown through a standing jump - see the test docstring for
+            # the measured f691 case - but the task requires "jumping no
+            # trigger", so the engine restarts it on landing).
+            if grounded and self._floor_fire_cell(cam) is not None:
+                ff.start()
             return
-        # Simple 8x8 fire pattern: red/orange pixels on a transparent surface
-        # Frame A: flame pattern 1
-        surf_a = pygame.Surface((8, 8), pygame.SRCALPHA)
-        # Row 0: . . . # . . . .
-        # Row 1: . . # # # . . .
-        # Row 2: . # # # # # . .
-        # Row 3: # # # # # # # #
-        # Row 4: # # # # # # # #
-        # Row 5: . # # # # # . .
-        # Row 6: . . # # # . . .
-        # Row 7: . . . # . . . .
-        colors_a = [
-            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (255, 69, 0, 255),
-            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
-            (0, 0, 0, 0), (0, 0, 0, 0), (255, 165, 0, 255), (255, 165, 0, 255),
-            (255, 165, 0, 255), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
-            (0, 0, 0, 0), (255, 69, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
-            (255, 165, 0, 255), (255, 165, 0, 255), (255, 69, 0, 255), (0, 0, 0, 0),
-            (255, 69, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
-            (255, 165, 0, 255), (255, 165, 0, 255), (255, 69, 0, 255), (0, 0, 0, 0),
-            (0, 0, 0, 0), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
-            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
-            (0, 0, 0, 0), (0, 0, 0, 0), (255, 69, 0, 255), (0, 0, 0, 0),
-            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
-        ]
-        for i, color in enumerate(colors_a):
-            surf_a.set_at((i % 8, i // 8), color)
-
-        # Frame B: slightly different flame pattern
-        surf_b = pygame.Surface((8, 8), pygame.SRCALPHA)
-        colors_b = [
-            (0, 0, 0, 0), (0, 0, 0, 0), (255, 69, 0, 255), (0, 0, 0, 0),
-            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
-            (0, 0, 0, 0), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
-            (255, 165, 0, 255), (255, 165, 0, 255), (0, 0, 0, 0), (0, 0, 0, 0),
-            (255, 69, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
-            (255, 165, 0, 255), (255, 165, 0, 255), (255, 69, 0, 255), (0, 0, 0, 0),
-            (0, 0, 0, 0), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
-            (255, 69, 0, 255), (255, 165, 0, 255), (255, 69, 0, 255), (0, 0, 0, 0),
-            (0, 0, 0, 0), (0, 0, 0, 0), (255, 69, 0, 255), (0, 0, 0, 0),
-            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
-            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
-        ]
-        for i, color in enumerate(colors_b):
-            surf_b.set_at((i % 8, i // 8), color)
-
-        self._fire_tile_a = surf_a
-        self._fire_tile_b = surf_b
+        if ff.phase == ff.PHASE_ENTRY:
+            if walked or not grounded:
+                ff.reset()
+                return
+            if ff.update(False):
+                cell = self._floor_fire_cell(cam)
+                if cell is None:
+                    ff.reset()
+                    return
+                ff.set_cell(*cell)
+                self._paint_fire()
+            return
+        if ff.phase == ff.PHASE_FIRE:
+            prev = ff.fire_tile()
+            ff.update()
+            if ff.phase == ff.PHASE_FIRE:
+                if ff.fire_tile() != prev:
+                    self._paint_fire()
+            else:
+                # FIRE -> COLLAPSE: the collapse repaints the cells from the
+                # map (which still holds 0x83 until each cell is cleared)
+                self._paint_fire()
+            return
+        if ff.phase == ff.PHASE_COLLAPSE:
+            step = ff.collapse_step
+            col = (ff.col + step) % C.MAP_COLS
+            row = ff.row
+            if self.level.tile(col, row) == 0x83:
+                self.level.map[row][col] = 0x00
+            self.level.repaint_tile(col, row)
+            ff.update()
 
     # -------------------------------------------------------------- update
     def update(self, inp):
@@ -220,85 +257,34 @@ class PlayScene(Scene):
         self.player.walk_anim_frame = 1 if d else 0
         self.cam = (self.cam + d) % C.MAP_W_PX
 
-        # 3. vertical physics: the jump/fall state machine advances the
+        # 3. floor-fire (ROM 0x2FB9 entry -> 0x302C idle/fire -> 0x3065 tick
+        #    -> 0x3074 tile clear).  It runs BEFORE the vertical physics so the
+        #    collapse's tile clear and the support loss land on the same frame
+        #    (ROM f812-f814 clears the 3 cells and the player falls on the last
+        #    one).  Once the idle state is entered the ROM handler never reads
+        #    the pad, so input does NOT cancel the fire.
+        self._update_floor_fire(d != 0, cam0)
+
+        # 4. vertical physics: the jump/fall state machine advances the
         #    vertical camera byte (RAM 0xC023 / VDP reg 9); the sprite never
         #    moves - the WORLD scrolls (see game/player.py)
         if not self.player.update_vertical(self.level, inp, cam0):
             return
 
-        # 3. fire
-        fired_this_frame = False
+        # 5. fire
         if self.player.want_fire(inp):
-            fired_this_frame = True
             b = self.player.fire(None)
             if b:
                 self.bullets.fire(b['x'], b['y'], b['dx'],
                                   wy=b['y'] + self.player.vscroll)
                 self.particles.muzzle(b['x'], b['y'])
                 self.audio.play_sfx('pickup1')
-            # firing cancels the floor-fire idle timer
-            self.player.reset_idle_timer()
-            self.floor_fire.reset()
         if self.player.fire_cooldown:
             self.player.fire_cooldown -= 1
 
-        # 3b. floor-fire idle timer (ROM 0xC072 = 0x12, 7-frame anim cycle)
-        # Only starts when the player is grounded on a 0x83 platform tile and
-        # has not moved/jumped/fired.  Once the FIRE phase begins the collapse
-        # runs to completion regardless of later input (the ROM's tile clear
-        # at 0x3074 is unconditional once triggered).
-        player_idle = (self.player.state == self.player.STATE_GROUNDED
-                       and d == 0)
-        if self.floor_fire.phase == self.floor_fire.PHASE_OFF:
-            if player_idle and not fired_this_frame:
-                if not self.player.idle_active:
-                    # check the tile under the player's feet is 0x83 (platform)
-                    feet_row = ((self.player.vscroll + C.PLAYER_SCREEN_Y
-                                 + C.PLAYER_FEET_OFF) % C.VSCROLL_WRAP) // C.TILE
-                    c0 = (((124 + cam0) % 256) >> 3) % C.MAP_COLS
-                    c1 = (((131 + cam0) % 256) >> 3) % C.MAP_COLS
-                    for col in (c0, c1):
-                        if self.level.tile(col, feet_row) == 0x83:
-                            self.player.start_idle_timer()
-                            self.floor_fire.start(col, feet_row)
-                            break
-                else:
-                    self.player.idle_tick()
-            elif self.player.idle_active:
-                self.player.reset_idle_timer()
-        elif self.floor_fire.phase == self.floor_fire.PHASE_IDLE:
-            if not player_idle:
-                # movement/jump cancels the timer before it expires
-                self.player.reset_idle_timer()
-                self.floor_fire.reset()
-            else:
-                self.player.idle_tick()
-                self.floor_fire.update()
-
-        # 3c. fire / collapse phases (run to completion once triggered)
-        elif self.floor_fire.phase in (self.floor_fire.PHASE_FIRE,
-                                       self.floor_fire.PHASE_COLLAPSE):
-            if self.floor_fire.update():
-                if self.floor_fire.igniting:
-                    # fire phase started: play ignite SFX
-                    self.audio.play_sfx(C.FLOOR_FIRE_SFX_IGNITE)
-                elif self.floor_fire.collapsing:
-                    # collapse: clear BOTH foot columns (ROM sub_30cbh with
-                    # BC=0x0202 walks a 2-cell span) so the existing support
-                    # check fails and the real FALL physics takes over.
-                    row = self.floor_fire.row
-                    for col in (self.floor_fire.col,
-                                (self.floor_fire.col + 1) % C.MAP_COLS):
-                        if self.level.tile(col, row) == 0x83:
-                            self.level.map[row][col] = 0x00
-                            self.level.repaint_tile(col, row)
-                    self.audio.play_sfx(C.FLOOR_FIRE_SFX_COLLAPSE)
-                    self.floor_fire.reset()
-                    self.player.reset_idle_timer()
-
-        # 4. bullets
+        # 6. bullets
         self.bullets.update()
-        # 4b. bullets vs the world tiles - ROM 0x1BB2 (the type-0x0C bullet
+        # 6b. bullets vs the world tiles - ROM 0x1BB2 (the type-0x0C bullet
         # handler): the bullet's map cell is ((x+cam+2)>>3, (wy+3)>>3) with
         # wy = y+vscroll baked in at the fire frame (sub_0646).  A solid
         # cell kills the bullet (entity type 0x0D, SFX
@@ -337,11 +323,11 @@ class PlayScene(Scene):
         self.bullets.bullets = [b for b in self.bullets.bullets
                                 if not b.dead]
 
-        # 5. enemies + the shared DICE hatch scheduler (ROM 0x071D/0x079C)
+        # 7. enemies + the shared DICE hatch scheduler (ROM 0x071D/0x079C)
         self.enemies.update(self.level)
         self.dice.update()
 
-        # 6. player vs enemies
+        # 8. player vs enemies
         px, py = self.player.x, self.player.y
         for e in self.enemies.enemies:
             ex, ey = e.screen_pos(self.cam, self.player.vscroll)
@@ -370,7 +356,7 @@ class PlayScene(Scene):
                     self._die()
                     return
 
-        # 7. round clear (ROM 0x071D): every die hatched (pips==0) AND every
+        # 9. round clear (ROM 0x071D): every die hatched (pips==0) AND every
         # die-done flag set.  With no eyeball bugs alive the bonus game state
         # is entered (ROM 0x074C), otherwise the round completes.  (A round
         # with no dice at all - e.g. round 97 - falls back to the generic
@@ -382,7 +368,7 @@ class PlayScene(Scene):
             self.timer = 0
             self.audio.play_sfx('round_clear')
             return
-        # 8. timer
+        # 10. timer
         self.hud.tick()
         if self.hud.time_up():
             self.mode = 'timeup'
@@ -410,17 +396,8 @@ class PlayScene(Scene):
         for dx in (0, -C.MAP_W_PX):
             for dy in (0, C.VSCROLL_WRAP):
                 surf.blit(self.level_surface, (x0 + dx + ox, y0 + dy))
-        # floor-fire overlay (drawn on top of the level surface, below entities)
-        if self.floor_fire.phase == self.floor_fire.PHASE_FIRE:
-            fire_tile = self._fire_tile_a if self.floor_fire.fire_frame() == 0 \
-                else self._fire_tile_b
-            # The fire burns across BOTH foot columns at the player's feet
-            # (screen X 120..135, feet screen Y 112).  The player screen X is
-            # locked at 120, so the tile columns are 15 and 16.
-            fire_y = (C.PLAYER_SCREEN_Y + C.PLAYER_FEET_OFF) // C.TILE * C.TILE
-            for fire_x in (C.PLAYER_SCREEN_X,
-                           C.PLAYER_SCREEN_X + C.TILE):
-                surf.blit(fire_tile, (fire_x, fire_y))
+        # The fire tiles are painted directly onto level_surface by
+        # _paint_fire() (world space), so no per-frame overlay is needed.
 
         # entities & player
         self.enemies.draw(surf, self.cam, spr, self.player.vscroll)

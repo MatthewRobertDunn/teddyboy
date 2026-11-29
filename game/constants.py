@@ -376,18 +376,38 @@ BONUS_TALLY_FRAMES = 240                 # BONUSROUND: frames for the tally scre
 BONUS_MESSAGE_FRAMES = 180               # BONUSROUND: frames for the snail msg screen
 
 # --------------------------------------------------------- floor-fire / collapse
-# ROM-derived: idle timer at RAM 0xC072 = 0x12 (18) cycles of 7 frames.
-# First cycle is 1 frame (0xC071 starts at 1), subsequent cycles are 7 frames.
-# Total idle delay: 1 + 17*7 = 120 frames before the idle-expiry flag (0xC06F=3).
-# The ROM's PLAYER_TILE_COLLISION (0x3074) clears tile 0x83 to 0x00 on the
-# frame after the timer expires; the user reports a fire animation phase between
-# idle expiry and collapse.  We model that as a 30-frame fire phase.
-FLOOR_FIRE_IDLE_FRAMES = 120     # ROM 0xC072=0x12, 0xC071 cycle=7 -> 1+17*7
-FLOOR_FIRE_FIRE_FRAMES = 30      # estimated fire animation duration
-FLOOR_FIRE_MAP_BYTE = 0x84       # new map byte for the fire tile (not in ROM)
-FLOOR_FIRE_TILE_NUMBER = 0x184   # nametable tile = map_byte | 0x100
-FLOOR_FIRE_SFX_IGNITE = '0x88'   # ROM 0x1C38: brick hit SFX
-FLOOR_FIRE_SFX_COLLAPSE = '0x8E' # ROM 0x1C4D: brick break SFX
+# Traced frame-by-frame from the ROM (/tmp/ff_run3, a poke-assisted idle run
+# that survives the round-1 enemies).  Three states, all driven by the player
+# update selector RAM 0xC070:
+#
+# 1) entry countdown -- ROM 0x2FB9 (state 1): C072 counts down 255 -> 0, 256
+#    frames.  A horizontal camera move of >= 16 px (0x2FC0-0x2FCC) resets it to
+#    0.  Vertical motion (jumping) does not touch it.  When it reaches 0 the
+#    ROM scans the feet column (0x2FD5-0x300E) for the first tile < 0x84,
+#    stores that cell - 1 in RAM 0xC074, and enters state 2.
+# 2) idle / FIRE -- ROM 0x302C (PLAYER_ANIM_IDLE): C071 is a 7-frame cycle
+#    (0x3031) and every 7 frames C072 decrements (0x3029 initialises it to
+#    0x12 = 18).  PLAYER_DRAW (0x303E-0x3064) writes the fire tile 0x0E/0x0F
+#    (selected by C072 bit 0) to THREE consecutive nametable cells starting at
+#    0xC074.  With the nametable's 0x100 base these are tiles 0x10E / 0x10F -
+#    the red/yellow puff art that is already in assets/bg_patterns.json
+#    (vram_tile_number 0x10E/0x10F).  Total 1 + 17*7 = 120 frames.  Input does
+#    NOT cancel this state once entered (the handler never reads the pad).
+# 3) collapse -- ROM 0x3065 (PLAYER_ANIM_TICK) + 0x3074 (TILE_COLLISION): for
+#    C071 = 1,2,3 the tile at 0xC074 is cleared (0x83 -> 0x00 + sub_30CB with
+#    BC=0x0202) and 0xC074 advances one cell; the feet lose support and the
+#    existing FALL physics takes over.
+#
+# Frames measured in /tmp/ff_run3: entry starts f436 (C072 255), idle starts
+# f691 (C072 18), first fire tile f692, expiry f811, 3 tiles cleared
+# f812-f814, player falls f814, lands f825.  The whole cycle repeats on the
+# next platform (f1071 -> f1191 -> f1451).
+FLOOR_FIRE_ENTRY_FRAMES = 256    # ROM 0x2FB9: C072 255 -> 0 (one frame each)
+FLOOR_FIRE_IDLE_FRAMES = 120     # ROM 0x302C: 1 + 17*7 (C072 0x12 -> 0)
+FLOOR_FIRE_ANIM_FRAMES = 7       # ROM 0x302C/0x3031: C071 7-frame cycle
+FLOOR_FIRE_TILE_A = 0x10E        # ROM PLAYER_DRAW 0x303F-0x3041: C072 even
+FLOOR_FIRE_TILE_B = 0x10F        # ROM PLAYER_DRAW 0x303F-0x3041: C072 odd
+FLOOR_FIRE_CELLS = 3             # ROM PLAYER_DRAW writes 3 nametable cells
 
 # --------------------------------------------------------------- presentation
 DEFAULT_SCALE = 4
