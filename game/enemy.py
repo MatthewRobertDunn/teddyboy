@@ -4,19 +4,12 @@ The real behaviour table (types, patrol rules, per-type speeds) is still being
 extracted by another agent; until it lands this module implements the
 documented, observable behaviour and is structured so the table can replace it:
 
-  * spawn from the per-round entity list (types 0-15, position col/row),
-  * walk on platforms / patrol between walls, ~1 px/frame (bounded patrol was
-    observed: "walkers ~1px/frame with bounded patrol; one moved vertically
-    at 8px/frame"),
-  * shot -> shrink state -> collectible; touching a shrunk enemy collects it
-    (arcade rule, decomp 0x1DC6: progress at 0xCB83+16k vs required
-    0xCB89+16k, completion flag 0xCB8A),
-  * touching an unshrunk enemy kills the player.
-
 Placeholder flags are marked PLACEHOLDER: below.  Enemy groups (per round)
 track collected/required counts so the round-clear rule in play.py matches
 ROM 0x071D.
 """
+import random
+
 import game.constants as C
 from game import atlas
 
@@ -29,9 +22,12 @@ class Enemy:
     # (ix+0x17) and the vertical velocity lives in the 8.8 accumulator at
     # ix+0x14/0x15.  States 10/11 belong to the player object, not enemies.
 
-    def __init__(self, etype, col, row, variant=0):
+    def __init__(self, etype, col, row, variant=0, rng=None):
         self.type = etype
         self.variant = variant
+        # landing-turn RNG (ROM l2064h reads the Z80 R register).  Injectable
+        # like scenes/bonusround.randomise_items(rng) so tests stay deterministic.
+        self.rng = rng or random
         # world position (px).  wx wraps at 256 (the horizontal torus); wy is
         # the name-table Y and wraps at 224 (the vertical torus, 28 rows) -
         # spawn rows 24-27 are the ROM's pre-wrapped band.
@@ -61,7 +57,9 @@ class Enemy:
         self._vy_acc = 0               # ROM ix+0x14/0x15 (8.8 signed fixed point)
         self._jump_row = 0             # ROM ix+0x18: trigger probe row (b=1..5)
         self._ground_y = 0.0           # ROM ix+0x19: Y when the jump started
-        self._landed = False           # ROM ix+0x01 bit 2: landed -> turn next frame
+        self._landed = False           # ROM ix+0x01 bit 2: landed -> next frame l2060h
+        self._wall_hit = False         # ROM ix+0x17 bit 6: airborne wall probe hit
+        self._bounce = False           # ROM ix+0x17 bit 4: re-jump with the same b
 
     # ------------------------------------------------------------- geometry
     @property
@@ -110,97 +108,157 @@ class Enemy:
                 self.dir = -self.dir
             return
         # l2060h: after landing the ROM negates vx (turns around)
+        # l2032h bit2 -> l2060h: the frame after a landing decides the direction
         if self._landed:
             self._landed = False
-            self.dir = -self.dir
-        rows = [r % C.MAP_ROWS for r in
-                range(int(self.wy) // C.TILE, int(self.wy) // C.TILE + 3)]
-        # ROM l2094h feet-probe row: Y + ix+0x1C (0x17) + 4 = Y + 27
-        foot = (int(self.wy) + C.ENEMY_FEET_PROBE_OFF) // C.TILE % C.MAP_ROWS
+            if self._landing_turn():
+                # l2064h `ld a,r; and 3; jr nz` -> 1 in 4 turns (l206ah)
+                self._turn()
+                return                    # l206ah ends with ret: no move this frame
+            if self._bounce:
+                # l208bh: hit a wall and landed on the take-off Y -> re-jump
+                self._bounce = False
+                self._start_jump(self._jump_row)
+                return
         if self.airborne:
-            # l1ef4h: gravity + integrate + collide while airborne (ix+0x17 bit 7)
-            self._update_flight(level, rows, foot)
+            # l1ef4h: gravity + probes + integrate while airborne (ix+0x17 bit 7)
+            self._update_flight(level)
             self.anim += 1
             return
-        # grounded movement (l2094h): ground probes at X+5 and X+10
-        g1 = level.solid((int(self.wx) + C.ENEMY_GROUND_PROBE_COLS[0]) // C.TILE
-                         % C.MAP_COLS, foot)
-        g2 = level.solid((int(self.wx) + C.ENEMY_GROUND_PROBE_COLS[1]) // C.TILE
-                         % C.MAP_COLS, foot)
-        if not (g1 and g2):
-            # no ground at the leading foot -> hop off the ledge (l20ebh: b=5)
-            self._start_jump(5)
-        else:
-            # wall probe at the leading edge (X + dir?+18 : -2), row Y+16
-            lead = int(self.wx) + (C.ENEMY_WALL_LEAD[0] if self.dir > 0
-                                   else C.ENEMY_WALL_LEAD[1])
-            lcol = lead // C.TILE % C.MAP_COLS
-            if level.solid(lcol, (int(self.wy) + C.ENEMY_WALL_PROBE_OFFS[0])
-                           // C.TILE % C.MAP_ROWS):
-                # l2123h: probe rows upward (b=4,3,2,1); first open row -> jump
-                jumped = False
-                for b, off in zip((4, 3, 2, 1), C.ENEMY_WALL_PROBE_OFFS):
-                    r = (int(self.wy) + off) // C.TILE % C.MAP_ROWS
-                    if not level.solid(lcol, r):
-                        self._start_jump(b)
-                        jumped = True
-                        break
-                if not jumped:
-                    # all four rows solid: full wall -> turn around (l206ah)
-                    self.dir = -self.dir
-            if not self.airborne:
-                self.wx = (self.wx + self.speed * self.dir) % C.MAP_W_PX
+        self._walk_and_probe(level)
         self.anim += 1
 
     # ------------------------------------------------- ENEMY JUMP (ROM l2020h/l2094h/l2123h, physics l1ef4h)
+    def _col(self, px):
+        return int(px) // C.TILE % C.MAP_COLS
+
+    def _row(self, py):
+        return int(py) // C.TILE % C.MAP_ROWS
+
+    def _turn(self):
+        """l206ah: flip the direction bit (ix+0x17 bit0 / ix+0x07), negate vx
+        (ix+0x12/0x13) and clear the wall-hit flag (bit6)."""
+        self.dir = -self.dir
+        self._wall_hit = False
+        self._bounce = False
+
+    def _landing_turn(self):
+        """ROM l2064h: ``ld a,r; and 003h; jr nz,l208bh`` -- the turn at l206ah
+        is taken only when the low two bits of the Z80 refresh register are 0,
+        i.e. 1 landing in 4; the other 3 fall through to the walk/re-jump path
+        without turning (measured 37/203 landings in /tmp/enemy_jump1, the R
+        register is only pseudo-random so the trace is biased below 1/4).
+        Modelled with the project RNG (injectable, like
+        scenes/bonusround.randomise_items)."""
+        odds = C.ENEMY_LAND_TURN_ODDS
+        rng = self.rng
+        if hasattr(rng, 'getrandbits'):
+            return rng.getrandbits(2) == 0
+        return int(rng.random() * odds) % odds == 0
+
     def _start_jump(self, row_b):
         """Begin a jump.  ``row_b`` is the ROM's probe counter (ix+0x18): 5 for
-        the ledge hop (no ground at the leading foot), 1..4 for a wall opening
-        found at that row going up.  Initial vy comes from the ROM table at
-        0x2119 (8.8 fixed point, negative = up); vx is left unchanged (the trace
-        shows x keeps advancing at the walk speed during the whole flight)."""
+        the ledge hop (no ground under the body, or nothing solid ahead),
+        1..4 for a wall opening found at that row going up.  Initial vy comes
+        from the ROM table at 0x2119 (8.8 fixed point, negative = up); vx is
+        left unchanged and the jump frame itself does not move: l20f0h stores
+        0 in the ROM's movement pointer (0xC028), so the walk step is skipped."""
         self.airborne = True
         self._jump_row = row_b
-        self._ground_y = self.wy
+        self._ground_y = self.wy               # ix+0x19 (integer Y at take-off)
         self._vy_acc = C.ENEMY_JUMP_VY_TABLE_8_8[row_b - 1]
+        self._wall_hit = False                 # `and 0xed` clears bit4 (bounce)
+        self._bounce = False
 
-    def _body_cols(self, wx):
-        c0 = int(wx) // C.TILE % C.MAP_COLS
-        c1 = (int(wx) + C.PLAYER_W - 1) // C.TILE % C.MAP_COLS
-        return (c0, c1)
+    def _walk_and_probe(self, level):
+        """Grounded walk + jump trigger (ROM l2094h/l20d3h/l2123h).
 
-    def _update_flight(self, level, rows, foot):
-        """Airborne physics (ROM l1ef4h + position integration in sub_0471h).
+        The walk step (vx, 1 px/frame) is applied at l209a *before* the probes,
+        so the enemy still steps on the frame a full wall turns it around
+        (l2123h -> l206ah); a jump clears the movement pointer (l20f0h) and the
+        landing turn (l206ah from l2060h) returns before it is set, so neither
+        of those frames moves the enemy.
+        """
+        step = self.speed * self.dir               # vx for this frame (l209a)
+        foot = self._row(self.wy + C.ENEMY_FEET_PROBE_OFF)
+        cols = [self._col(self.wx + off) for off in C.ENEMY_GROUND_PROBE_COLS]
+        if not all(level.solid(c, foot) for c in cols):
+            self._start_jump(5)                    # l20ebh: no ground -> hop
+            return
+        # l20c0h: leading edge X+18 (dir 1) / X-2 (dir 0), rows Y+16,+24,+32
+        lcol = self._col(self.wx + (C.ENEMY_WALL_LEAD[0] if self.dir > 0
+                                    else C.ENEMY_WALL_LEAD[1]))
+        down = [level.solid(lcol, self._row(self.wy + off))
+                for off in C.ENEMY_WALL_ROW_DOWN]
+        if down[0] or down[1]:
+            # l2123h: walk up rows Y+16,+8,+0,-8; first open row -> jump
+            for b, off in zip((4, 3, 2, 1), C.ENEMY_WALL_ROW_UP):
+                if not level.solid(lcol, self._row(self.wy + off)):
+                    self._start_jump(b)
+                    return
+            self._turn()                           # all four solid -> l206ah
+        elif not down[2]:
+            self._start_jump(5)                    # nothing ahead -> hop
+        if not self.airborne:
+            self.wx = (self.wx + step) % C.MAP_W_PX
 
-        vy accumulates +0x30 per frame (8.8), capped at 0x500 (5 px/f) while
-        falling; the 8.8 Y position integrates vy and wraps mod 224; a solid
-        ceiling zeroes vy; touching ground while falling lands (clears the
-        airborne flag and turns around next frame).  Horizontal motion keeps
-        the walk vx the whole flight (verified in the trace)."""
+    def _update_flight(self, level):
+        """Airborne physics (ROM l1ef4h + position update in sub_0471h).
+
+        Order matters and was verified frame-by-frame: gravity, then the vy
+        store, then the probes -- all with the PRE-integration Y, because the
+        position update runs later (sub_0471h uses the 0xC028/0xC02A values
+        this routine leaves behind).  So a probe hit clamps the MOVEMENT for
+        the frame instead of correcting the position afterwards; that is why
+        the ROM never sinks into a platform and why the apex frame does not
+        move at all (vy forced to 0).
+        """
+        y0, x0 = int(self.wy), int(self.wx)
         vy = self._vy_acc + C.ENEMY_JUMP_GRAVITY_8_8
-        if vy > C.ENEMY_JUMP_TERMINAL_VY_8_8:
-            vy = C.ENEMY_JUMP_TERMINAL_VY_8_8
-        # ceiling bump while rising
-        if vy < 0:
-            head = (int(self.wy) - 1) // C.TILE % C.MAP_ROWS
-            c0, c1 = self._body_cols(self.wx)
-            if any(level.solid(c, head) for c in (c0, c1)):
-                vy = 0
-        self._vy_acc = vy
-        self.wy = (self.wy + vy / 256.0) % C.VSCROLL_WRAP
-        # horizontal: keep walking speed, stop at a side wall
-        new_wx = (self.wx + self.speed * self.dir) % C.MAP_W_PX
-        lead = int(new_wx) + (C.PLAYER_W if self.dir > 0 else -1)
-        lcol = lead // C.TILE % C.MAP_COLS
-        if not any(level.solid(lcol, r) for r in rows):
-            self.wx = new_wx
-        # landing: falling and solid ground under the feet
-        if vy > 0:
-            c0, c1 = self._body_cols(self.wx)
-            if any(level.solid(c, foot) for c in (c0, c1)):
-                self.airborne = False
+        falling = vy >= 0
+        # l1f12h: once falling at >= 5 px/f the record keeps the old value, but
+        # the movement below still uses the new one (the ROM only skips the
+        # store, it does not cap the integration)
+        if not (falling and vy >= C.ENEMY_JUMP_TERMINAL_VY_8_8):
+            self._vy_acc = vy
+        move = vy / 256.0
+        landed = False
+        cols = [self._col(x0 + off) for off in C.ENEMY_FLIGHT_PROBE_COLS]
+        if not falling:
+            # l1fcch: body row Y+9 (ix+0x21 == 0 keeps b=9); a solid cell means
+            # the body is pressed into a wall/ceiling -> vy = 0 (l1fefh, bit2
+            # of ix+0x17 is always set for walkers so there is no -vy bounce)
+            if any(level.solid(c, self._row(y0 + C.ENEMY_FLIGHT_CEIL_OFF))
+                   for c in cols):
+                move = 0.0
                 self._vy_acc = 0
-                self._landed = True
+        else:
+            feet = y0 + C.ENEMY_BODY_H_PX          # l1f38h: d = Y + ix+0x1c
+            if any(level.solid(c, self._row(feet)) for c in cols):
+                move = 0.0                         # l1f7eh: land, no movement
+                landed = True
+            elif any(level.solid(c, self._row(feet + C.ENEMY_FLIGHT_SNAP_OFF))
+                     for c in cols):
+                # l1f6dh: clamp to the last pixel row above the platform
+                a = 7 - ((feet + 1) & 7)
+                if a < (vy >> 8) + 1:
+                    move = float(a)
+                    landed = True
+        # l1f89h: airborne wall probe (always runs, also after the ceiling hit)
+        lcol = self._col(x0 + (C.ENEMY_FLIGHT_WALL_LEAD[0] if self.dir > 0
+                               else C.ENEMY_FLIGHT_WALL_LEAD[1]))
+        self._wall_hit = any(level.solid(lcol, self._row(y0 + off))
+                             for off in C.ENEMY_FLIGHT_WALL_ROWS)
+        self.wy = (self.wy + move) % C.VSCROLL_WRAP
+        if not self._wall_hit:
+            self.wx = (self.wx + self.speed * self.dir) % C.MAP_W_PX
+        if landed:
+            # l1f85h + the state handler (l2048h): airborne off, landed flag
+            # set; a wall hit plus a landing on the take-off Y sets bit4, which
+            # makes the next frame re-jump with the same counter (l208bh).
+            self.airborne = False
+            self._landed = True
+            self._bounce = self._wall_hit and y0 == int(self._ground_y)
 
     # ------------------------------------------------------------- ENEMYPHYS
     def _shrink_body_rect(self):
@@ -363,6 +421,8 @@ class Enemy:
         self.airborne = False
         self._vy_acc = 0
         self._landed = False
+        self._wall_hit = False
+        self._bounce = False
         # ENEMYPHYS: initialise shrink bounce physics (ROM 0x1D69 shot handler
         # sets vx = +-0x200; 0x1D94 adds the knock-up vy = 0xFD80 = -2.5 px/f)
         d = 1 if shot_dir is None or shot_dir > 0 else -1
@@ -408,9 +468,10 @@ class EnemyManager:
     group per entity until the real group table arrives.
     """
 
-    def __init__(self, level):
+    def __init__(self, level, rng=None):
         self.enemies = []
         self.groups = []          # list of dicts {required, collected, done}
+        self.rng = rng            # landing-turn RNG (None -> the random module)
         for e in level.entities:
             t, col, row = e['type'], e['col'], e['row']
             # types 0-6 place a 3x3 BG block that hatches one walker; types
@@ -421,7 +482,7 @@ class EnemyManager:
                                 'done': False, 'enemy': n})
 
     def spawn(self, etype, col, row, variant=0):
-        e = Enemy(etype, col, row, variant)
+        e = Enemy(etype, col, row, variant, rng=self.rng)
         self.enemies.append(e)
         return e
 

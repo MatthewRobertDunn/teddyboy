@@ -207,22 +207,53 @@ ENEMY_PATROL = 'platform'                # 'platform' | 'bounce' | 'vertical'
 # Trigger (handler l2094h/l2123h, confirmed against the map in both traces):
 #   * ground probes at (X+5, feet) and (X+10, feet), feet = Y + 0x17 + 4 = Y+27:
 #     if either is free -> ledge hop, probe counter b=5
-#   * else wall probe at leading edge X + (dir?+18:-2): if the cell at Y+16 is
-#     solid, probe rows Y+16, Y+8, Y+0, Y-8 with counters b=4,3,2,1; the first
-#     OPEN row jumps with table[b-1]; all four solid -> turn around (l206ah)
+#   * else the leading edge X + (dir?+18:-2) is walked down rows Y+16, Y+24,
+#     Y+32 (l20d3h): a solid cell at Y+16 or Y+24 -> l2123h, which probes
+#     upward rows Y+16, Y+8, Y+0, Y-8 with counters b=4,3,2,1 -- the first
+#     OPEN row jumps with table[b-1], all four solid -> turn (l206ah); solid
+#     only at Y+32 -> plain walk (ground ahead); nothing solid -> hop b=5.
+# Object record layout used below (stride 0x30 at RAM 0xC200; walkers are
+# objects 4-11): ix+0x08/0x09 X 8.8, ix+0x0a/0x0b Y 8.8, ix+0x12/0x13 vx (8.8,
+# big-endian pair), ix+0x14/0x15 vy (8.8, big-endian), ix+0x17 flags (bit0 dir,
+# bit1 falling, bit2 no ceiling bounce, bit4 re-jump, bit6 wall hit, bit7
+# airborne), ix+0x18 trigger counter b, ix+0x19 Y at take-off, ix+0x1a = 5 /
+# ix+0x1e = 10 probe column offsets, ix+0x1c = 0x17 body height.
 # Initial vy table at ROM 0x2119 (8.8 fixed point, negative = up), indexed b-1:
 ENEMY_JUMP_VY_TABLE_8_8 = (-1056, -960, -832, -704, -496)   # 0xFBE0..0xFE10
-# Physics (l1ef4h + sub_0471h): vy += 0x30 per frame (8.8), capped at 0x500
-# (5 px/f) while falling; the 8.8 Y position integrates vy and wraps mod 224;
-# a solid ceiling zeroes vy; touching ground while falling lands (clears the
-# airborne flag; the ROM then usually negates vx -> turn around).  vx is NOT
-# changed by the jump: x keeps advancing at the walk speed for the whole arc.
+# Physics (l1ef4h + sub_0471h), verified frame-by-frame over 5 480 airborne
+# frames of /tmp/enemy_jump1 and 2 272 of /tmp/enemy_trace3: vy += 0x30 per
+# frame (8.8); while falling vy >= 0x500 is no longer STORED but still moves
+# the object; every probe samples the PRE-integration Y (l1ef4h runs before the
+# position update in sub_0471h) and the movement is clamped instead of the
+# position being corrected afterwards:
+#   rising  -> body row Y+9 at X+5 / X+10 solid: movement 0, vy 0 (bit2 is
+#              always set for walkers, so no -vy ceiling bounce).  This is the
+#              one-frame vy=0 bump seen at every apex next to a wall/ceiling.
+#   falling -> feet row Y+23 at X+5 / X+10 solid: movement 0, land;
+#              else feet+8 solid: movement clamped to 7-((Y+23+1)&7) when that
+#              is < vy_high+1, and land.
+#   always  -> airborne wall probe rows Y+9, Y+17, Y+25 at X+3 (dir 0) / X+12
+#              (dir 1): solid -> no horizontal step this frame (bit6).
+# vx is NOT changed by the jump: x keeps advancing at the walk speed (1 px/f)
+# for the whole arc; the jump frame itself does not move (l20f0h zeroes the
+# movement pointer).  Landing: the next frame l2060h turns the enemy around
+# when (Z80 R & 3) == 0 -- 1 in 4, measured 37/203 in /tmp/enemy_jump1 -- else
+# re-jumps with the same b when bit4 is set (bit6 hit + landed on the take-off
+# Y).
 ENEMY_JUMP_GRAVITY_8_8 = 0x30                 # l1ef4h: +0.1875 px/f^2 in 8.8
-ENEMY_JUMP_TERMINAL_VY_8_8 = 0x500            # l1f12h cap: 5 px/f falling
+ENEMY_JUMP_TERMINAL_VY_8_8 = 0x500            # l1f12h: stop storing vy at 5 px/f
+ENEMY_BODY_H_PX = 0x17                        # ix+0x1c body height (23 px)
 ENEMY_FEET_PROBE_OFF = 27                     # ground probe row = wy + 0x17 + 4
 ENEMY_GROUND_PROBE_COLS = (5, 10)             # l2094h ground probes at X+5, X+10
-ENEMY_WALL_LEAD = (18, -2)                    # wall probe col = X + dir?+18:-2
-ENEMY_WALL_PROBE_OFFS = (16, 8, 0, -8)         # l2123h rows probed upward, b=4,3,2,1
+ENEMY_WALL_LEAD = (18, -2)                    # grounded wall probe col X+18 / X-2
+ENEMY_WALL_ROW_DOWN = (16, 24, 32)            # l20d3h leading-edge rows
+ENEMY_WALL_ROW_UP = (16, 8, 0, -8)            # l2123h rows probed upward, b=4,3,2,1
+ENEMY_FLIGHT_CEIL_OFF = 9                     # l1fcch `ld b,9` rising body row
+ENEMY_FLIGHT_PROBE_COLS = (5, 10)             # ix+0x1a / ix+0x1e probe columns
+ENEMY_FLIGHT_SNAP_OFF = 8                     # second falling probe row = feet+8
+ENEMY_FLIGHT_WALL_LEAD = (12, 3)              # l1f8a airborne lead X+12 / X+3
+ENEMY_FLIGHT_WALL_ROWS = (9, 17, 25)          # l1fabh airborne wall probe rows
+ENEMY_LAND_TURN_ODDS = 4                      # l2064h `ld a,r; and 3`: 1 in 4
 
 # ------------------------------------------------------------- ENEMYPHYS
 # Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1D94 shrink init,
