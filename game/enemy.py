@@ -109,6 +109,11 @@ class Enemy:
             self._update_shrunk(level)
             return
         # patrol AI (ROM object state 5, handler l2020h) ----------------------
+        # Everything below is the ROM's state-5 walker handler, so the jumps
+        # below apply to exactly the objects the ROM runs through it: every
+        # hatched walker, whether it came from a 3x3 block (engine types 0-6)
+        # or is a direct-sprite enemy (7-15).  etype 15 (vertical mover), the
+        # DYING/SHRUNK paths above and the dice monsters never reach it.
         if self.vertical:                              # PLACEHOLDER
             self.wy += self.vspeed * self.dir
             r = (self.wy // C.TILE) % C.MAP_ROWS
