@@ -301,13 +301,14 @@ def main():
     if br.mode != 'tally':
         fails.append('12-prize end did not start the tally (mode=%r)' % br.mode)
     check_tally(fails, 'golden', br, br.chain, score_was=0)
-    hand, _ = run_frames(br, Input(), screen)       # tally -> 'bonus' scene
-    if hand != ['bonus']:
-        fails.append('tally screen did not hand over to the bonus scene: %r'
+    hand, _ = run_frames(br, Input(), screen)       # tally -> next round
+    if hand != ['intro']:
+        fails.append('tally screen did not hand over to the next round: %r'
                      % (hand,))
-    if app.state.bonus is None or app.state.bonus.bonus != br.total:
-        fails.append('bonus scene did not receive the tally total')
-    print('OK  golden chain: 12-prize end -> tally -> bonus scene handover')
+    if app.state.bonus is not None:
+        fails.append('bonus tally was set for the bonus round (should be '
+                     'bypassed): bonus=%r' % (app.state.bonus,))
+    print('OK  golden chain: 12-prize end -> tally -> next round handover')
 
     # ---- 3/4/5. single / two solos / pair, via the REAL TIME-bar exit ----
     for tag, seq, expect in (
@@ -406,13 +407,14 @@ def main():
         if br.c04f != 3 | 4:
             fails.append('death: C04F=%d, expected 7 (end+death+special)'
                          % br.c04f)
-        hand, _ = run_frames(br, walker, screen)  # message -> round tally
-        if hand != ['bonus']:
+        hand, _ = run_frames(br, walker, screen)  # message -> next round
+        if hand != ['intro']:
             fails.append('death: message screen did not hand over to the '
-                         'round tally: %r' % (hand,))
+                         'next round: %r' % (hand,))
         check_tally(fails, 'death', br, br.chain, death=True, score_was=0)
-        if app.state.bonus is None or app.state.bonus.bonus != 120:
-            fails.append('death: round tally did not receive the 120')
+        if app.state.bonus is not None:
+            fails.append('death: bonus tally was set (should be bypassed): '
+                         '%r' % (app.state.bonus,))
         print('OK  death: denden contact after %d frames, SPECIAL BONUS 120, '
               'no chain tally' % contact)
 

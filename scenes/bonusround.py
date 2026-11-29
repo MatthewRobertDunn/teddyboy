@@ -450,34 +450,47 @@ class BonusRoundScene(Scene):
         if self.message_frame >= C.BONUS_MESSAGE_FRAMES or inp.pressed('start'):
             if self.c04f & 2:
                 # ROM death flow: the 0x37D3 screen prints the total
-                # (0x3806), adds the 120 to the score (0x3848), rolls the
-                # score up (sub_35F2) and goes straight to the next round
-                # (0x37CD: C016 = 3).  No 0x36D3 chain scan and no per-item
-                # "BONUS GAME" screen (author screenshot bonus_special_120.png).
-                from game.scoring import BonusTally
+                # (0x3806) and rolls the score up (sub_35F2) and goes
+                # straight to the next round (0x37CD: C016 = 3).  The 120
+                # was added to the score exactly once in _die() (the ROM
+                # adds it at 0x3848, after this screen), so nothing is
+                # re-added here and no per-item "BONUS GAME" screen is
+                # shown (author screenshot bonus_special_120.png).
                 self._compute_tally()          # total = the 120 only
-                self.state.bonus = BonusTally()
-                self.state.bonus.time = self.hud.timer_units
-                self.state.bonus.enemies = 0
-                self.state.bonus.bonus = self.total
-                self.state.bonus.perfect = self.perfect
-                return 'bonus'
+                return self._next_round()
             self._start_tally()
         return None
 
     def _update_tally(self, inp):
-        """Tally screen -> hand over to the existing 'bonus' tally scene."""
+        """Tally screen -> next round (ROM 0x37CD: C016 = 3).
+
+        The bonus points were added to the score exactly once during the
+        tally itself (ROM 0x378D), so the round tally screen
+        (TIME/ENEMIES/SPECIAL/TOTAL) is NOT shown here and nothing is
+        re-added - the game goes straight to the next round, just like the
+        ROM (measured /tmp/br8: score C010..C012 = 31800 after the tally,
+        then C016 = 3).
+        """
         self.tally_frame += 1
         if self.tally_frame >= C.BONUS_TALLY_FRAMES or inp.pressed('start'):
-            # store the bonus points for the 'bonus' scene (TIME/ENEMIES/SPECIAL)
-            from game.scoring import BonusTally
-            self.state.bonus = BonusTally()
-            self.state.bonus.time = self.hud.timer_units
-            self.state.bonus.enemies = 0
-            self.state.bonus.bonus = self.total
-            self.state.bonus.perfect = self.perfect
-            return 'bonus'
+            return self._next_round()
         return None
+
+    def _next_round(self):
+        """Advance to the next round (ROM 0x37CD: C016 = 3).
+
+        The bonus round is entered on a round-N clear with the round number
+        still at N (PlayScene.clearing returns 'bonusround' before the
+        round is incremented), so the next play round is N+1.  The score
+        was added exactly once during the tally (0x378D) / the SPECIAL
+        BONUS 120 (0x3848), so no second tally screen is shown and nothing
+        is re-added.
+        """
+        self.state.round += 1
+        if self.state.round > C.ROUNDS_MAX:
+            self.state.game_over = True
+            return 'gameover'
+        return 'intro'
 
     # ---------------------------------------------------------------- draw
     def draw(self, surf):
