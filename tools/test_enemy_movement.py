@@ -26,9 +26,11 @@ ROM record frame by frame -- X, Y, vy and the airborne flag):
   B  obj4 f1042-f1074 wall jump, b=1 (vy0 = -1056): the wall probe freezes X on
      f1043, f1051-f1054, f1062-f1064; the apex f1062 is again a vy=0 frame; the
      landing f1074 is a 1 px snap.
-  C  obj5 f1057-f1076 + f1077-f1095: a jump in a wall well that lands back on
-     its take-off Y after a wall hit -> bit4 -> the very next frame re-jumps
-     with the SAME b=3 and no movement (f1077), then the identical arc repeats.
+  C  obj5 f1057-f1076 + f1077-f1095: repeated jumps in a wall well.  The f1076
+     landing has a wall hit but int(Y)=166 != int(take-off Y)=167, so bit4
+     stays clear (ROM ix+0x17 = 0x46) and f1077 is an ordinary trigger with the
+     same b=3.  The f1095 landing DOES match the take-off Y (167) -> bit4
+     (0x16) -> f1096 re-jumps with the same b=3 and no movement (0x84).
 
 ROM frames whose record did not advance at all (the ROM's main loop skipped the
 object update: f1047, f1058, f1067, f1070 here) are dropped from the expected
