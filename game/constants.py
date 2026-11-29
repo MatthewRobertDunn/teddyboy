@@ -193,6 +193,24 @@ ENEMY_COLLECT_SCORE = 100                # SEEDED (points per collected enemy)
 ENEMY_SHOOT_SCORE = 50                   # SEEDED (points per shrinking hit)
 ENEMY_PATROL = 'platform'                # 'platform' | 'bounce' | 'vertical'
 
+# -------------------------------------------------------- enemy jump (ROM 0x1B56)
+# Enemy jump physics, derived from emulator trace /tmp/enemy_trace3 (obj4,
+# species 5, state 5→11 at f1067).  The ROM's state-11 handler (0x1B56) sets
+# vy_acc = 0xFE80 (-1.5 px/f in 8.8) and vx_acc = ±0x100 (±1 px/f); gravity
+# adds 0x20 per frame (same as the player jump at 0x1A32).  The observed arc
+# matches: initial dy ≈ -1.5 px/f, apex after ~12 f, landing ~88 f later.
+# ROM 0x1B56: jump init (vy_acc=0xFE80, vx_acc=±0x100, type/sprite=4)
+# ROM 0x1B3B: state 10 = post-jump grounded (vy_acc=0x02E0 = +2.875 px/f
+#             downward, the impact velocity that gets absorbed on landing)
+# ROM 0x2020: state 5 = walking/falling (the state that triggers the jump)
+ENEMY_JUMP_VY_8_8 = 0xFE80                # ROM 0x1B56: initial vy acc = -1.5 px/f
+ENEMY_JUMP_VX_8_8 = 0x100                 # ROM 0x1B56: initial vx acc = ±1 px/f
+ENEMY_JUMP_GRAVITY_8_8 = 0x20              # ROM 0x1B56/0x1A32: +0.125 px/f²
+ENEMY_JUMP_LANDING_VY_8_8 = 0x02E0        # ROM 0x1B3B: impact vy = +2.875 px/f
+ENEMY_JUMP_BLOCK_FRAMES = 12              # MEASURED: blocked frames before jump
+ENEMY_JUMP_STATE = 11                     # ROM state 11 = jumping
+ENEMY_JUMP_LAND_STATE = 10                # ROM state 10 = post-jump grounded
+
 # ------------------------------------------------------------- ENEMYPHYS
 # Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1D94 shrink init,
 # 0x1DC6 shrink update, 0x1EF4 physics routine, 0x1DE5/0x1E57 movement and

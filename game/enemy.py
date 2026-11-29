@@ -23,6 +23,9 @@ from game import atlas
 
 class Enemy:
     ALIVE, SHRUNK, COLLECTED, DYING = 0, 1, 2, 3
+    # ROM state 11 = jumping, state 10 = post-jump grounded (see constants)
+    JUMP = 11
+    JUMP_LAND = 10
 
     def __init__(self, etype, col, row, variant=0):
         self.type = etype
@@ -49,6 +52,11 @@ class Enemy:
         self._shrink_vx = 0.0          # horizontal velocity (px/frame, float)
         self._shrink_vy_acc = 0       # vertical accumulator (8.8 fixed-point int)
         self._shrink_on_ground = False
+        # ENEMY JUMP: normal-locomotion jump state (ROM 0x1B56/0x1B3B/0x2020)
+        self._jump_vx = 0.0            # horizontal velocity during jump (px/f)
+        self._jump_vy_acc = 0          # vertical accumulator (8.8 signed int)
+        self._jump_on_ground = False
+        self._blocked_frames = 0       # consecutive frames stuck (jump trigger)
 
     # ------------------------------------------------------------- geometry
     @property
@@ -87,6 +95,13 @@ class Enemy:
             # ENEMYPHYS: bounce physics (ROM 0x1DC6/0x1EF4)
             self._update_shrunk(level)
             return
+        # ENEMY JUMP: state 11 = airborne, state 10 = post-jump grounded
+        if self.state == self.JUMP:
+            self._update_jump(level)
+            return
+        if self.state == self.JUMP_LAND:
+            self._update_jump_land(level)
+            return
         # patrol AI ------------------------------------------------------
         if self.vertical:                              # PLACEHOLDER
             self.wy += self.vspeed * self.dir
@@ -120,8 +135,22 @@ class Enemy:
             wall, col = _wall_at(self.wx, self.dir)
             if not wall:
                 self.wx = (self.wx + self.speed * self.dir) % C.MAP_W_PX
+                self._blocked_frames = 0
+            else:
+                # still blocked on both sides → count frames, jump when
+                # the ROM's threshold is reached (measured 12 f at f1055)
+                self._blocked_frames += 1
+                if self._blocked_frames >= C.ENEMY_JUMP_BLOCK_FRAMES:
+                    # ROM 0x1B56: initiate jump
+                    self.state = self.JUMP
+                    self._jump_vx = -self.speed if self.dir > 0 else self.speed
+                    self._jump_vy_acc = C.ENEMY_JUMP_VY_8_8 & 0xFFFF
+                    self._jump_on_ground = False
+                    self._blocked_frames = 0
+                    return
         else:
             self.wx = (self.wx + self.speed * self.dir) % C.MAP_W_PX
+            self._blocked_frames = 0
         # gravity: unsupported enemies fall (PLACEHOLDER - the real per-type
         # table may keep some types glued to their platform).  The support
         # range spans the whole body, sorted so it is never empty when the
@@ -132,6 +161,90 @@ class Enemy:
         if not any(level.solid(c, foot) for c in range(lo, hi + 1)):
             self.wy = (self.wy + C.ENEMY_FALL_SPEED_4_4 / 16.0) % C.VSCROLL_WRAP
         self.anim += 1
+
+    # -------------------------------------------------------- ENEMY JUMP (ROM 0x1B56)
+    def _jump_ground_solid(self, level, wx, wy):
+        """Ground support under the enemy's feet (row BELOW the body)."""
+        foot = (int(wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
+        c0 = int(wx) // C.TILE % C.MAP_COLS
+        c1 = (int(wx) + C.PLAYER_W - 1) // C.TILE % C.MAP_COLS
+        return any(level.solid(c, foot) for c in (c0, c1))
+
+    def _jump_wall_hit(self, level, wx, vx):
+        """Side-wall test at the leading edge of the enemy body."""
+        rows = [r % C.MAP_ROWS for r in
+                range(int(self.wy) // C.TILE, int(self.wy) // C.TILE + 3)]
+        lead = int(wx + (C.PLAYER_W if vx > 0 else -1))
+        col = lead // C.TILE % C.MAP_COLS
+        return any(level.solid(col, r) for r in rows)
+
+    def _update_jump(self, level):
+        """Enemy jump arc (ROM 0x1B56 → 0x1B3B → 0x2020).
+
+        Init (state 5 → 11): vy_acc = 0xFE80 (-1.5 px/f), vx = ±1 px/f.
+        Per frame: vy_acc += 0x20 (gravity), integrate vy, check ground.
+        On landing: state → 10 (JUMP_LAND), vy_acc = 0x02E0 (impact).
+        After 1-2 frames on ground: state → 5 (walking).
+        """
+        # --- vertical: gravity → integrate → collide -------------------
+        acc = self._jump_vy_acc if self._jump_vy_acc < 0x8000 \
+            else self._jump_vy_acc - 0x10000          # signed 8.8
+        vy = acc / 256.0 + C.ENEMY_JUMP_GRAVITY_8_8 / 256.0
+
+        if vy > 0:                                      # falling
+            foot = (int(self.wy) + C.PLAYER_COLLISION_H + int(vy)) // C.TILE % C.MAP_ROWS
+            c0 = int(self.wx) // C.TILE % C.MAP_COLS
+            c1 = (int(self.wx) + C.PLAYER_W - 1) // C.TILE % C.MAP_COLS
+            if any(level.solid(c, foot) for c in (c0, c1)):
+                # land: snap feet onto the platform top
+                self.wy = float((foot * C.TILE - C.PLAYER_COLLISION_H) % C.VSCROLL_WRAP)
+                self.state = self.JUMP_LAND
+                self._jump_vy_acc = C.ENEMY_JUMP_LANDING_VY_8_8 & 0xFFFF
+                self._jump_on_ground = True
+                return
+            else:
+                self._jump_on_ground = False
+                self.wy = (self.wy + vy) % C.VSCROLL_WRAP
+                self._jump_vy_acc = int(round(vy * 256)) & 0xFFFF
+        elif vy < 0:                                    # rising
+            head = (int(self.wy) + int(vy)) // C.TILE % C.MAP_ROWS
+            c0 = int(self.wx) // C.TILE % C.MAP_COLS
+            c1 = (int(self.wx) + C.PLAYER_W - 1) // C.TILE % C.MAP_COLS
+            if any(level.solid(c, head) for c in (c0, c1)):
+                # ceiling bump: stop, fall back
+                self.wy = float((head + 1) * C.TILE % C.VSCROLL_WRAP)
+                vy = 0.0
+                self._jump_vy_acc = 0
+            else:
+                self._jump_on_ground = False
+                self.wy = (self.wy + vy) % C.VSCROLL_WRAP
+                self._jump_vy_acc = int(round(vy * 256)) & 0xFFFF
+        else:                                           # apex / zero vy
+            if self._jump_ground_solid(level, self.wx, self.wy):
+                self.state = self.JUMP_LAND
+                self._jump_vy_acc = C.ENEMY_JUMP_LANDING_VY_8_8 & 0xFFFF
+                self._jump_on_ground = True
+                return
+            self._jump_on_ground = False
+            self._jump_vy_acc = (self._jump_vy_acc + C.ENEMY_JUMP_GRAVITY_8_8) & 0xFFFF
+
+        # --- horizontal: slide, wall stop -------------------------------
+        if self._jump_vx:
+            new_wx = (self.wx + self._jump_vx) % C.MAP_W_PX
+            if self._jump_wall_hit(level, new_wx, self._jump_vx):
+                self._jump_vx = 0.0                # stop at wall (ROM: no bounce)
+            else:
+                self.wx = new_wx
+
+    def _update_jump_land(self, level):
+        """Post-jump grounded state (ROM 0x1B3B): absorb impact, resume walk."""
+        self._jump_on_ground = True
+        # the impact vy (0x02E0) is absorbed immediately; the enemy stands
+        self._jump_vy_acc = 0
+        self._jump_vx = 0.0
+        # transition back to walking after one frame on the ground
+        self.state = self.ALIVE
+        self._blocked_frames = 0
 
     # ------------------------------------------------------------- ENEMYPHYS
     def _shrink_body_rect(self):
