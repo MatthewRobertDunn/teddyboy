@@ -12,10 +12,10 @@ Sources are cited per constant:
 # NATIVE_W/H, DEFAULT_SCALE and FPS are the single source of truth here;
 # config.py re-exports them (config.NATIVE_W etc. keep working).
 NATIVE_W, NATIVE_H = 256, 192            # SMS mode 4 active area
-MAP_COLS, MAP_ROWS = 32, 24              # playfield tiles (torus, both axes)
+MAP_COLS, MAP_ROWS = 32, 28              # playfield tiles (torus, both axes)
 TILE = 8                                 # px per tile
 MAP_W_PX = MAP_COLS * TILE               # 256
-MAP_H_PX = MAP_ROWS * TILE               # 192
+MAP_H_PX = MAP_ROWS * TILE               # 224
 # MEASURED: the ROM scrolls the playfield 16 px up (RAM 0xC023 / VDP reg 9 = 16
 # during play) so the nametable's HUD rows 0-1 are hidden and the visible
 # window is map rows 2..25.  All map<->screen Y conversion in this engine goes
@@ -77,12 +77,11 @@ PLAYER_STATE_GROUNDED = 8                # ROM 0x1AA2 / grounded
 PLAYER_STATE_JUMP = 9                    # ROM 0x183A / airborne (no double jump)
 # ROM 0x1787-0x178C: grounded check C20B == 0x56 (86 screen px).
 JUMP_GROUNDED_Y = 0x56                   # ROM 0x1787-0x178C
-# Vertical world metrics.  The ROM's name table is 28 rows (224 px): rows
-# 0-23 = the 24-row map, rows 24-27 = a pre-wrapped copy of map rows 0-3,
-# so vertical scrolling wraps at 224 px (VDP reg 9 = RAM 0xC023; measured
-# c5_walkL fall: vscroll free-runs 16 -> 201 -> ... -> 48 -> 80, wrapping
-# mod 224).  This engine renders a 256x224 level surface with the same
-# pre-wrapped rows; collision rows project mod 24 (row % MAP_ROWS).
+# Vertical world metrics.  The ROM's name table is 28 rows (224 px) = the
+# full 28-row map (ROM 0xC800-0xCB7F); vertical scrolling wraps at 224 px
+# (VDP reg 9 = RAM 0xC023; measured c5_walkL fall: vscroll free-runs
+# 16 -> 201 -> ... -> 48 -> 80, wrapping mod 224).  This engine renders a
+# 256x224 level surface from the 28-row map directly.
 VSCROLL_WRAP = 224                       # 28 rows x 8 px (ROM name table)
 PLAYER_SCREEN_Y = 86                     # ROM 0x1787: the anchored sprite Y
 PLAYER_FEET_OFF = 26                     # sprite top + 26 = feet (collision box)
