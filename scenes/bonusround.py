@@ -391,6 +391,23 @@ class BonusRoundScene(Scene):
 
     def _compute_tally(self):
         """Scan the chain slots and compute per-item / total points."""
+        if self.c04f & 2:
+            # Death (ROM 0x363A tally entry): 0x369E tests bit1 of C04F and
+            # jumps straight to the 0x37D3 SPECIAL BONUS screen, so the
+            # 0x36D3 chain scan is NEVER reached - the revealed prizes are
+            # not scored at all.  The message screen adds only score-table
+            # index 17 (BCD 12 -> 120PTS) to the total (0x37FB/0x3800) and
+            # to the score (0x3836/0x3848).  Measured /tmp/br7 (forced
+            # denden contact): chain [2], C04E=1 -> C055..C05A stay 00 and
+            # C05B..D = BCD 12 (=120); the engine previously scored the
+            # chain too (e.g. 1000 + 120).  The 120 has already been added
+            # to the score exactly once in _die() (the ROM adds it at the
+            # end of the message screen), so nothing is added here.
+            self.total = C.BONUS_SCORE_TABLE[17]
+            self.special_120 = True
+            self.perfect = False                    # bit3 is only set by the
+            self.per_item = [0] * 6                 # 0x36D3 scan (0x3704)
+            return
         counts = [0] * 6                           # ROM 0xC055..0xC05A
         i = 0
         while i < len(self.chain):
@@ -431,6 +448,20 @@ class BonusRoundScene(Scene):
         if self.message_frame == 1:
             self.audio.play_sfx('0x93')            # ROM tally SFX 0x93
         if self.message_frame >= C.BONUS_MESSAGE_FRAMES or inp.pressed('start'):
+            if self.c04f & 2:
+                # ROM death flow: the 0x37D3 screen prints the total
+                # (0x3806), adds the 120 to the score (0x3848), rolls the
+                # score up (sub_35F2) and goes straight to the next round
+                # (0x37CD: C016 = 3).  No 0x36D3 chain scan and no per-item
+                # "BONUS GAME" screen (author screenshot bonus_special_120.png).
+                from game.scoring import BonusTally
+                self._compute_tally()          # total = the 120 only
+                self.state.bonus = BonusTally()
+                self.state.bonus.time = self.hud.timer_units
+                self.state.bonus.enemies = 0
+                self.state.bonus.bonus = self.total
+                self.state.bonus.perfect = self.perfect
+                return 'bonus'
             self._start_tally()
         return None
 

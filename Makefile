@@ -35,9 +35,6 @@ HEADLESS = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 
 # Discovered at make time, so suites added by later merges are picked up
 # automatically and a missing optional test is never an error.
-# NOTE: tools/test_bonus_round.py drives the bonus round's unseeded item
-# randomiser, so it can fail intermittently (pre-existing, on master too);
-# `make test` keeps going and names the failing suite in the summary.
 TEST_FILES ?= $(wildcard tools/test_*.py)
 
 # `timeout` is optional (not available everywhere); tests still run without it.
