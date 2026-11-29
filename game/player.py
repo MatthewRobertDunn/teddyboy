@@ -54,6 +54,8 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
 * Death float is unchanged and is the only thing that moves the sprite
   vertically: enemy contact -> hidden ~30 f -> float up at 0.625 px/frame.
 """
+import pygame
+
 import game.constants as C
 from game import atlas
 
@@ -74,6 +76,20 @@ class Player:
     V_INIT_FALL = 0x02E0                    # +2.875 px/frame
     V_GRAVITY = 0x20
     V_WRAP = 0x10000
+
+    # Player sprite pattern tuples (SAT slots 7-12, 2x3 of 8x8; order
+    # top-left, top-right, mid-left, mid-right, low-left, low-right).
+    # Measured from the emulator: the ROM keeps SEPARATE pattern data for
+    # each facing (SMS sprites cannot be flipped), so facing is chosen by
+    # which tuple we draw - there is no runtime mirroring.
+    #   right walk frame 1 = (36,34,40,38,44,42), frame 2 = (24,22,28,26,32,30)
+    #   left  walk frame 1 = (33,35,37,39,41,43), frame 2 = (21,23,25,27,29,31)
+    # Frame 2 is the held idle/standing pose (measured: 218+ frames constant
+    # in idle2 f451-f744 and idr f481-f699).
+    RIGHT_WALK_A = (36, 34, 40, 38, 44, 42)
+    RIGHT_WALK_B = (24, 22, 28, 26, 32, 30)
+    LEFT_WALK_A  = (33, 35, 37, 39, 41, 43)
+    LEFT_WALK_B  = (21, 23, 25, 27, 29, 31)
 
     def __init__(self):
         self.reset(86, facing_left=True)
@@ -340,7 +356,15 @@ class Player:
             self.anim_index ^= 1
 
     def sprite_name(self):
-        """Name of the extracted (pixel-perfect) sprite block to draw."""
+        """Pattern tuple (SAT slots 7-12) or extracted block name for the
+        player's 2x3 sprite.
+
+        The walk/idle poses are composed from the atlas sprite patterns so
+        each facing uses its own art (the ROM keeps separate pattern data for
+        each facing; SMS sprites cannot be flipped) - no runtime mirroring.
+        The float/hurt states still use the extracted death-float PNG blocks
+        (the ROM rewrites patterns 21-38 with the ghost art at death time).
+        """
         if self.state == self.STATE_FLOAT:
             i = (self.float_timer // 12) % 3
             return ('player_21_22_23_24_25_26',
@@ -349,14 +373,24 @@ class Player:
         if self.state == self.STATE_HURT:
             return 'player_21_22_23_24_25_26'
         if self.walk_anim_frame:
-            return ('player_24_22_28_26_32_30' if self.anim_index == 0
-                    else 'player_36_34_40_38_44_42')
-        return ('player_33_35_37_39_41_43' if self.anim_index == 0
-                else 'player_21_23_25_27_29_31')
+            return ((self.RIGHT_WALK_A, self.RIGHT_WALK_B)
+                    if not self.facing_left
+                    else (self.LEFT_WALK_A, self.LEFT_WALK_B))[self.anim_index]
+        # the ROM holds ONE idle pose per facing (measured 218+ frames)
+        return self.RIGHT_WALK_B if not self.facing_left else self.LEFT_WALK_B
 
     def draw(self, surf, spr_pal):
-        img = atlas.extracted(self.sprite_name())
-        if not self.facing_left:
-            img = atlas.pygame.transform.flip(img, True, False)
+        name = self.sprite_name()
+        if isinstance(name, str):
+            # float/hurt: extracted death-float block (already correct art)
+            img = atlas.extracted(name)
+        else:
+            # walk/idle: compose the 2x3 sprite from the atlas sprite
+            # patterns, choosing the facing by the tuple (no mirroring)
+            img = pygame.Surface((16, 24), pygame.SRCALPHA)
+            for row in range(3):
+                for col in range(2):
+                    img.blit(atlas.sprite_pattern(name[row * 2 + col], spr_pal),
+                             (col * 8, row * 8))
         # the SMS VDP draws a sprite one scanline below its SAT Y value
         surf.blit(img, (self.x, self.y + 1))
