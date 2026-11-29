@@ -189,19 +189,36 @@ ENEMY_SHOOT_SCORE = 50                   # SEEDED (points per shrinking hit)
 ENEMY_PATROL = 'platform'                # 'platform' | 'bounce' | 'vertical'
 
 # ------------------------------------------------------------- ENEMYPHYS
-# Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1DC6 shrink update,
-# 0x1EF4 physics routine).  All values are 8.8 fixed point (like the player
-# jump at ROM 0x1A05/0x1A32) and were cross-checked against the emulator RAM
-# trace in /workspace/dice/dyn/shoot2 (shot at f1311, obj10) and shoot3.
+# Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1D94 shrink init,
+# 0x1DC6 shrink update, 0x1EF4 physics routine, 0x1DE5/0x1E57 movement and
+# wall bounce).  All values are 8.8 fixed point (like the player jump at
+# ROM 0x1A05/0x1A32) and were cross-checked against the emulator RAM trace in
+# /workspace/dice/dyn/shoot2 (shot at f1311, object k10) and shoot3:
+#   f1312 vy=FD80 (knock-up -2.5 px/f), rising; f1330 vy=0080; f1340 vy=0260
+#   falling; f1350 vy=FEC8 = exactly -(f1340 vy) after the ground bounce;
+#   vx=0200 while airborne, decaying only after landing (f1345+).
 SHRUNK_VX_INIT_8_8 = 0x200               # ROM 0x1D69: +-0x200 = +-2.0 px/f
+SHRUNK_KNOCKUP_VY_8_8 = 0xFD80           # ROM 0x1D94: initial vy = -0x280
+                                         #   = -2.5 px/f (pop-up on the shot)
 SHRUNK_GRAVITY_8_8 = 0x30                # ROM 0x1EF4: vy_acc += 0x30 per frame
-                                           #   = 0.1875 px/f^2 in 8.8
-SHRUNK_BOUNCE_VY_8_8 = 0xFF80            # EMULATOR: vy reset on ground hit
-                                           #   = -0.5 px/f (signed 8.8)
-SHRUNK_FRICTION_NUM = 3                  # EMULATOR: vx *= 3/4 on ground contact
-SHRUNK_FRICTION_DEN = 4                  #   (0x0200 -> 0x0180 -> 0x00D8 -> 0)
-SHRUNK_REST_VX_THRESH_8_8 = 0x10         # EMULATOR: |vx| <= 1/16 px/f => stop
-SHRUNK_TERMINAL_FALL_PX = 2              # EMULATOR: observed constant ~2 px/f
+                                         #   = 0.1875 px/f^2 in 8.8
+SHRUNK_TERMINAL_VY_8_8 = 0x0500          # ROM 0x1F17 `cp 005h`: falling vy
+                                         #   capped at 0x0500 = 5.0 px/f
+SHRUNK_SETTLE_VY_8_8 = 0x0080            # ROM 0x1E29: bounce below 0.5 px/f
+                                         #   becomes rest (no micro-jitter)
+SHRUNK_FRICTION_NUM = 3                  # ROM 0x1E50: vx *= 3/4 per frame on
+SHRUNK_FRICTION_DEN = 4                  #   the ground/settle path
+                                         #   (0x0200 -> 0x0180 -> 0x00D8 -> 0)
+SHRUNK_REST_VX_THRESH_8_8 = 0x10         # ROM 0x1E26 area: |vx| <= 1/16 px/f
+                                         #   => vx = 0 (full rest)
+# Geometry of the 8x8 shrunk blob inside the 16x24 record frame.  The draw
+# call centres the blob at (+4, +9) (enemy.py/dice.py draw); the ROM probes
+# the body cells (X+0x1A .. X+0x1E, +0x1C) for an 8x8 object (ROM 0x1D94:
+# +0x1A = 1, +0x1C = 9, +0x1E = 6).
+SHRUNK_BODY_W = 8
+SHRUNK_BODY_H = 8
+SHRUNK_BODY_X_OFF = 4
+SHRUNK_BODY_Y_OFF = 9
 
 # Entity type -> behaviour class (SEEDED approximation of the spawn table).
 # types 0-6 place a 3x3 BG block (ROM 0x529D+9i) and hatch walkers,
