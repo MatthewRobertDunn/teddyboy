@@ -124,6 +124,9 @@ class DiceMonster(Enemy):
         self.eyeball_frames = 0
         self.evx = C.EYEBALL_SPEED
         self.has_block = False           # the 3x3 block is BG, not this sprite
+        # ENEMYPHYS: shrink physics state (shared with Enemy)
+        self._shrink_vy_acc = 0
+        self._shrink_on_ground = False
 
     # -------------------------------------------------------------- lifecycle
     def on_shot(self, shot_dir=None):
@@ -137,8 +140,11 @@ class DiceMonster(Enemy):
         # knock-back runs along the bullet's travel direction, i.e. away from
         # the player (ROM 0x1D69: velocity sign from the shooter's facing bit)
         d = 1 if shot_dir is None or shot_dir > 0 else -1
-        self.bounce_vx = (C.SHRUNK_SPEED_8_8 / 256.0) * d
+        self.bounce_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self.shot_dir = d
+        # ENEMYPHYS: initialise shrink physics
+        self._shrink_vy_acc = 0
+        self._shrink_on_ground = False
         return True
 
     def update(self, level):
@@ -168,10 +174,46 @@ class DiceMonster(Enemy):
 
     def _update_shrunk(self):
         # ROM 0x1DC6: dec +0x1D; on 0 reload 0xF0 and dec +0x16; +0x16 == 0
-        # -> 0x1EC4 (eyeball bug).  Total 120 + 3*240 = 840 frames.  The
-        # shrunk monster flies at a constant +-2 px/frame (ROM +0x17 bit 7 =
-        # airborne: no gravity, no wall tests).
-        self.wx = int(self.wx + self.bounce_vx) % C.MAP_W_PX
+        # -> 0x1EC4 (eyeball bug).  Total 120 + 3*240 = 840 frames.
+        # ENEMYPHYS: the shrunk monster now has bounce physics (gravity +
+        # ground bounce + horizontal friction) just like the plain Enemy,
+        # using the same 8.8 fixed-point accumulator (ROM 0x1EF4).
+        self._shrink_vy_acc = (self._shrink_vy_acc + C.SHRUNK_GRAVITY_8_8) & 0xFFFF
+
+        # horizontal: move + wall bounce
+        old_wx = self.wx
+        self.wx = (self.wx + self.bounce_vx) % C.MAP_W_PX
+        lead = int(self.wx + (C.PLAYER_W if self.bounce_vx > 0 else 0))
+        c = lead // C.TILE % C.MAP_COLS
+        foot = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
+        if self.level.solid(c, foot):
+            self.bounce_vx = -self.bounce_vx
+            self.wx = old_wx
+
+        # ground test
+        foot_row = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
+        c0 = int(self.wx) // C.TILE % C.MAP_COLS
+        on_ground = self.level.solid(c0, foot_row)
+
+        if on_ground:
+            if not self._shrink_on_ground:
+                self.bounce_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
+                self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
+                self._shrink_on_ground = True
+            else:
+                if 0x0040 <= self._shrink_vy_acc <= 0x7FFF:
+                    self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
+                    self.bounce_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
+        else:
+            self._shrink_on_ground = False
+            self.wy = (self.wy + C.SHRUNK_TERMINAL_FALL_PX) % C.VSCROLL_WRAP
+
+        # at rest
+        if (abs(self.bounce_vx) * 256.0 <= C.SHRUNK_REST_VX_THRESH_8_8
+                and self._shrink_on_ground):
+            self.bounce_vx = 0.0
+            self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
+
         self.shrink_timer -= 1
         if self.shrink_timer <= 0:
             self.shrink_phase -= 1

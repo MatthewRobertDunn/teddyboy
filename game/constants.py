@@ -189,6 +189,21 @@ ENEMY_COLLECT_SCORE = 100                # SEEDED (points per collected enemy)
 ENEMY_SHOOT_SCORE = 50                   # SEEDED (points per shrinking hit)
 ENEMY_PATROL = 'platform'                # 'platform' | 'bounce' | 'vertical'
 
+# ------------------------------------------------------------- ENEMYPHYS
+# Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1DC6 shrink update,
+# 0x1EF4 physics routine).  All values are 8.8 fixed point (like the player
+# jump at ROM 0x1A05/0x1A32) and were cross-checked against the emulator RAM
+# trace in /workspace/dice/dyn/shoot2 (shot at f1311, obj10) and shoot3.
+SHRUNK_VX_INIT_8_8 = 0x200               # ROM 0x1D69: +-0x200 = +-2.0 px/f
+SHRUNK_GRAVITY_8_8 = 0x30                # ROM 0x1EF4: vy_acc += 0x30 per frame
+                                           #   = 0.1875 px/f^2 in 8.8
+SHRUNK_BOUNCE_VY_8_8 = 0xFF80            # EMULATOR: vy reset on ground hit
+                                           #   = -0.5 px/f (signed 8.8)
+SHRUNK_FRICTION_NUM = 3                  # EMULATOR: vx *= 3/4 on ground contact
+SHRUNK_FRICTION_DEN = 4                  #   (0x0200 -> 0x0180 -> 0x00D8 -> 0)
+SHRUNK_REST_VX_THRESH_8_8 = 0x10         # EMULATOR: |vx| <= 1/16 px/f => stop
+SHRUNK_TERMINAL_FALL_PX = 2              # EMULATOR: observed constant ~2 px/f
+
 # Entity type -> behaviour class (SEEDED approximation of the spawn table).
 # types 0-6 place a 3x3 BG block (ROM 0x529D+9i) and hatch walkers,
 # types 7-15 are direct sprite enemies (all hatch as 'walk' variants).

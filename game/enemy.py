@@ -45,6 +45,10 @@ class Enemy:
         self.hatch_delay = 16 + (etype % 4) * 8       # PLACEHOLDER: measured 16-32 f in round 1
         self.hatch_timer = self.hatch_delay           # (was 0: enemies hatched on frame 1)
         self.active = False
+        # ENEMYPHYS: shrink physics state (ROM 0x1D69/0x1DC6/0x1EF4)
+        self._shrink_vx = 0.0          # horizontal velocity (px/frame, float)
+        self._shrink_vy_acc = 0       # vertical accumulator (8.8 fixed-point int)
+        self._shrink_on_ground = False
 
     # ------------------------------------------------------------- geometry
     @property
@@ -80,6 +84,8 @@ class Enemy:
                 self.state = self.SHRUNK
             return
         if self.state == self.SHRUNK:
+            # ENEMYPHYS: bounce physics (ROM 0x1DC6/0x1EF4)
+            self._update_shrunk(level)
             return
         # patrol AI ------------------------------------------------------
         if self.vertical:                              # PLACEHOLDER
@@ -127,6 +133,64 @@ class Enemy:
             self.wy = (self.wy + C.ENEMY_FALL_SPEED_4_4 / 16.0) % C.VSCROLL_WRAP
         self.anim += 1
 
+    # ------------------------------------------------------------- ENEMYPHYS
+    def _update_shrunk(self, level):
+        """Shrunk-enemy bounce physics (ROM 0x1DC6/0x1EF4).
+
+        Vertical accumulator is 8.8 fixed point (consistent with the player
+        jump at ROM 0x1A05/0x1A32); horizontal velocity is a plain float
+        (px/frame) damped by 3/4 on each ground contact (emulator trace:
+        0x0200 -> 0x0180 -> 0x00D8 -> 0x0000).
+        """
+        # --- horizontal: move, wall-bounce ---
+        old_wx = self.wx
+        self.wx = (self.wx + self._shrink_vx) % C.MAP_W_PX
+        # wall test: leading edge in the direction of travel
+        lead = int(self.wx + (C.PLAYER_W if self._shrink_vx > 0 else 0))
+        c = lead // C.TILE % C.MAP_COLS
+        foot = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
+        if level.solid(c, foot):
+            # bounce off the wall (ROM 0x1E57: negate vx, flip dir bit)
+            self._shrink_vx = -self._shrink_vx
+            self.dir = -self.dir
+            self.wx = old_wx  # stay in place this frame
+
+        # --- vertical: gravity accumulator + fall ---
+        self._shrink_vy_acc = (self._shrink_vy_acc + C.SHRUNK_GRAVITY_8_8) & 0xFFFF
+
+        # ground test: is there a solid tile directly below the enemy?
+        foot_row = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
+        c0 = int(self.wx) // C.TILE % C.MAP_COLS
+        on_ground = level.solid(c0, foot_row)
+
+        if on_ground:
+            if not self._shrink_on_ground:
+                # first frame on ground: friction + bounce
+                self._shrink_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
+                self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
+                self._shrink_on_ground = True
+            else:
+                # already on ground: micro-bounce cycle (emulator trace:
+                # vy_acc oscillates 0xFF80..0x0070, resetting when >= 0x0040)
+                # NOTE: check signed range [0x0040, 0x7FFF] to avoid matching
+                # negative values like 0xFF80 (which is > 0x0040 unsigned)
+                if 0x0040 <= self._shrink_vy_acc <= 0x7FFF:
+                    self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
+                    # each wrap = one ground contact -> friction
+                    self._shrink_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
+                # y position does NOT change while on ground
+        else:
+            # falling: move down at terminal velocity (emulator: ~2 px/f)
+            self._shrink_on_ground = False
+            self.wy = (self.wy + C.SHRUNK_TERMINAL_FALL_PX) % C.VSCROLL_WRAP
+
+        # --- at rest? ---
+        if (abs(self._shrink_vx) * 256.0 <= C.SHRUNK_REST_VX_THRESH_8_8
+                and self._shrink_on_ground):
+            self._shrink_vx = 0.0
+            self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
+
+    # -------------------------------------------------------------- update
     def on_shot(self, shot_dir=None):
         """Bullet hit: start shrinking (arcade: shoot -> shrink -> collect).
 
@@ -137,6 +201,11 @@ class Enemy:
             return False
         self.state = self.DYING
         self.dying_start = self.timer
+        # ENEMYPHYS: initialise shrink bounce physics (ROM 0x1D69)
+        d = 1 if shot_dir is None or shot_dir > 0 else -1
+        self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
+        self._shrink_vy_acc = 0
+        self._shrink_on_ground = False
         return True
 
     def can_collect(self):
