@@ -110,7 +110,16 @@ class PlayScene(Scene):
         # (screen Y, 2 px below the 112 px feet used by the collision test).
         start_row = ((p.vscroll + C.FLOOR_FIRE_SCAN_Y)
                      % C.VSCROLL_WRAP) // C.TILE
-        start_col = (((C.FLOOR_FIRE_SCAN_X - cam) & 0xFF)
+        # sub_0630 does `ld hl,(0xC022) ... sub l`: the ROM column is
+        # ((E - C022) mod 256) >> 3.  The engine's camera is m = -C022 (RAM
+        # 0xC024, see Player.walk_col), so that is ((124 + m) mod 256) >> 3 -
+        # the same plus sign the vertical collision uses.  MEASURED with a
+        # camera poke on the round-1 countdown (the countdown keeps running
+        # for moves under the 0x2FC0 reset threshold): C022 0xF0 (m 16) ->
+        # C074 = 0xCA10 (col 16), C022 0x08 (m 248, wrapped) -> 0xCA0D
+        # (col 13), C022 0x9C (m 100) -> 0xCA1B (col 27); the minus form
+        # would have given cols 12 / 15 / 2.
+        start_col = (((C.FLOOR_FIRE_SCAN_X + cam) & 0xFF)
                      >> 3) % C.MAP_COLS
         for i in range(C.MAP_ROWS):
             row = (start_row + i) % C.MAP_ROWS

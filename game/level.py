@@ -29,6 +29,9 @@ class Level:
         self.entities = rec['entities']
         # rows[r][c] = map_byte
         self.map = [row[:] for row in rec['rows']]
+        # the ROM's post-expansion map (0x0BB1 marker scan) - see _expand()
+        self.eff = [row[:] for row in self.map]
+        self._expand()
         # entity-block map bytes (ROM writes the 3x3 block bytes into its map
         # array - the dice cells carry bytes like 0x90/0x92 which ARE solid,
         # measured: the walk_b head bump hit dice byte 0x92)
@@ -42,7 +45,48 @@ class Level:
     def tile(self, col, row):
         return self.map[row % C.MAP_ROWS][col % C.MAP_COLS]
 
+    # -------------------------------------------------- ROM map expansion
+    def _expand(self):
+        """Rebuild the ROM's post-expansion map view (ROM 0x0BB1).
+
+        RLE_MARKERS_SCAN (0x0BB1-0x0BE2) walks the map array from row 0 to
+        row 27 in address order and, for every 0x80 byte it finds, writes
+        0x81 into the cell one row below and 0x82 into the cell two rows
+        below it - both wrapping at 28 rows (0x0BBF-0x0BDF) and both written
+        UNCONDITIONALLY: whatever was in those two cells (0x00, 0x83 or
+        another 0x80) is overwritten.  Because the scan is one forward pass
+        and only writes downwards, a marker that has just been overwritten
+        is never expanded again: the first (topmost) marker of a column
+        wins, and a 0x80 one or two rows under another 0x80 is destroyed.
+
+        ``map`` keeps the RLE-decoded bytes (the ROM's array *before* the
+        scan); this view is what every ROM routine actually reads - the
+        floor-fire entry scan (0x2FD5), the tile-collision dispatch
+        (0x3078), the bullet test (0x1C1E), the decoration pass (0x0C62)
+        and the nametable copy (0x0E68).  Verified against the emulator: the
+        RAM map of round 1 holds 0x80/0x81/0x82 at rows 4/5/6 cols 14-16,
+        and a poked 0x80/0x83/0x00 column clears as 0x80/0x81/0x82.
+        """
+        eff = [row[:] for row in self.map]
+        for r in range(C.MAP_ROWS):
+            for c in range(C.MAP_COLS):
+                if eff[r][c] == 0x80:
+                    eff[(r + 1) % C.MAP_ROWS][c] = 0x81
+                    eff[(r + 2) % C.MAP_ROWS][c] = 0x82
+        self.eff = eff
+
     def solid(self, col, row):
+        """True when the cell blocks movement.
+
+        NOTE: this keeps its own raw-byte expansion test instead of reading
+        ``eff``.  The two agree on every shipped cell except 26 cells in
+        rounds 43/93 (col 29 row 4) and 101 (rows 11-12, cols 15-26), where
+        a raw 0x80 was overwritten by the expansion of a 0x80 two rows above
+        it: the ROM sees an empty cell there, this test still reports solid
+        from the raw byte.  That is a pre-existing collision question outside
+        the floor-fire geometry (which reads ``eff`` through ``eff_tile``),
+        left unchanged on purpose.
+        """
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
         b = self.map[row][col]
@@ -91,26 +135,16 @@ class Level:
     def cell_tile(self, col, row):
         """Nametable tile number to draw in one cell of the world.
 
-        Implements the ROM's map->VRAM pipeline (0x0BB1 wall expansion +
-        0x0C62/0x0C82 decoration pass).  A 0x80 map cell expands into a
-        3-tile column (0x80/0x81/0x82); blank cells get a decoration tile
-        from the 3-neighbour code.
+        Implements the ROM's map->VRAM pipeline: the map byte after the
+        0x0BB1 wall expansion (so a 0x80 cell expands into a 3-tile column
+        0x80/0x81/0x82), and the 0x0C62/0x0C82 decoration pass for blank
+        cells (3-neighbour code -> edge tile).
         """
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
-        b = self.map[row][col]
-        a1 = self.map[(row - 1) % C.MAP_ROWS][col]     # wall expansion
-        a2 = self.map[(row - 2) % C.MAP_ROWS][col]
-        if a2 == 0x80:
-            return C.NAMETABLE_TILE_BASE | 0x82
-        if a1 == 0x80:
-            return C.NAMETABLE_TILE_BASE | 0x81
-        if b == 0x80:
-            return C.NAMETABLE_TILE_BASE | 0x80
-        if b == 0x83:
-            return C.NAMETABLE_TILE_BASE | 0x83
+        b = self.eff[row][col]
         if b != 0x00:
-            return C.NAMETABLE_TILE_BASE | b      # entity-block bytes etc.
+            return C.NAMETABLE_TILE_BASE | b      # wall/platform/block byte
         # decoration pass — ROM 0x0C62/0x0C82 (runs after wall expansion)
         below = self._eff(col, (row + 1) % C.MAP_ROWS)
         br = self._eff((col + 1) % C.MAP_COLS, (row + 1) % C.MAP_ROWS)
@@ -123,32 +157,23 @@ class Level:
         return b >= 0x80
 
     def _eff(self, col, row):
-        """Map byte at (col,row) after wall expansion (ROM 0x0BB1).
+        """Map byte at (col,row) as the ROM's map holds it (post-0x0BB1).
 
         The ROM's decoration pass runs *after* the marker scan, so the
-        0x81/0x82 expansion bytes are visible to the neighbour test.
+        0x81/0x82 expansion bytes - and the 0x80s it overwrote - are what
+        the neighbour test and every other map reader see.
         """
-        col %= C.MAP_COLS
-        row %= C.MAP_ROWS
-        b = self.map[row][col]
-        if b != 0x00:
-            return b
-        a1 = self.map[(row - 1) % C.MAP_ROWS][col]
-        a2 = self.map[(row - 2) % C.MAP_ROWS][col]
-        if a2 == 0x80:
-            return 0x82
-        if a1 == 0x80:
-            return 0x81
-        return 0x00
+        return self.eff[row % C.MAP_ROWS][col % C.MAP_COLS]
 
     def eff_tile(self, col, row):
         """The map byte a ROM routine would read in this cell.
 
         The ROM stores the wall expansion (0x81/0x82) in its map, so a cell
         that renders as the middle/bottom of a wall IS a 0x81/0x82 byte
-        there.  The engine stores only the 0x80 and derives the other two at
-        render time, so every routine that reads map bytes (the floor-fire
-        entry scan, the tile-collision dispatch) has to use this view.
+        there - and a raw 0x80 that a marker two rows above overwrote is
+        gone.  The engine keeps the RLE bytes in ``map``, so every routine
+        that reads map bytes (the floor-fire entry scan, the tile-collision
+        dispatch) has to use this view.
         """
         return self._eff(col, row)
 
@@ -245,6 +270,7 @@ class Level:
             # clear the 3-cell column
             for r in (top, (top + 1) % C.MAP_ROWS, (top + 2) % C.MAP_ROWS):
                 self.map[r][col] = 0x00
+            self._expand()
             # re-decorate the affected region (rows top-1..top+2, cols col-1..col+1)
             for r in range(top - 1, top + 3):
                 for c in range(col - 1, col + 2):
@@ -273,24 +299,28 @@ class Level:
 
         The block pass only rewrites cells below 0x80 (0x30F0-0x30F2 skips
         solid bytes), so walls outside the selected footprint are untouched.
-        In this engine the 0x81/0x82 bytes are generated from the 0x80 at
-        render time, so zeroing the top cell removes the whole column; the
-        decoration tiles come from cell_tile()'s neighbour pass, which is the
-        same table (ROM 0x0C7A) the ROM's sub_30CB writes.
+        sub_30B2 (0x30B2-0x30C5) zeroes its three cells unconditionally - it
+        never looks at what is there - so a cell whose RLE byte was 0x83 but
+        which the 0x0BB1 expansion turned into 0x81/0x82 is cleared with the
+        rest of the column (verified on the emulator: a poked 0x80/0x83/0x00
+        column clears to 0x00/0x00/0x00 in one tick).  The decoration tiles
+        come from cell_tile()'s neighbour pass, which is the same table
+        (ROM 0x0C7A) the ROM's sub_30CB writes.
         """
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
-        t = self.eff_tile(col, row)
+        t = self.eff[row][col]
         if 0x80 <= t <= 0x82:
             top = (row - (t - 0x80)) % C.MAP_ROWS
-            # sub_30B2: the 3-cell wall column, top to bottom
+            # sub_30B2: the 3-cell wall column, top to bottom, unconditionally
             for r in (top, (top + 1) % C.MAP_ROWS, (top + 2) % C.MAP_ROWS):
-                if self.map[r][col] in (0x80, 0x81, 0x82):
-                    self.map[r][col] = 0x00
+                self.map[r][col] = 0x00
+            self._expand()
             self._decorate_block(col - 1, top - 1, 2, 4)
             return 0x80
         # 0x83 and anything already below 0x80: sub_307C clears one cell
         self.map[row][col] = 0x00
+        self._expand()
         self._decorate_block(col - 1, row - 1, 2, 2)
         return 0x83
 

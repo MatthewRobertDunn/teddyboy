@@ -4,13 +4,17 @@ ROM sequence (all in the player update dispatcher RAM 0xC070, sub_2FA7h):
 
     entry countdown (state 1, 0x2FB9)
         C072 counts down 255 -> 0 over 256 frames.  A horizontal camera move
-        of >= 16 px resets it (0x2FC0-0x2FCC); vertical motion does not, so a
-        standing jump (or a shot) leaves the countdown running.  Measured in
-        /tmp/ff_fire and /tmp/ff_jump2 (jump held f501-f547) and in
-        /tmp/ff_jump and /tmp/ff_fire2 (shot at f500-f506): C072 decrements
-        every frame straight through both, and the fire still starts on the
-        same frame f691.  On expiry the ROM scans DOWN the feet column
-        (0x2FD5-0x300E, 28 rows, two columns per row) for the first tile in
+        resets it (0x2FC0-0x2FCC): A = (C073 - C022 + 0x10) & 0xFF >= 0x20,
+        i.e. the countdown survives cam_ref-16 .. cam_ref+15 - 16 px one way
+        and 17 px the other (measured with camera pokes on the round-1
+        countdown and in the /tmp/ffx_walkL walk trace); vertical motion does
+        not, so a standing jump (or a shot) leaves the countdown running.
+        Measured in /tmp/ff_fire and /tmp/ff_jump2 (jump held f501-f547) and
+        in /tmp/ff_jump and /tmp/ff_fire2 (shot at f500-f506): C072
+        decrements every frame straight through both, and the fire still
+        starts on the same frame f691.  On expiry the ROM scans DOWN the feet
+        column (0x2FD5-0x300E, 28 rows, two columns per row, the feet column
+        and the one to its right, wrapping at 32) for the first tile in
         0x80..0x83, stores that cell - 1 in RAM 0xC074 and switches to
         state 2.  No tile found -> state 1 is kept and the countdown restarts.
     idle / FIRE (state 2, 0x302C PLAYER_ANIM_IDLE)
@@ -115,9 +119,16 @@ class FloorFire:
         """
         if self.phase == self.PHASE_ENTRY:
             if cam is not None:
-                diff = (self.cam_ref - (cam % C.MAP_W_PX) + 0x10) & 0xFF
+                # ROM 0x2FB9-0x2FC6: A = (C073 - C022 + 0x10) & 0xFF, and the
+                # countdown restarts when A >= 0x20.  C022 is the ROM's
+                # hscroll byte, i.e. -cam, so (C073 - C022) is (cam -
+                # cam_ref): the no-reset window is cam_ref-16 .. cam_ref+15.
+                # MEASURED (round-1 countdown, poke + walk traces): 16 px in
+                # the -cam direction does NOT reset, 17 px does; 15 px in the
+                # +cam direction does NOT reset, 16 px does.
+                diff = ((cam % C.MAP_W_PX) - self.cam_ref + 0x10) & 0xFF
                 if diff >= 0x20:
-                    # >= 16 px moved: C073 = cam, C072 = 0 (countdown restarts)
+                    # moved past the window: C073 = C022, C072 = 0
                     self.cam_ref = cam % C.MAP_W_PX
                     self._entry_timer = C.FLOOR_FIRE_ENTRY_FRAMES
                     return self.EV_RESET

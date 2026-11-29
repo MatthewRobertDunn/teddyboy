@@ -258,25 +258,51 @@ def test_c072_and_art():
 
 
 def test_camera_reset_threshold():
-    """A >= 16 px camera move restarts the countdown (ROM 0x2FC0-0x2FCC).
+    """A camera move past cam_ref-16 .. cam_ref+15 restarts the countdown.
 
-    The ROM test is A = (C073 - cam + 0x10) & 0xFF >= 0x20, so the no-reset
-    window is cam in [C073-15, C073+16]: 16 px one way and 17 px the other
-    trip it."""
+    ROM 0x2FB9-0x2FC6: A = (C073 - C022 + 0x10) & 0xFF, and A >= 0x20
+    restarts the countdown (C073 = C022, C072 = 0).  C022 is the ROM's
+    hscroll byte, i.e. -cam, so (C073 - C022) is (cam - cam_ref): the
+    no-reset window is cam_ref-16 .. cam_ref+15 - 16 px one way and 17 px
+    the other, asymmetrically.
+
+    MEASURED on the emulator (/tmp/front2_poke, round-1 countdown, C022
+    poked at f600 and read at f601; C073 = 0):
+        C022 0x10 (cam_ref-16) -> no reset, C072 90 -> 89
+        C022 0x11 (cam_ref-17) -> reset, C072 = 0
+        C022 0xF1 (cam_ref+15) -> no reset, C072 90 -> 89
+        C022 0xF0 (cam_ref+16) -> reset, C072 = 0
+    and in the poke-free walk trace /tmp/ffx_walkL (script "500 530 left"):
+    walking left raises C022 1,2,3,5,...,15,16,17 and the countdown restarts
+    only at C022 17 (f514), i.e. at cam -17, not at cam -16.
+    """
     ff = FloorFire()
     ff.start(cam=0)
     check(ff.update(0) == ff.EV_NONE, 'a still camera must not reset')
     check(ff.update(241) == ff.EV_NONE, '15 px back must NOT reset')
-    check(ff.update(240) == ff.EV_RESET, '16 px back must reset (C073-16)')
-    check(ff.cam_ref == 240, 'C073 must latch the camera after a reset')
+    check(ff.update(240) == ff.EV_NONE,
+          '16 px back must NOT reset (ROM: C022 0x10 keeps counting)')
+    check(ff.update(239) == ff.EV_RESET, '17 px back must reset (cam_ref-17)')
+    check(ff.cam_ref == 239, 'C073 must latch the camera after a reset')
     check(ff._entry_timer == C.FLOOR_FIRE_ENTRY_FRAMES,
           'a reset must restore the full 256-frame countdown')
     ff = FloorFire()
     ff.start(cam=0)
     check(ff.update(15) == ff.EV_NONE, '15 px forward must NOT reset')
-    check(ff.update(16) == ff.EV_NONE, '16 px forward must NOT reset')
-    check(ff.update(17) == ff.EV_RESET, '17 px forward must reset (C073+17)')
-    print('  OK camera reset threshold: 16/17 px (ROM 0x2FC0-0x2FCC)')
+    check(ff.update(16) == ff.EV_RESET,
+          '16 px forward must reset (ROM: C022 0xF0 restarts it)')
+    check(ff.cam_ref == 16, 'C073 must latch the forward camera too')
+    # the same window across the 0xFF -> 0x00 wrap
+    ff = FloorFire()
+    ff.start(cam=250)
+    check(ff.update(234) == ff.EV_NONE, 'wrap: 16 px back must NOT reset')
+    check(ff.update(233) == ff.EV_RESET, 'wrap: 17 px back must reset')
+    ff = FloorFire()
+    ff.start(cam=250)
+    check(ff.update(9) == ff.EV_NONE, 'wrap: 15 px forward must NOT reset')
+    check(ff.update(10) == ff.EV_RESET, 'wrap: 16 px forward must reset')
+    print('  OK camera reset threshold: cam_ref-16 .. cam_ref+15 '
+          '(ROM 0x2FC0-0x2FCC, incl. wrap)')
 
 
 def test_wrap_and_cells():
@@ -694,6 +720,328 @@ def test_scene_reset():
     print('  OK round reload re-arms the countdown and restores the map')
 
 
+def test_scan_camera_sign():
+    """The entry scan reads the map column at (124 + cam) mod 256, not -cam.
+
+    ROM sub_0630 (0x0630-0x0642) does `ld hl,(0xC022) ... sub l`, i.e. the
+    column is ((E - C022) mod 256) >> 3 with E = 124 (0x2FD2: DE = 0x727C),
+    and the scan tests the feet column FIRST and the one to its right second
+    (0x2FDB reads (hl), 0x2FF1 reads (hl + 1)).  The engine camera is
+    m = -C022 (RAM 0xC024, see Player.walk_col), so the column is
+    ((124 + m) mod 256) >> 3.
+
+    MEASURED (/tmp/front2_poke, round-1 countdown, C022+C073 poked from
+    f500 so the scan at f691 runs at a nonzero camera; C074 is the stored
+    cell = the found cell - 1):
+        cam   16, vscroll 16 -> C074 = 0xCA10 = row 16 col 16
+        cam  248, vscroll 16 -> C074 = 0xCA0D = row 16 col 13   (wrapped)
+        cam  100, vscroll 16 -> C074 = 0xCA1B = row 16 col 27
+        cam   36, vscroll 16 -> C074 = 0xCA13 = row 16 col 19   (pair 20/21)
+        cam   60, vscroll 16 -> C074 = 0xCA16 = row 16 col 22   (pair 23/24)
+        cam   92, vscroll 16 -> C074 = 0xCA1A = row 16 col 26   (pair 27/28)
+        cam  124, vscroll 16 -> C074 = 0xCA1E = row 16 col 30   (pair 31/0)
+        cam  156, vscroll 48 -> C074 = 0xCA82 = row 20 col 2
+        cam  188, vscroll 80 -> C074 = 0xCB06 = row 24 col 6
+    The minus form ((124 - m) & 0xFF) >> 3 would have stored cols 12, 15,
+    2, 20, 23, 27, 31, 3 and 7 for those cameras.
+    """
+    scene = _make_scene()
+    measured = [(16, 16, 0xCA10), (248, 16, 0xCA0D), (100, 16, 0xCA1B),
+                (36, 16, 0xCA13), (60, 16, 0xCA16), (92, 16, 0xCA1A),
+                (124, 16, 0xCA1E), (156, 48, 0xCA82), (188, 80, 0xCB06)]
+    for cam, vscroll, c074 in measured:
+        scene.player.vscroll = vscroll
+        want = ((c074 - 0xC800) % 32, (c074 - 0xC800) // 32)
+        got = scene._floor_fire_cell(cam)
+        check(got == want,
+              f'cam {cam} vscroll {vscroll}: scan gave {got}, ROM C074 '
+              f'{c074:#06x} says {want}')
+        plus = (((C.FLOOR_FIRE_SCAN_X + cam) & 0xFF) >> 3) % C.MAP_COLS
+        minus = (((C.FLOOR_FIRE_SCAN_X - cam) & 0xFF) >> 3) % C.MAP_COLS
+        check(plus != minus,
+              f'cam {cam}: the two signs must disagree, else the test is '
+              f'vacuous')
+    # two-column order: the LEFT column of the pair is the one that is found
+    # (and stored as found-1), so cam 36 -> (19,16) and not (20,16);
+    # cam 124 wraps the second column (31 -> 0) and still stores 30.
+    scene.player.vscroll = 16
+    check(scene._floor_fire_cell(36) == (19, 16),
+          'cam 36 must find the left column of the 20/21 pair')
+    check(scene._floor_fire_cell(124) == (30, 16),
+          'cam 124 must find col 31 before the wrapped col 0')
+    print('  OK entry scan column = (124 + cam) >> 3, left column first '
+          '(9 poked ROM cameras)')
+
+
+def test_scan_all_cameras():
+    """Every camera byte 0..255 gives the ROM's C074 target cell.
+
+    Reference: the ROM scan (0x2FD2-0x301D) - start at the feet row, walk 28
+    rows down testing the feet column then the column to its right (wrapping
+    at 32), stop on the first 0x80..0x83 byte of the expanded map and store
+    that cell - 1 (same row)."""
+    scene = _make_scene()
+    lv = scene.level
+    scene.player.vscroll = 16
+    start_row = ((16 + C.FLOOR_FIRE_SCAN_Y) % C.VSCROLL_WRAP) // C.TILE
+
+    def rom_scan(cam):
+        start_col = (((C.FLOOR_FIRE_SCAN_X + cam) & 0xFF) >> 3) % C.MAP_COLS
+        for i in range(C.MAP_ROWS):
+            row = (start_row + i) % C.MAP_ROWS
+            for dc in (0, 1):
+                col = (start_col + dc) % C.MAP_COLS
+                t = lv.eff[row][col]
+                if 0x80 <= t <= C.FLOOR_FIRE_MAX_TILE:
+                    return ((col - 1) % C.MAP_COLS, row)
+        return None
+
+    bad = []
+    differ = 0
+    for cam in range(256):
+        want = rom_scan(cam)
+        got = scene._floor_fire_cell(cam)
+        if got != want:
+            bad.append((cam, got, want))
+        plus = (((C.FLOOR_FIRE_SCAN_X + cam) & 0xFF) >> 3) % C.MAP_COLS
+        minus = (((C.FLOOR_FIRE_SCAN_X - cam) & 0xFF) >> 3) % C.MAP_COLS
+        if plus != minus:
+            differ += 1
+    check(not bad, f'{len(bad)} cameras disagree with the ROM scan: {bad[:4]}')
+    check(differ > 200,
+          f'the two sign conventions must differ for most cameras '
+          f'(only {differ}/256)')
+    print(f'  OK all 256 camera bytes match the ROM scan '
+          f'({differ} of them differ from the -cam form)')
+
+
+def _rom_expand(raw):
+    """Reference implementation of ROM 0x0BB1 (marker scan) for one map."""
+    eff = [row[:] for row in raw]
+    for r in range(C.MAP_ROWS):
+        for c in range(C.MAP_COLS):
+            if eff[r][c] == 0x80:
+                eff[(r + 1) % C.MAP_ROWS][c] = 0x81
+                eff[(r + 2) % C.MAP_ROWS][c] = 0x82
+    return eff
+
+
+def test_effective_map_matches_rom():
+    """Level.eff is the ROM's post-0x0BB1 map for every shipped cell.
+
+    ROM 0x0BB1 walks the map once from row 0 and, for every 0x80, writes
+    0x81 one row down and 0x82 two rows down (wrapping at 28 rows),
+    unconditionally - so a 0x83 (or another 0x80) underneath is overwritten
+    and a marker 1-2 rows under another marker never expands.
+    """
+    rounds = atlas.levels()
+    check(len(rounds) >= 100, f'only {len(rounds)} rounds loaded')
+    bad = []
+    under, over = [], []
+    for rec in rounds:
+        raw = rec['rows']
+        eff = _rom_expand(raw)
+        lv = Level(rec['index'])
+        for r in range(C.MAP_ROWS):
+            for c in range(C.MAP_COLS):
+                if lv.eff[r][c] != eff[r][c]:
+                    bad.append((rec['index'], c, r, lv.eff[r][c], eff[r][c]))
+                # what the old raw-first _eff returned
+                b = raw[r][c]
+                old = b
+                if b == 0x00:
+                    a1 = raw[(r - 1) % C.MAP_ROWS][c]
+                    a2 = raw[(r - 2) % C.MAP_ROWS][c]
+                    old = 0x82 if a2 == 0x80 else (0x81 if a1 == 0x80 else 0)
+                if old != eff[r][c]:
+                    rec_ = (rec['index'], c, r, b, old, eff[r][c])
+                    (over if old > eff[r][c] else under).append(rec_)
+    check(not bad, f'{len(bad)} cells disagree with the ROM expansion: '
+                   f'{bad[:6]}')
+    # the three mismatch families of the old raw-first _eff (62 cells):
+    #  * 22 cells whose raw byte is 0x83 but which the expansion turns into
+    #    0x81/0x82 (rounds 34/84 (13,14)x(22,5,18) and 47/97 (15,16)x17,
+    #    34/84 (30,23)) - the old view returned the 0x83
+    #  * 26 cells the old view invented an expansion for because a 0x80 two
+    #    rows above had itself been destroyed (rounds 43/93 (29,4) and 101
+    #    rows 11-12) - the ROM sees 0x00 there
+    #  * 14 cells holding a raw 0x80 that the expansion overwrote to
+    #    0x81/0x82 - the old view returned the raw 0x80
+    buried = [x for x in over if x[3] == 0x83]
+    phantom = [x for x in over if x[3] == 0x00]
+    check(len(buried) == 22,
+          f'{len(buried)} buried-0x83 cells, expected 22: {buried[:6]}')
+    check(len(phantom) == 26,
+          f'{len(phantom)} phantom-expansion cells, expected 26: '
+          f'{phantom[:6]}')
+    check(len(under) == 14,
+          f'{len(under)} overwritten-0x80 cells, expected 14: {under[:6]}')
+    check(len(under) + len(over) == 62,
+          f'{len(under) + len(over)} raw-view mismatches, expected 62')
+    for rnd, c, r, raw_b, old, new in under + over:
+        lv = Level(rnd)
+        check(lv.eff_tile(c, r) == new,
+              f'round {rnd} ({c},{r}): eff_tile {lv.eff_tile(c, r)} != {new}')
+    # emulator cross-check for round 1 (/tmp/ffx_base/f00450.bin, the ROM's
+    # RAM map at 0xC800 once the round has loaded): the 12 0x80 markers, the
+    # 0x81 one row below and the 0x82 two rows below each of them
+    lv1 = Level(1)
+    rom80 = [(14, 4), (15, 4), (16, 4), (0, 12), (30, 12), (31, 12),
+             (14, 20), (15, 20), (16, 20), (0, 25), (30, 25), (31, 25)]
+    for c, r in rom80:
+        check(lv1.eff[r][c] == 0x80,
+              f'round 1 ({c},{r}) must be the 0x80 marker, got '
+              f'{lv1.eff[r][c]:#04x}')
+        check(lv1.eff[(r + 1) % C.MAP_ROWS][c] == 0x81,
+              f'round 1 ({c},{r + 1}) must be 0x81, got '
+              f'{lv1.eff[(r + 1) % C.MAP_ROWS][c]:#04x}')
+        check(lv1.eff[(r + 2) % C.MAP_ROWS][c] == 0x82,
+              f'round 1 ({c},{r + 2}) must be 0x82, got '
+              f'{lv1.eff[(r + 2) % C.MAP_ROWS][c]:#04x}')
+    walls = sum(1 for r in range(C.MAP_ROWS) for c in range(C.MAP_COLS)
+                if lv1.eff[r][c] in (0x80, 0x81, 0x82))
+    check(walls == 36,
+          f'round 1 must have exactly the ROM\'s 36 wall cells, got {walls}')
+    # the case the review named: round 34 cols 13/14 row 22 (a raw 0x83
+    # under the row-20 0x80) must read 0x82, not 0x83
+    lv34 = Level(34)
+    check(lv34.map[22][13] == 0x83 and lv34.eff[22][13] == 0x82,
+          f'round 34 (13,22): raw {lv34.map[22][13]:#04x} -> '
+          f'eff {lv34.eff[22][13]:#04x}, expected 0x83 -> 0x82')
+    check(lv34.map[22][14] == 0x83 and lv34.eff[22][14] == 0x82,
+          'round 34 (14,22) must expand to 0x82 as well')
+    check(lv34.eff[23][30] == 0x81,
+          f'round 34 (30,23) must read 0x81, got {lv34.eff[23][30]:#04x}')
+    # a marker destroyed by the marker two rows above it never expands
+    lv101 = Level(101)
+    check(lv101.map[10][15] == 0x80 and lv101.eff[10][15] == 0x82,
+          'round 101 (15,10): the raw 0x80 is overwritten by the row-8 '
+          f'marker, expected 0x82, got {lv101.eff[10][15]:#04x}')
+    check(lv101.map[11][15] == 0x00 and lv101.eff[11][15] == 0x00,
+          'round 101 (15,11) must be empty (the destroyed marker does not '
+          f'expand), got {lv101.eff[11][15]:#04x}')
+    print(f'  OK effective map = ROM 0x0BB1 on all {len(rounds)} rounds '
+          f'({len(under) + len(over)} cells fixed: {len(buried)} buried '
+          f'0x83, {len(phantom)} phantom, {len(under)} overwritten 0x80)')
+
+
+def test_nametable_matches_rom_map():
+    """cell_tile() draws exactly the ROM's map byte (or its decoration).
+
+    ROM 0x0E68 copies the expanded+decorated map array to the name table
+    (tile = map byte | 0x100), so the engine's tile must be the eff byte when
+    it is nonzero and the 0x0C7A decoration tile otherwise (neighbour code
+    bits: 2 = below, 1 = below-right, 0 = right).
+    """
+    deco = [0x00, 0x04, 0x02, 0x06, 0x01, 0x05, 0x03, 0x05]
+    bad = []
+    rounds = atlas.levels()
+    for rec in rounds:
+        lv = Level(rec['index'])
+        for r in range(C.MAP_ROWS):
+            for c in range(C.MAP_COLS):
+                e = lv.eff[r][c]
+                if e:
+                    want = C.NAMETABLE_TILE_BASE | e
+                else:
+                    below = lv.eff[(r + 1) % C.MAP_ROWS][c] >= 0x80
+                    br = lv.eff[(r + 1) % C.MAP_ROWS][
+                        (c + 1) % C.MAP_COLS] >= 0x80
+                    right = lv.eff[r][(c + 1) % C.MAP_COLS] >= 0x80
+                    code = (below << 2) | (br << 1) | right
+                    want = C.NAMETABLE_TILE_BASE | deco[code]
+                got = lv.cell_tile(c, r)
+                if got != want:
+                    bad.append((rec['index'], c, r, got, want))
+    check(not bad, f'{len(bad)} cells render the wrong nametable tile: '
+                   f'{bad[:6]}')
+    # the 22 hidden-expansion cells draw the 0x81/0x82 wall tiles, not 0x83
+    lv34 = Level(34)
+    check(lv34.cell_tile(13, 22) & 0xFF == 0x82 and
+          lv34.cell_tile(14, 22) & 0xFF == 0x82,
+          'round 34 (13/14,22) must draw the 0x82 wall tile')
+    # a destroyed marker cell falls back to the decoration tile
+    lv101 = Level(101)
+    check(lv101.cell_tile(15, 11) & 0xFF == 0x00,
+          f'round 101 (15,11) must draw the empty/deco tile, got '
+          f'{lv101.cell_tile(15, 11) & 0xFF:#04x}')
+    print(f'  OK nametable/decoration matches the ROM map on all '
+          f'{len(rounds)} rounds')
+
+
+def test_fire_clear_matches_rom():
+    """fire_clear_cell() clears exactly what ROM 0x3074/0x30B2 clears.
+
+    Reference: dispatch on the EXPANDED byte at the cell (0x3078/0x3095):
+    0x80/0x81/0x82 walk up (t-0x80) rows and sub_30B2 zeroes the three cells
+    of that column top-to-bottom unconditionally; 0x83 and anything below
+    0x80 zero just the one cell (0x307C).  Exhaustive over every cell of the
+    rounds with hidden-expansion / destroyed-marker cells (34, 43, 47, 84,
+    93, 97, 101) plus round 1 (the normal sequences) and round 2 (0x83).
+    """
+    rounds = (1, 2, 34, 43, 47, 84, 93, 97, 101)
+    bad = []
+    pal = atlas.gameplay_palette(Level(1).backdrop_color)[0]
+    for rnd in rounds:
+        lv = Level(rnd)
+        lv.build_surface(pal)
+        base = [row[:] for row in lv.map]
+        base_eff = _rom_expand(base)
+        for r in range(C.MAP_ROWS):
+            for c in range(C.MAP_COLS):
+                lv.map = [row[:] for row in base]
+                lv.eff = [row[:] for row in base_eff]
+                t = base_eff[r][c]
+                want = {}
+                if 0x80 <= t <= 0x82:
+                    top = (r - (t - 0x80)) % C.MAP_ROWS
+                    for k in (0, 1, 2):
+                        want[(top + k) % C.MAP_ROWS] = 0x00
+                else:
+                    want[r] = 0x00
+                lv.fire_clear_cell(c, r)
+                for rr in range(C.MAP_ROWS):
+                    exp = want.get(rr, base[rr][c])
+                    if lv.map[rr][c] != exp:
+                        bad.append((rnd, c, r, rr, lv.map[rr][c], exp))
+                if (c + r) % 97 == 0 and lv.eff != _rom_expand(lv.map):
+                    bad.append((rnd, c, r, 'eff out of sync', 0, 0))
+    check(not bad, f'{len(bad)} cells cleared differently from the ROM: '
+                   f'{bad[:8]}')
+    def fresh(rnd):
+        lvl = Level(rnd)
+        lvl.build_surface(pal)
+        return lvl
+
+    # the hidden-expansion cells are inside the cleared column
+    lv = fresh(34)
+    lv.fire_clear_cell(13, 20)
+    check([lv.map[r][13] for r in (20, 21, 22)] == [0, 0, 0],
+          f'round 34 (13,20) fire: column is '
+          f'{[lv.map[r][13] for r in (20, 21, 22)]}, expected all zero')
+    check(lv.eff_tile(13, 21) == 0x00 and lv.eff_tile(13, 22) == 0x00,
+          'the cleared column must also disappear from the expanded view')
+    # igniting the buried 0x83 cell directly walks up to the same column
+    lv = fresh(34)
+    lv.fire_clear_cell(13, 22)
+    check([lv.map[r][13] for r in (20, 21, 22)] == [0, 0, 0],
+          f'round 34 (13,22) fire (expanded 0x82): column is '
+          f'{[lv.map[r][13] for r in (20, 21, 22)]}, expected all zero')
+    # normal round-1 sequences still clear exactly their own column
+    lv = fresh(1)
+    lv.fire_clear_cell(14, 16)
+    check([lv.map[16][c] for c in (14, 15, 16)] == [0, 0x83, 0x83],
+          f'round 1 (14,16) 0x83 fire must clear only its own cell, got '
+          f'{[lv.map[16][c] for c in (14, 15, 16)]}')
+    lv = fresh(1)
+    lv.fire_clear_cell(14, 20)
+    check([lv.map[r][14] for r in (20, 21, 22)] == [0, 0, 0] and
+          lv.map[20][15] == 0x80,
+          'round 1 (14,20) wall fire must clear only its own column')
+    print('  OK fire_clear_cell matches ROM 0x3074/0x30B2 on 9 rounds '
+          '(every cell of the 7 affected maps)')
+
+
 def main():
     pygame.init()
     print('Floor-fire tests:')
@@ -702,6 +1050,11 @@ def main():
     test_camera_reset_threshold()
     test_wrap_and_cells()
     test_scan_finds_walls()
+    test_scan_camera_sign()
+    test_scan_all_cameras()
+    test_effective_map_matches_rom()
+    test_nametable_matches_rom_map()
+    test_fire_clear_matches_rom()
     test_playscene_platform_fire()
     test_playscene_wall_fire()
     test_fire_art_on_surface()
