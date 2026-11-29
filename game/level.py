@@ -66,9 +66,22 @@ class Level:
         breakable; 0x83 platform bricks are immune (``cp 0x83; ret nc``).
         Entity-block/dice bytes live in ``block_bytes``, never in the map,
         so they stay solid and unbreakable.
+
+        The 0x81/0x82 cells are virtual (ROM 0x0BB1 wall expansion): they
+        are not stored as raw map bytes but are generated from the 0x80 cell
+        above.  A bullet that reaches row r+1 or r+2 of a wall column must
+        still count as breakable, exactly as ``solid()`` already treats
+        them as solid.
         """
         b = self.tile(col, row)
-        return 0x80 <= b <= 0x82
+        if 0x80 <= b <= 0x82:
+            return True
+        # virtual 0x81/0x82 — the cell below a 0x80 raw map byte
+        a1 = self.map[(row - 1) % C.MAP_ROWS][col]
+        a2 = self.map[(row - 2) % C.MAP_ROWS][col]
+        if a1 == 0x80 or a2 == 0x80:
+            return True
+        return False
 
     # ------------------------------------------------------------ rendering
     # Decoration table from ROM 0x0C7A — the 3-bit neighbour code selects
@@ -175,6 +188,10 @@ class Level:
         ROM clears the whole 3-cell column (0x80/0x81/0x82 -> 0) and
         re-runs the decoration pass over the affected cells and their
         neighbours (ROM 0x30B2 + 0x30CB).
+
+        When the bullet hits a virtual 0x81 or 0x82 cell (the ROM walks
+        down the column to find the 0x80 cell — 0x1C27 `sbc hl,de` with
+        DE=0x0020 per hit), we resolve the top cell the same way.
         """
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
@@ -189,7 +206,16 @@ class Level:
         elif b == 0x82:
             top = (row - 2) % C.MAP_ROWS
         else:
-            return False
+            # virtual 0x81/0x82 — the raw byte is 0x00 but the cell above
+            # is 0x80 (ROM 0x1C27 walks down b rows of 32 bytes each)
+            a1 = self.map[(row - 1) % C.MAP_ROWS][col]
+            a2 = self.map[(row - 2) % C.MAP_ROWS][col]
+            if a1 == 0x80:
+                top = (row - 1) % C.MAP_ROWS
+            elif a2 == 0x80:
+                top = (row - 2) % C.MAP_ROWS
+            else:
+                return False
         self.hits[top][col] += 1
         if self.hits[top][col] >= C.BRICK_HITS_TO_BREAK:
             self.hits[top][col] = 0
