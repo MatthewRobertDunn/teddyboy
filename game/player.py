@@ -221,9 +221,16 @@ class Player:
         """Snap the vertical camera to the solid row boundary under the feet
         (measured: every ROM landing restores vscroll to the exact row base -
         16/16/48/80 in the probe runs).  The feet sit at screen Y 112, so the
-        row base is ((vscroll + 112) & 0xF8) - 112."""
+        row base is ((vscroll + 112) & 0xF8) - 112.
+
+        The % VSCROLL_WRAP must be applied BEFORE the & 0xF8 mask: when
+        vscroll + 112 >= 256 the raw & 0xF8 can round to a different tile
+        row than the wrapped value, which made the feet jump to the row above
+        and caused grounded/falling oscillation on landings near the wrap
+        seam (vscroll >= 144)."""
         feet = C.PLAYER_SCREEN_Y + C.PLAYER_FEET_OFF          # 112
-        self.vscroll = (((self.vscroll + feet) & 0xF8) - feet) % C.VSCROLL_WRAP
+        self.vscroll = ((((self.vscroll + feet) % C.VSCROLL_WRAP)
+                         & 0xF8) - feet) % C.VSCROLL_WRAP
 
     def update_vertical(self, level, inp, cam):
         """One frame of vertical physics.  Returns False only when the death
