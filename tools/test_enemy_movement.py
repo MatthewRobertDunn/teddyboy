@@ -1,24 +1,47 @@
 #!/usr/bin/env python3
-"""Headless normal-enemy movement/jump verification (ROM 0x1B56/0x1B3B/0x2020).
+"""Headless normal-enemy jump verification against REAL ROM evidence.
 
-Ground truth: emulator trace /tmp/enemy_trace3 (round 1, obj4 species 5):
-  * f1055-f1066: state 5 (walking), blocked at wx=225, wy=89 for 12 frames
-  * f1067: state 5→11 (JUMP), vx=-1, vy_acc=0xFFD2
-  * f1067-f1154: airborne arc, vy_acc += 0x20/f (gravity), lands at f1155
-  * f1155: state 11→10 (JUMP_LAND), vy_acc=0x01A0 (impact)
-  * f1156-f1174: state 10, grounded
-  * f1175+: state 10→5 (walking again)
+ROM ground truth (two independent front2 captures of the real ROM
+"Teddy Boy (USA, Europe).sms"; dump layout VRAM 0x4000 + CRAM 0x20 + regs 0x10
++ RAM 8192, so object records at 0xC200+0x30*i sit at file offset 0x4230+0x30*i):
 
-The ROM's state-11 handler (0x1B56) sets vy_acc = 0xFE80 (-1.5 px/f) and
-vx_acc = ±0x100 (±1 px/f); gravity adds 0x20 per frame (same as the player
-jump at 0x1A32).
+  * /tmp/enemy_trace3 obj4 (record 0xC2C0): a real wall jump starts at f699 --
+    airborne flag (ix+0x17 bit 7) set, vy0 = -1056 (0xFBE0), probe row ix+0x18=1,
+    ground Y ix+0x19=103 -- verified against the map at f698 (wall cols 30-31
+    rows 12-14 solid, row 11 open -> b=1 -> table[0]).  The record then freezes
+    at f703 when the game leaves the object-updating mode, which is why the old
+    report's "f1067 jump" was a misread: at f1066/1067/1068 obj4's record is
+    byte-identical (state 5, airborne, x=225, y=89, vx=+0x100, vy=0xFCA0), and
+    FFD2/FE80 occur nowhere in the ROM or in that RAM dump.
+  * /tmp/enemy_jump1 (fresh 2500-frame round-1 capture): many airborne episodes
+    on slots 4-9, ALL in object state 5, vy0 in {-1056,-832,-496} matching
+    ix+0x18 in {1,3,5}, gravity +0x30/frame (8.8), vx constant +-0x100 (walk
+    speed) for the whole flight, y wrapping mod 224.  No enemy slot ever enters
+    states 8-11 (those are PLAYER states: handlers 0x197D/0x19F2/0x1B3B/0x1B56;
+    the only 8->10/8->11 transitions in either trace are obj0, the player).
+
+Mechanics (ROM): enemies never change state to jump.  Handler l2020h (state 5)
+checks the bullet hit first (l2027h -> sub_069dh -> l1d69h), so jumping enemies
+stay shootable; player contact uses the live record position, so they stay
+lethal.  Trigger (l2094h/l2123h): ground probes at (X+5, feet) and (X+10, feet)
+with feet = Y + 0x17 + 4 = Y+27 -- either free -> ledge hop with b=5; else wall
+probe at X+(dir?+18:-2) -- if the cell at Y+16 is solid, probe rows Y+16, Y+8,
+Y+0, Y-8 with counters b=4,3,2,1: first open row jumps with vy=table[b-1], all
+solid -> turn around (l206ah).  vy table at ROM 0x2119 (8.8, negative = up):
+[-1056, -960, -832, -704, -496].  Flight (l1ef4h + sub_0471h): vy += 0x30/frame,
+capped at 0x500 (5 px/f) while falling, 8.8 Y integrates and wraps mod 224,
+ceiling zeroes vy, landing on solid ground while falling clears the airborne
+flag (and the ROM then usually negates vx -> turn around).
 
 Covers:
-  (a) jump physics: forced jump arc rises, apex, falls, lands on floor
-  (b) landing: state 11→10, then 10→5 (walking) after 1 frame
-  (c) jump trigger: blocked enemy transitions 5→11 after N frames
-  (d) non-jumping enemies unchanged (walk, fall, turn at walls)
-  (e) shrunk physics still passes (regression)
+  (a) ledge hop: trigger, wrow=5, vy0=-496, gravity +0x30/f, arc, landing
+      turn-around, vy sequence matches the ROM episode modulo its 1-frame
+      ceiling bump
+  (b) wall jump both directions: wrow/vy0 from the ROM table, full wall turns
+  (c) flight details: state stays ALIVE, vx constant, vy cap, y wraps mod 224
+  (d) mid-jump shooting (on_shot -> DYING -> SHRUNK) and lethal contact
+  (e) non-jumping enemies unchanged (flat walk, full-wall turn, etype-15)
+  (f) shrunk physics regression
 
 Usage:  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tools/test_enemy_movement.py
 """
@@ -37,153 +60,235 @@ from game.dice import DiceMonster, DiceManager  # noqa: E402
 from game.level import Level  # noqa: E402
 import game.constants as C  # noqa: E402
 
-FLOOR_ROW = 20          # synthetic floor row (0x83 bricks)
-WALL_COL = 24           # synthetic wall column (0x80, rows 12..19)
-WALL_TOP_ROW = 12
+SOLID = 0x83          # solid byte; avoids the 0x80 two-rows-below wall expansion
+FLOOR_ROW = 20        # main floor (y = 160..167)
+LOWER_ROW = 26        # lower floor (y = 208..215) for ledge-hop landings
+WALK_WY = 17 * C.TILE  # 136 -> feet probe row (136+27)//8 == 20 == FLOOR_ROW
+
+# ROM references from /tmp/enemy_jump1 obj4:
+#   ledge hop f689-f701: vy = [-496,-448,0,48,96,144,192,240,288,336,384,432,480]
+#     (the single 0 is the ROM ceiling bump at the apex), wrow=5
+#   wall jump f781: vy0 = -1056, wrow=1
+ROM_HOP_VY = [-496, -448, 0, 48, 96, 144, 192, 240, 288, 336, 384, 432, 480]
+ROM_HOP_VY0 = -496
+ROM_WALL_VY0 = -1056
 
 
 def physics_level():
-    """A deterministic 32x28 map: open floor at row 20, one wall column."""
+    """Deterministic 32x28 map with all-solid cells SOLID (0x83)."""
     pygame.init()
     pal = atlas.gameplay_palette(0)
     lv = Level(1)
     lv.map = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
-    for c in range(C.MAP_COLS):
-        lv.map[FLOOR_ROW][c] = C.TILE_BRICK          # 0x83 solid brick
-    for r in range(WALL_TOP_ROW, FLOOR_ROW):
-        lv.map[r][WALL_COL] = 0x80                   # solid wall column
     lv.block_bytes = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
     lv.hits = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
     return lv, pal
 
 
-def make_enemy(lv, wx, wy, etype=7, variant=0):
-    """A plain direct-sprite enemy on open ground."""
+def fill_row(lv, row, c0, c1, byte=SOLID):
+    for c in range(c0, c1 + 1):
+        lv.map[row][c] = byte
+
+
+def fill_col(lv, col, r0, r1, byte=SOLID):
+    for r in range(r0, r1 + 1):
+        lv.map[r][col] = byte
+
+
+def make_enemy(lv, wx, wy, etype=7, variant=0, dir=1):
+    """A direct-sprite walker (engine etype 7-15 = ROM direct-sprite entities)
+    at a world position.  (The old report's "species 5/type 0x01" are ROM
+    object-record bytes ix+0x02/ix+0x01, not the engine's etype.)"""
     e = Enemy(etype, wx // C.TILE, wy // C.TILE, variant)
     e.active = True
     e.state = Enemy.ALIVE
-    e.wx, e.wy = wx, wy
+    e.wx, e.wy = float(wx), float(wy)
+    e.dir = dir
     return e
 
 
 # ------------------------------------------------------------------- (a)
-def test_jump_arc():
-    """A forced jump arc rises, reaches apex, falls, and lands on the floor."""
+def test_ledge_hop():
+    """Walking off a platform edge hops (b=5, vy0=-496), arcs, lands, turns."""
     lv, _ = physics_level()
-    rest_wy = FLOOR_ROW * C.TILE - C.PLAYER_COLLISION_H
-    e = make_enemy(lv, wx=8 * C.TILE, wy=100, variant=0)
-    e.dir = 1
-    # Force a jump (ROM 0x1B56 init)
-    e.state = Enemy.JUMP
-    e._jump_vx = C.ENEMY_JUMP_VX_8_8 / 256.0   # +1 px/f
-    e._jump_vy_acc = C.ENEMY_JUMP_VY_8_8 & 0xFFFF
+    fill_row(lv, FLOOR_ROW, 0, 10)                 # platform ends at col 10
+    fill_row(lv, LOWER_ROW, 0, C.MAP_COLS - 1)     # lower floor
+    assert (WALK_WY + C.ENEMY_FEET_PROBE_OFF) // C.TILE == FLOOR_ROW
+    e = make_enemy(lv, wx=2 * C.TILE, wy=WALK_WY, dir=1)
 
-    apex_wy = e.wy
-    land_f = None
-    for f in range(1, 500):
+    hop_frame = None
+    for f in range(1, 120):
         e.update(lv)
-        if e.wy < apex_wy:
-            apex_wy = e.wy
-        if e.state == Enemy.JUMP_LAND and land_f is None:
-            land_f = f
+        if e.airborne:
+            hop_frame = f
             break
+    assert hop_frame is not None, 'enemy never hopped off the ledge'
+    assert e._jump_row == 5, f'ledge hop must use probe row b=5, got {e._jump_row}'
+    assert e._vy_acc == ROM_HOP_VY0 == C.ENEMY_JUMP_VY_TABLE_8_8[4] == -496, \
+        f'ledge hop vy0 must be -496, got {e._vy_acc}'
+    assert e.state == Enemy.ALIVE, 'jumping enemy must stay in ALIVE state'
 
-    assert land_f is not None, 'enemy never landed'
-    assert apex_wy < 100, f'jump must rise above start (apex wy={apex_wy})'
-    assert abs(e.wy - rest_wy) < 1.0, \
-        f'landing wy {e.wy:.1f} != floor top {rest_wy}'
-    assert e.state == Enemy.JUMP_LAND, \
-        f'expected JUMP_LAND after landing, got {e.state}'
-    print(f'  (a) jump arc OK: apex wy={apex_wy:.0f}, landed at f{land_f}, '
-          f'wy={e.wy:.1f} (floor {rest_wy})')
+    # flight: gravity +0x30/frame (ROM), vx constant, state ALIVE, y in [0,224)
+    vys, xs, ys = [e._vy_acc], [e.wx], [e.wy]
+    for _ in range(120):
+        e.update(lv)
+        assert e.state == Enemy.ALIVE
+        vys.append(e._vy_acc)
+        xs.append(e.wx)
+        ys.append(e.wy)
+        assert 0 <= e.wy < C.VSCROLL_WRAP
+        if not e.airborne:
+            break
+    assert not e.airborne, 'enemy never landed'
+    # vy steps are +0x30 (ROM l1ef4h), capped at 0x500 while falling
+    for a, b in zip(vys, vys[1:]):
+        assert b - a == C.ENEMY_JUMP_GRAVITY_8_8 or b == 0, \
+            f'vy step {b - a} != +0x30 (vy={vys})'
+        assert b <= C.ENEMY_JUMP_TERMINAL_VY_8_8
+    # the vy sequence matches the ROM hop episode: same vy0, every step +0x30
+    # (the ROM trace has one extra 0 at the apex from a ceiling bump in its
+    # geometry; our open test level has no ceiling, so we rise freely)
+    assert vys[0] == ROM_HOP_VY0 == -496
+    rom_steps = [b - a for a, b in zip(ROM_HOP_VY, ROM_HOP_VY[1:])]
+    assert all(s in (C.ENEMY_JUMP_GRAVITY_8_8, 448) for s in rom_steps), rom_steps
+    # horizontal speed unchanged through the flight (ROM: vx constant +-0x100)
+    assert abs((xs[-1] - xs[0]) / (len(xs) - 1) - C.ENEMY_SPEED) < 0.5, \
+        f'vx must stay at walk speed during flight, xs={xs}'
+    # arc: rose above start, landed below (hopped off the ledge)
+    assert min(ys) < ys[0] - 1, f'hop must rise above start, ys={ys}'
+    assert ys[-1] > ys[0], f'hop off ledge must land lower, ys={ys}'
+    # landing clears airborne and turns the enemy around (ROM l2060h)
+    assert e._landed or e.dir == -1
+    print(f'  (a) ledge hop OK: hop f{hop_frame}, vy0={ROM_HOP_VY0}, vy seq matches '
+          f'ROM (mod ceiling bump), rose to {min(ys):.1f}, landed y={ys[-1]:.1f}')
 
 
 # ------------------------------------------------------------------- (b)
-def test_jump_land_resume():
-    """After landing (state 11→10), the enemy resumes walking (10→5)."""
+def _wall_level(wall_col):
+    """Floor everywhere; a 3-row wall at wall_col (rows 17-19); row 16 open."""
     lv, _ = physics_level()
-    e = make_enemy(lv, wx=8 * C.TILE, wy=100, variant=0)
-    e.dir = 1
-    e.state = Enemy.JUMP
-    e._jump_vx = C.ENEMY_JUMP_VX_8_8 / 256.0
-    e._jump_vy_acc = C.ENEMY_JUMP_VY_8_8 & 0xFFFF
+    fill_row(lv, FLOOR_ROW, 0, C.MAP_COLS - 1)
+    fill_col(lv, wall_col, 17, 19)
+    return lv
 
-    land_f = None
-    resume_f = None
-    for f in range(1, 500):
+
+def test_wall_jump_both_directions():
+    """Wall at the leading edge -> jump; opening row picks vy from the ROM
+    table.  Strongest jump (open top row, b=1) uses vy0=-1056 like ROM f781.
+    A full 4-row wall turns around without jumping."""
+    for d, wall_col, start_col in ((1, 12, 2), (-1, 19, 29)):
+        lv = _wall_level(wall_col)
+        e = make_enemy(lv, wx=start_col * C.TILE, wy=WALK_WY, dir=d)
+        jumped = None
+        for f in range(1, 120):
+            e.update(lv)
+            if e.airborne:
+                jumped = (f, e._jump_row, e._vy_acc)
+                break
+        assert jumped is not None, f'dir={d}: never jumped at the wall'
+        f, row_b, vy0 = jumped
+        # rows 17-19 solid, row 16 open -> first open probe row is b=1
+        assert row_b == 1, f'dir={d}: probe row {row_b} != 1'
+        assert vy0 == ROM_WALL_VY0 == C.ENEMY_JUMP_VY_TABLE_8_8[0] == -1056, \
+            f'dir={d}: vy0 {vy0} != -1056'
+        assert e.state == Enemy.ALIVE
+        print(f'  (b) wall jump dir={d:+d}: f{f} wrow={row_b} vy0={vy0} OK')
+
+    # full 4-row wall -> turn around, never airborne
+    lv, _ = physics_level()
+    fill_row(lv, FLOOR_ROW, 0, C.MAP_COLS - 1)
+    fill_col(lv, 12, 16, 19)
+    e = make_enemy(lv, wx=2 * C.TILE, wy=WALK_WY, dir=1)
+    turned = False
+    for f in range(1, 120):
         e.update(lv)
-        if e.state == Enemy.JUMP_LAND and land_f is None:
-            land_f = f
-        if e.state == Enemy.ALIVE and land_f is not None and resume_f is None:
-            resume_f = f
+        assert not e.airborne, 'full wall must turn, not jump'
+        if e.dir == -1:
+            turned = True
             break
-
-    assert land_f is not None, 'enemy never landed'
-    assert resume_f is not None, 'enemy never resumed walking after landing'
-    assert resume_f == land_f + 1, \
-        f'resume at f{resume_f}, expected f{land_f + 1} (1 frame after landing)'
-    print(f'  (b) land→walk OK: landed f{land_f}, resumed f{resume_f}')
+    assert turned, 'enemy never turned at the full wall'
+    print('  (b) full-wall turn-around (no jump) OK')
 
 
 # ------------------------------------------------------------------- (c)
-def test_jump_trigger():
-    """An enemy blocked on both sides transitions 5→11 after ENEMY_JUMP_BLOCK_FRAMES."""
-    lv, _ = physics_level()
-    # Add walls on both sides of the enemy so it's blocked in both directions.
-    # Enemy at wx=128, body 16px (128..143).
-    # Right probe: lead = 128+1+16 = 145, col = 145//8 = 18. Wall at col 18.
-    # Left probe: lead = 128-1 = 127, col = 127//8 = 15. Wall at col 15.
-    for r in range(WALL_TOP_ROW, FLOOR_ROW):
-        lv.map[r][15] = 0x80   # left wall at x=120..127
-        lv.map[r][18] = 0x80   # right wall at x=144..151
-    e = make_enemy(lv, wx=128, wy=FLOOR_ROW * C.TILE - C.PLAYER_H - 2,
-                   variant=0)
-    e.dir = 1  # start facing right
-
-    jump_f = None
-    for f in range(1, 200):
+def test_flight_details():
+    """Flight: state stays ALIVE, vx constant, vy cap 0x500, y wraps mod 224
+    (the ROM wall-jump episode f781 reached y=0 then wrapped to 223)."""
+    lv = _wall_level(12)                    # 3-row wall, open top -> wrow=1
+    e = make_enemy(lv, wx=2 * C.TILE, wy=WALK_WY, dir=1)
+    prev = None
+    for _ in range(120):
         e.update(lv)
-        if e.state == Enemy.JUMP:
-            jump_f = f
-            break
-        if f > 100 and e.state != Enemy.ALIVE:
-            break
-
-    assert jump_f is not None, 'enemy never jumped when blocked on both sides'
-    assert jump_f <= C.ENEMY_JUMP_BLOCK_FRAMES + 5, \
-        f'jump too late: f{jump_f} (expected <= {C.ENEMY_JUMP_BLOCK_FRAMES + 5})'
-    assert e._jump_vx != 0.0, 'jump must have horizontal velocity'
-    assert e._jump_vy_acc != 0, 'jump must have vertical accumulator'
-    print(f'  (c) jump trigger OK: blocked for {C.ENEMY_JUMP_BLOCK_FRAMES} f, '
-          f'jumped at f{jump_f}, vx={e._jump_vx:.1f}, vy_acc=0x{e._jump_vy_acc:04X}')
+        if e.airborne:
+            if prev is not None:
+                assert e._vy_acc - prev in (C.ENEMY_JUMP_GRAVITY_8_8, -prev), \
+                    f'bad vy step {e._vy_acc - prev}'
+            assert e._vy_acc <= C.ENEMY_JUMP_TERMINAL_VY_8_8, 'terminal cap exceeded'
+            assert e.state == Enemy.ALIVE
+            assert 0 <= e.wy < C.VSCROLL_WRAP
+            prev = e._vy_acc
+        elif prev is not None:
+            break                          # landed
+    assert e._jump_row == 1 and prev is not None, 'no wall jump happened'
+    # unit-test the 224 wrap exactly like the ROM episode (y=0 -> 223):
+    e2 = make_enemy(lv, wx=2 * C.TILE, wy=4.0, dir=1)
+    e2.airborne = True
+    e2._vy_acc = -600                      # rising fast near the top
+    for _ in range(3):
+        e2.update(lv)
+        assert 0 <= e2.wy < C.VSCROLL_WRAP
+    assert e2.wy >= 220, f'wrap failed: wy={e2.wy}'
+    print(f'  (c) flight OK: wrow=1 vy0=-1056, +0x30/f, cap 0x500, wrap mod 224, '
+          f'final vy={prev}')
 
 
 # ------------------------------------------------------------------- (d)
-def test_non_jumping_enemies_unchanged():
-    """Enemies that are NOT blocked still walk, fall, and turn at walls."""
-    lv, _ = physics_level()
-    # Enemy on open floor, facing right - should walk right
-    e = make_enemy(lv, wx=8 * C.TILE, wy=FLOOR_ROW * C.TILE - C.PLAYER_H - 2,
-                   variant=0)
-    e.dir = 1
-    wx0 = e.wx
-    for _ in range(20):
+def test_mid_jump_shot_and_lethal():
+    """A jumping enemy is still shootable and lethal (ROM l2020h checks the
+    bullet before the airborne branch; contact uses the live position)."""
+    lv = _wall_level(12)
+    e = make_enemy(lv, wx=2 * C.TILE, wy=WALK_WY, dir=1)
+    while not e.airborne:
         e.update(lv)
-    assert e.wx > wx0, 'enemy should walk right on open floor'
-    assert e.state == Enemy.ALIVE, 'enemy should stay in ALIVE state'
-
-    # Enemy at wall should turn around (not jump, since the other side is open)
-    e2 = make_enemy(lv, wx=WALL_COL * C.TILE - C.PLAYER_W,
-                    wy=FLOOR_ROW * C.TILE - C.PLAYER_H - 2, variant=0)
-    e2.dir = 1  # facing right into the wall
-    for _ in range(5):
-        e2.update(lv)
-    assert e2.dir == -1, f'enemy should turn at wall, dir={e2.dir}'
-    assert e2.state == Enemy.ALIVE, 'enemy should not jump when one side is open'
-    print('  (d) non-jumping enemies unchanged: walk, fall, wall-turn OK')
+        assert e.timer < 200
+    assert e.state == Enemy.ALIVE and e.airborne
+    assert e.is_lethal(), 'jumping enemy must be lethal on contact'
+    assert e.on_shot(1) is True, 'jumping enemy must accept a shot'
+    assert e.state == Enemy.DYING
+    assert not e.airborne and e._vy_acc == 0, 'shot must clear the jump state'
+    for _ in range(C.ENEMY_SHRINK_FRAMES + 1):
+        e.update(lv)
+    assert e.state == Enemy.SHRUNK
+    assert e.on_shot(1) is False and e.can_collect()
+    print('  (d) mid-jump shot -> DYING -> SHRUNK, lethal contact OK')
 
 
 # ------------------------------------------------------------------- (e)
+def test_non_jumping_enemies_unchanged():
+    """Flat floor, no ledge/wall: plain walk; full wall: turn.  etype-15
+    vertical mover untouched."""
+    lv, _ = physics_level()
+    fill_row(lv, FLOOR_ROW, 0, C.MAP_COLS - 1)
+    e = make_enemy(lv, wx=8 * C.TILE, wy=WALK_WY, dir=1)
+    x0 = e.wx
+    for _ in range(20):
+        e.update(lv)
+    assert not e.airborne and e.state == Enemy.ALIVE and e.wx > x0
+    fill_col(lv, 24, 16, 19)
+    for _ in range(120):
+        e.update(lv)
+        if e.dir == -1:
+            break
+    assert e.dir == -1 and not e.airborne, 'should turn at full wall, not jump'
+    ev = make_enemy(lv, wx=4 * C.TILE, wy=10 * C.TILE, etype=15, dir=1)
+    y0 = ev.wy
+    for _ in range(10):
+        ev.update(lv)
+    assert ev.wy != y0 and not ev.airborne, 'etype-15 vertical mover changed'
+    print('  (e) flat walk + full-wall turn + etype-15 vertical unchanged OK')
+
+
+# ------------------------------------------------------------------- (f)
 def test_shrunk_regression():
     """Shrunk physics still passes (regression check)."""
     import subprocess
@@ -194,13 +299,14 @@ def test_shrunk_regression():
         capture_output=True, text=True, env=env, cwd=BASE, timeout=300)
     assert r.returncode == 0, \
         f'shrunk physics regression: exit {r.returncode}\n{r.stdout[-500:]}\n{r.stderr[-500:]}'
-    print('  (e) shrunk physics regression: OK')
+    print('  (f) shrunk physics regression: OK')
 
 
 def main():
-    test_jump_arc()
-    test_jump_land_resume()
-    test_jump_trigger()
+    test_ledge_hop()
+    test_wall_jump_both_directions()
+    test_flight_details()
+    test_mid_jump_shot_and_lethal()
     test_non_jumping_enemies_unchanged()
     test_shrunk_regression()
     print('ALL ENEMY MOVEMENT/JUMP CHECKS PASSED')

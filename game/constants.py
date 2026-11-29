@@ -193,23 +193,36 @@ ENEMY_COLLECT_SCORE = 100                # SEEDED (points per collected enemy)
 ENEMY_SHOOT_SCORE = 50                   # SEEDED (points per shrinking hit)
 ENEMY_PATROL = 'platform'                # 'platform' | 'bounce' | 'vertical'
 
-# -------------------------------------------------------- enemy jump (ROM 0x1B56)
-# Enemy jump physics, derived from emulator trace /tmp/enemy_trace3 (obj4,
-# species 5, state 5→11 at f1067).  The ROM's state-11 handler (0x1B56) sets
-# vy_acc = 0xFE80 (-1.5 px/f in 8.8) and vx_acc = ±0x100 (±1 px/f); gravity
-# adds 0x20 per frame (same as the player jump at 0x1A32).  The observed arc
-# matches: initial dy ≈ -1.5 px/f, apex after ~12 f, landing ~88 f later.
-# ROM 0x1B56: jump init (vy_acc=0xFE80, vx_acc=±0x100, type/sprite=4)
-# ROM 0x1B3B: state 10 = post-jump grounded (vy_acc=0x02E0 = +2.875 px/f
-#             downward, the impact velocity that gets absorbed on landing)
-# ROM 0x2020: state 5 = walking/falling (the state that triggers the jump)
-ENEMY_JUMP_VY_8_8 = 0xFE80                # ROM 0x1B56: initial vy acc = -1.5 px/f
-ENEMY_JUMP_VX_8_8 = 0x100                 # ROM 0x1B56: initial vx acc = ±1 px/f
-ENEMY_JUMP_GRAVITY_8_8 = 0x20              # ROM 0x1B56/0x1A32: +0.125 px/f²
-ENEMY_JUMP_LANDING_VY_8_8 = 0x02E0        # ROM 0x1B3B: impact vy = +2.875 px/f
-ENEMY_JUMP_BLOCK_FRAMES = 12              # MEASURED: blocked frames before jump
-ENEMY_JUMP_STATE = 11                     # ROM state 11 = jumping
-ENEMY_JUMP_LAND_STATE = 10                # ROM state 10 = post-jump grounded
+# ------------------------------------------------- enemy jump (ROM state 5, l2020h)
+# VERIFIED by two independent emulator captures (front2 + real ROM):
+#   /tmp/enemy_trace3 obj4 f699 (wall jump, wrow=1, vy0=-1056 at x=222,y=103)
+#   /tmp/enemy_jump1  (2500 frames, many episodes: wrow 5/3/1)
+# Enemies NEVER leave object state 5 while jumping: "airborne" is bit 7 of the
+# flags byte (ix+0x17), the vertical velocity is the 8.8 accumulator at
+# ix+0x14/0x15, and the trigger probe counter is ix+0x18.  (The previous
+# report's "state 11/10 enemy jump" was a misread: states 8-11 are PLAYER
+# states -- handlers 0x197D/0x19F2/0x1B3B/0x1B56; no enemy slot ever uses them
+# in either trace.  0xFE80 is the shot-handler knock-up at ROM 0x1D12, and
+# 0xFFD2 occurs nowhere in ROM or RAM.)
+# Trigger (handler l2094h/l2123h, confirmed against the map in both traces):
+#   * ground probes at (X+5, feet) and (X+10, feet), feet = Y + 0x17 + 4 = Y+27:
+#     if either is free -> ledge hop, probe counter b=5
+#   * else wall probe at leading edge X + (dir?+18:-2): if the cell at Y+16 is
+#     solid, probe rows Y+16, Y+8, Y+0, Y-8 with counters b=4,3,2,1; the first
+#     OPEN row jumps with table[b-1]; all four solid -> turn around (l206ah)
+# Initial vy table at ROM 0x2119 (8.8 fixed point, negative = up), indexed b-1:
+ENEMY_JUMP_VY_TABLE_8_8 = (-1056, -960, -832, -704, -496)   # 0xFBE0..0xFE10
+# Physics (l1ef4h + sub_0471h): vy += 0x30 per frame (8.8), capped at 0x500
+# (5 px/f) while falling; the 8.8 Y position integrates vy and wraps mod 224;
+# a solid ceiling zeroes vy; touching ground while falling lands (clears the
+# airborne flag; the ROM then usually negates vx -> turn around).  vx is NOT
+# changed by the jump: x keeps advancing at the walk speed for the whole arc.
+ENEMY_JUMP_GRAVITY_8_8 = 0x30                 # l1ef4h: +0.1875 px/f^2 in 8.8
+ENEMY_JUMP_TERMINAL_VY_8_8 = 0x500            # l1f12h cap: 5 px/f falling
+ENEMY_FEET_PROBE_OFF = 27                     # ground probe row = wy + 0x17 + 4
+ENEMY_GROUND_PROBE_COLS = (5, 10)             # l2094h ground probes at X+5, X+10
+ENEMY_WALL_LEAD = (18, -2)                    # wall probe col = X + dir?+18:-2
+ENEMY_WALL_PROBE_OFFS = (16, 8, 0, -8)         # l2123h rows probed upward, b=4,3,2,1
 
 # ------------------------------------------------------------- ENEMYPHYS
 # Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1D94 shrink init,
