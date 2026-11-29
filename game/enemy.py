@@ -4,6 +4,16 @@ The real behaviour table (types, patrol rules, per-type speeds) is still being
 extracted by another agent; until it lands this module implements the
 documented, observable behaviour and is structured so the table can replace it:
 
+  * spawn from the per-round entity list (types 0-15, position col/row),
+  * walk on platforms / patrol between walls, 1 px/frame (ROM state 5 handler
+    l2020h; every walker in /tmp/enemy_jump1 moves exactly +-1 px/frame),
+  * jump: hop off a ledge or up through a wall opening, arc under gravity and
+    land (ROM l2094h/l2123h/l1ef4h -- see the ENEMY JUMP block below),
+  * shot -> shrink state -> collectible; touching a shrunk enemy collects it
+    (arcade rule, decomp 0x1DC6: progress at 0xCB83+16k vs required
+    0xCB89+16k, completion flag 0xCB8A),
+  * touching an unshrunk enemy kills the player.
+
 Placeholder flags are marked PLACEHOLDER: below.  Enemy groups (per round)
 track collected/required counts so the round-clear rule in play.py matches
 ROM 0x071D.
