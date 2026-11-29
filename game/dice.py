@@ -164,7 +164,7 @@ class DiceMonster(Enemy):
             return
         if self.state == Enemy.SHRUNK:
             self.timer += 1
-            self._update_shrunk()
+            self._update_shrunk(level)
             return
         if self.state == self.EYEBALL:
             self.timer += 1
@@ -172,7 +172,7 @@ class DiceMonster(Enemy):
             return
         super().update(level)            # ALIVE: shared patrol (game/enemy.py)
 
-    def _update_shrunk(self):
+    def _update_shrunk(self, level):
         # ROM 0x1DC6: dec +0x1D; on 0 reload 0xF0 and dec +0x16; +0x16 == 0
         # -> 0x1EC4 (eyeball bug).  Total 120 + 3*240 = 840 frames.
         # ENEMYPHYS: the shrunk monster now has bounce physics (gravity +
@@ -186,14 +186,14 @@ class DiceMonster(Enemy):
         lead = int(self.wx + (C.PLAYER_W if self.bounce_vx > 0 else 0))
         c = lead // C.TILE % C.MAP_COLS
         foot = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
-        if self.level.solid(c, foot):
+        if level.solid(c, foot):
             self.bounce_vx = -self.bounce_vx
             self.wx = old_wx
 
         # ground test
         foot_row = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
         c0 = int(self.wx) // C.TILE % C.MAP_COLS
-        on_ground = self.level.solid(c0, foot_row)
+        on_ground = level.solid(c0, foot_row)
 
         if on_ground:
             if not self._shrink_on_ground:
