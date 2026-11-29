@@ -147,10 +147,10 @@ class Enemy:
 
     def _turn(self):
         """l206ah: flip the direction bit (ix+0x17 bit0 / ix+0x07), negate vx
-        (ix+0x12/0x13) and clear the wall-hit flag (bit6)."""
+        (ix+0x12/0x13) and clear the wall-hit flag (bit6).  bit4 (the re-jump
+        latch) is left alone, exactly like the ROM -- only l20f0h clears it."""
         self.dir = -self.dir
         self._wall_hit = False
-        self._bounce = False
 
     def _landing_turn(self):
         """ROM l2064h: ``ld a,r; and 003h; jr nz,l208bh`` -- the turn at l206ah
