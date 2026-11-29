@@ -141,6 +141,17 @@ class Level:
             return 0x81
         return 0x00
 
+    def eff_tile(self, col, row):
+        """The map byte a ROM routine would read in this cell.
+
+        The ROM stores the wall expansion (0x81/0x82) in its map, so a cell
+        that renders as the middle/bottom of a wall IS a 0x81/0x82 byte
+        there.  The engine stores only the 0x80 and derives the other two at
+        render time, so every routine that reads map bytes (the floor-fire
+        entry scan, the tile-collision dispatch) has to use this view.
+        """
+        return self._eff(col, row)
+
     def build_surface(self, bg_pal):
         """Render the whole playfield once; play.py re-blits single tiles when
         the map changes (brick breaking) so per-frame cost is one blit + 1-3
@@ -160,19 +171,31 @@ class Level:
         self.bg_pal = tuple(bg_pal)
         return surf
 
+    def paint_cell(self, col, row):
+        """Blit exactly one cell from the map (no neighbour fix-ups).
+
+        ROM sub_30CB's redraw (0x312E-0x3170) writes precisely the block it
+        was given, one name-table entry per cell, so the floor-fire collapse
+        must not over-paint: the fire tiles outside the block stay on screen
+        until their own step redraws them (measured in /tmp/ff_run3:
+        f812 nametable row 16 = 183 104 10F 10F, i.e. only the first fire
+        cell is repainted on the first collapse frame)."""
+        col %= C.MAP_COLS
+        for rr in (row % C.MAP_ROWS, (row % C.MAP_ROWS) + C.MAP_ROWS):
+            if rr >= C.VSCROLL_WRAP // C.TILE:
+                continue
+            self.surface.fill(self.bg_pal[0], (col * C.TILE, rr * C.TILE, 8, 8))
+            self.surface.blit(
+                atlas.bg_tile(self.cell_tile(col, rr), self.bg_pal),
+                (col * C.TILE, rr * C.TILE))
+
     def repaint_tile(self, col, row):
         """Re-blit a cell and its right neighbour (a cell's decoration depends
         on the cell to its right, ROM 0x0C62 left-to-right scan)."""
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
         for c in (col, (col + 1) % C.MAP_COLS):
-            for rr in (row, row + C.MAP_ROWS):
-                if rr >= C.VSCROLL_WRAP // C.TILE:
-                    continue
-                self.surface.fill(self.bg_pal[0], (c * C.TILE, rr * C.TILE, 8, 8))
-                self.surface.blit(
-                    atlas.bg_tile(self.cell_tile(c, rr), self.bg_pal),
-                    (c * C.TILE, rr * C.TILE))
+            self.paint_cell(c, row)
 
     def redraw_rect(self, col, row, w, h):
         for r in range(row, row + h):
@@ -228,6 +251,60 @@ class Level:
                     self.repaint_tile(c % C.MAP_COLS, r % C.MAP_ROWS)
             return True
         return False
+
+    def fire_clear_cell(self, col, row):
+        """Burn the cell the floor fire is standing on: ROM 0x3074.
+
+        PLAYER_TILE_COLLISION (0x3074) reads the map byte at C074 and
+        dispatches on it - this is the *same* routine the bullet path uses
+        only for its final clear, but the fire never touches the per-cell
+        hit counters, it clears straight away:
+
+          * 0x83 (platform): the cell is zeroed and sub_30CB is called with
+            BC=0x0202 -> a 2-column x 2-row decoration pass starting one row
+            above and one column left of the cell.
+          * 0x80/0x81/0x82 (wall): 0x3095-0x30B0 subtracts 0x80 to get the
+            number of rows to walk UP to the real 0x80, then sub_30B2 zeroes
+            three cells DOWN the column (the 0x80 and the two 0x81/0x82
+            below it) and sub_30CB runs with BC=0x0204 -> 2 columns x 4 rows
+            (rows top-1..top+2, the row above included so the platform edge
+            above the wall is re-decorated).
+          * anything below 0x80: zeroed + the 2x2 pass (0x3096-0x3097).
+
+        The block pass only rewrites cells below 0x80 (0x30F0-0x30F2 skips
+        solid bytes), so walls outside the selected footprint are untouched.
+        In this engine the 0x81/0x82 bytes are generated from the 0x80 at
+        render time, so zeroing the top cell removes the whole column; the
+        decoration tiles come from cell_tile()'s neighbour pass, which is the
+        same table (ROM 0x0C7A) the ROM's sub_30CB writes.
+        """
+        col %= C.MAP_COLS
+        row %= C.MAP_ROWS
+        t = self.eff_tile(col, row)
+        if 0x80 <= t <= 0x82:
+            top = (row - (t - 0x80)) % C.MAP_ROWS
+            # sub_30B2: the 3-cell wall column, top to bottom
+            for r in (top, (top + 1) % C.MAP_ROWS, (top + 2) % C.MAP_ROWS):
+                if self.map[r][col] in (0x80, 0x81, 0x82):
+                    self.map[r][col] = 0x00
+            self._decorate_block(col - 1, top - 1, 2, 4)
+            return 0x80
+        # 0x83 and anything already below 0x80: sub_307C clears one cell
+        self.map[row][col] = 0x00
+        self._decorate_block(col - 1, row - 1, 2, 2)
+        return 0x83
+
+    def _decorate_block(self, col, row, w, h):
+        """Repaint a w x h block (ROM sub_30CB 0x30CB-0x3170).
+
+        The ROM's pass rewrites every cell of the block that is not solid
+        (0x30F0-0x30F2 skips bytes >= 0x80) and then re-blits exactly those
+        cells to the name table (0x312E-0x3170).  Here the cell art is
+        derived from the map, so painting the block is the equivalent.
+        """
+        for r in range(row, row + h):
+            for c in range(col, col + w):
+                self.paint_cell(c % C.MAP_COLS, r % C.MAP_ROWS)
 
     # ---------------------------------------------------------- entity spawn
     def block_entities(self):

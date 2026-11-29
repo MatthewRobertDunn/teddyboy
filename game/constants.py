@@ -378,36 +378,52 @@ BONUS_MESSAGE_FRAMES = 180               # BONUSROUND: frames for the snail msg 
 # --------------------------------------------------------- floor-fire / collapse
 # Traced frame-by-frame from the ROM (/tmp/ff_run3, a poke-assisted idle run
 # that survives the round-1 enemies).  Three states, all driven by the player
-# update selector RAM 0xC070:
+# update selector RAM 0xC070 (sub_2FA7h jumps through the table at 0x2FB3):
 #
 # 1) entry countdown -- ROM 0x2FB9 (state 1): C072 counts down 255 -> 0, 256
-#    frames.  A horizontal camera move of >= 16 px (0x2FC0-0x2FCC) resets it to
-#    0.  Vertical motion (jumping) does not touch it.  When it reaches 0 the
-#    ROM scans the feet column (0x2FD5-0x300E) for the first tile < 0x84,
-#    stores that cell - 1 in RAM 0xC074, and enters state 2.
+#    frames.  A horizontal camera move of >= 16 px (0x2FC0-0x2FCC: C073 is the
+#    last camera byte, A = C073 - cam + 0x10 >= 0x20) resets it to 0.  Nothing
+#    else touches it: a standing jump and a shot leave the countdown running
+#    (/tmp/ff_fire, /tmp/ff_jump2 jump f501-f547; /tmp/ff_jump, /tmp/ff_fire2
+#    shot f500-f506 - C072 keeps decrementing and the fire still starts at
+#    f691).  When it reaches 0 the ROM scans DOWN from the feet cell
+#    (0x2FD2-0x3010, 28 rows, the feet column and the next one) for the first
+#    tile with bit 7 set below 0x84 - 0x80, 0x81, 0x82 OR 0x83 - stores that
+#    cell - 1 in RAM 0xC074 and enters state 2.
 # 2) idle / FIRE -- ROM 0x302C (PLAYER_ANIM_IDLE): C071 is a 7-frame cycle
 #    (0x3031) and every 7 frames C072 decrements (0x3029 initialises it to
 #    0x12 = 18).  PLAYER_DRAW (0x303E-0x3064) writes the fire tile 0x0E/0x0F
 #    (selected by C072 bit 0) to THREE consecutive nametable cells starting at
 #    0xC074.  With the nametable's 0x100 base these are tiles 0x10E / 0x10F -
 #    the red/yellow puff art that is already in assets/bg_patterns.json
-#    (vram_tile_number 0x10E/0x10F).  Total 1 + 17*7 = 120 frames.  Input does
-#    NOT cancel this state once entered (the handler never reads the pad).
+#    (vram_tile_number 0x10E/0x10F).  Total 1 + 17*7 = 120 frames, 17 draws.
+#    Input does NOT cancel this state once entered (the handler never reads
+#    the pad).
 # 3) collapse -- ROM 0x3065 (PLAYER_ANIM_TICK) + 0x3074 (TILE_COLLISION): for
-#    C071 = 1,2,3 the tile at 0xC074 is cleared (0x83 -> 0x00 + sub_30CB with
-#    BC=0x0202) and 0xC074 advances one cell; the feet lose support and the
-#    existing FALL physics takes over.
+#    C071 = 1,2,3 the tile at 0xC074 is processed by the ROM's tile-collision
+#    routine and 0xC074 advances one cell.  0x83 takes the platform branch
+#    (0x307C: zero the cell + sub_30CB with BC=0x0202, a 2x2 decoration
+#    pass); 0x80/0x81/0x82 take the wall branch (0x3096-0x30B0: walk up to the
+#    real 0x80, sub_30B2 zeroes the 3-cell column, sub_30CB runs with
+#    BC=0x0204, a 2x4 pass).  C071 = 4 returns to state 1, so the countdown
+#    restarts and the cycle repeats.  The feet lose support and the existing
+#    FALL physics takes over.
 #
 # Frames measured in /tmp/ff_run3: entry starts f436 (C072 255), idle starts
-# f691 (C072 18), first fire tile f692, expiry f811, 3 tiles cleared
-# f812-f814, player falls f814, lands f825.  The whole cycle repeats on the
-# next platform (f1071 -> f1191 -> f1451).
+# f691 (C072 18, C074 0xCA0E), first fire tile f692, last f804, expiry f811,
+# 3 tiles cleared f812-f814, player falls f814, lands f825 on the row-20 0x80
+# wall top.  The second fire starts f1071 at C074 0xCA8E (row 20, all three
+# cells 0x80) and its collapse (f1192-f1194) clears that whole wall column.
+# The third fire starts f1451 on row 24.
 FLOOR_FIRE_ENTRY_FRAMES = 256    # ROM 0x2FB9: C072 255 -> 0 (one frame each)
 FLOOR_FIRE_IDLE_FRAMES = 120     # ROM 0x302C: 1 + 17*7 (C072 0x12 -> 0)
 FLOOR_FIRE_ANIM_FRAMES = 7       # ROM 0x302C/0x3031: C071 7-frame cycle
 FLOOR_FIRE_TILE_A = 0x10E        # ROM PLAYER_DRAW 0x303F-0x3041: C072 even
 FLOOR_FIRE_TILE_B = 0x10F        # ROM PLAYER_DRAW 0x303F-0x3041: C072 odd
 FLOOR_FIRE_CELLS = 3             # ROM PLAYER_DRAW writes 3 nametable cells
+FLOOR_FIRE_MAX_TILE = 0x83       # ROM 0x2FE0/0x2FF6: first tile < 0x84 wins
+FLOOR_FIRE_SCAN_X = 124          # ROM 0x2FD2: DE = 0x727C, E = screen X
+FLOOR_FIRE_SCAN_Y = 114          # ROM 0x2FD2: D = screen Y (2 px below feet)
 
 # --------------------------------------------------------------- presentation
 DEFAULT_SCALE = 4
