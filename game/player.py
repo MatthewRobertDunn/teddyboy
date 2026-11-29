@@ -64,12 +64,29 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
   f510 does not move and f511 is the first step the other way).
   The walk accumulator is the ROM's 8.8 byte 0xC213 (+0x140 per frame, ROM
   0x1796): the step is 1.25 px and the phase carries across ground <-> air.
-  One ROM detail is NOT modelled (owned by the collision work): l1aceh
-  (0x1ACE) clears the pending horizontal delta, the accumulator and the latch
-  when the 3-cell feet window (rows (vscroll+0x60)>>3 .. +2 at the leading
-  column 0x7C/0x83) is solid, which freezes the drift for the frame(s) the
-  window overlaps a floor/wall (measured: the frame right after the press,
-  f461 of c4_left/c5_walkL/walk_b, and f464-f471 of walk_b under the ceiling).
+  The wall-block clear (l1aceh 0x1ACE) IS modelled - see the horizontal
+  walk block test note above.
+* Horizontal walk block test (ROM sub_18a8h 0x18A8 + l1ab8h/l1aceh 0x1AB8/
+  0x1ACE): the walk handler probes ONE column - the leading edge of the 12 px
+  collision box (screen x 131 walking right = DE 0x6083, screen x 124 walking
+  left = DE 0x607C) - at the TWO map rows covering screen y 96..111
+  (r = (vscroll + 0x60) mod 224 >> 3 and r+1), evaluated at the frame-START
+  camera (the ROM applies the scroll delta to 0xC022 only afterwards, 0x0434).
+  Solidity is a plain `bit 7,(hl)` on the map byte: 0x80-0x83, the expanded
+  0x81/0x82 cells and the entity-block bytes ALL block - there is NO 0x83
+  exemption.  The head band (screen y 86..95) is NOT probed, so 0x83 platform
+  bricks at head height (round 1 row 12) still pass a grounded walk while a
+  0x83 column in the lower band blocks it (round 2's staircase walls are all
+  0x83 columns - that is the "walk through vertical walls on level 2" bug:
+  the old engine's `not is_brick` exemption made every round-2 vertical wall
+  walk-through-able, and its 3 sprite rows falsely blocked round-1 walks at
+  cam 49 where the ROM walks freely).
+  A solid probe clears the pending scroll delta + the 8.8 walk accumulator
+  (0xC212/0xC213) + the direction latch (0xC21F) at l1aceh, which freezes the
+  drift for the frame(s) the window overlaps a floor/wall (measured: the
+  frame right after the press, f461 of c4_left/c5_walkL/walk_b, and
+  f464-f471 of walk_b under the ceiling) and restarts a fresh 5 px / 4 f
+  cadence on the next free step.
 * Death float is unchanged and is the only thing that moves the sprite
   vertically: enemy contact -> hidden ~30 f -> float up at 0.625 px/frame.
 """
@@ -150,30 +167,92 @@ class Player:
         """Name-table row of the sprite top: ((vscroll + 86) mod 224) >> 3."""
         return ((self.vscroll + C.PLAYER_SCREEN_Y) % C.VSCROLL_WRAP) // C.TILE
 
-    def rows(self, vscroll=None):
-        """Tile rows the sprite overlaps (torus-wrapped, vscroll-aware)."""
+    def body_rows(self, vscroll=None):
+        """Tile rows the sprite overlaps (torus-wrapped, vscroll-aware).
+
+        The three map rows that the 24 px sprite (screen y 86..109) covers.
+        Kept for tests/telemetry; the ROM's horizontal block test does NOT
+        use these rows - see :meth:`walk_rows`.
+        """
         if vscroll is None:
             vscroll = self.vscroll
         r0 = ((vscroll + C.PLAYER_SCREEN_Y) % C.VSCROLL_WRAP) // C.TILE
         return [(r0 + i) % C.MAP_ROWS for i in range(3)]
 
+    def rows(self, vscroll=None):
+        """ROM sub_18a8h probe rows: the two map rows covering screen y
+        96..111 - the lower half of the 26 px body box.  The head band
+        (screen y 86..95) is NOT tested, so a 0x83 platform at head height
+        never blocks a walk while a 0x83 column in this band does."""
+        return self.walk_rows(vscroll)
+
     # --------------------------------------------------- ROM collision cells
     def cell_solid(self, level, cam, offset):
         """ROM sub_0630 cell test: row = ((vscroll+offset) mod 224)>>3,
         cols = ((124+cam) mod 256)>>3 and ((131+cam) mod 256)>>3
-        (the 12 px collision box edges).  Solidity = map byte & 0x80."""
+        (the 12 px collision box edges).  Solidity = map byte & 0x80.
+
+        NOTE: the ROM's vertical probes (sub_186dh 0x7081/0x707E, the
+        ceiling test 0x5E7E/0x5E81 and the landing test 0x6E7E/0x6E81 +
+        0x767E/0x7681) use the INSET box edges 126/129, not 124/131.  The
+        vertical path is owned by the jump agent; this helper is left at
+        124/131 so the jump/landing behaviour is untouched.
+        """
         row = ((self.vscroll + offset) % C.VSCROLL_WRAP) // C.TILE
         c0 = (((124 + cam) % 256) >> 3)
         c1 = (((131 + cam) % 256) >> 3)
         return (level.solid(c0, row) or level.solid(c1, row))
+
+    # --------------------------------------------------- ROM walk block test
+    # ROM 0x18A8 (sub_18a8h): the horizontal block test probes ONE column -
+    # the leading edge of the 12 px collision box (screen x 131 walking
+    # right, screen x 124 walking left) - at the TWO map rows that cover
+    # screen y 96..111.  Solidity is a plain `bit 7,(hl)` on the map byte:
+    # 0x80-0x83, the expanded 0x81/0x82 cells and the entity-block bytes
+    # all block - there is NO 0x83 exemption.  (That exemption is what made
+    # round 2's 0x83 staircase columns walk-through-able: every vertical
+    # structure on round 2 is a 0x83 column, and round 1 has no 0x83
+    # columns, so the exemption was invisible there.)
+    WALK_PROBE_ROW_OFFSET = 0x60       # ROM 0x18A8 (DE = 0x607C / 0x6083)
+    WALK_PROBE_RIGHT_EDGE = 0x83       # screen x 131: right box edge
+    WALK_PROBE_LEFT_EDGE = 0x7C        # screen x 124: left box edge
+
+    def walk_rows(self, vscroll=None):
+        """The two map rows the ROM probes when blocking a horizontal step
+        (sub_18a8h): r = ((vscroll + 0x60) mod 224) >> 3 and r + 1.
+
+        Screen-wise these are always y 96..103 and y 104..111, i.e. the
+        lower 16 px of the 26 px body box - the head band (y 86..95) is
+        never tested horizontally.
+        """
+        if vscroll is None:
+            vscroll = self.vscroll
+        r = ((vscroll + self.WALK_PROBE_ROW_OFFSET) % C.VSCROLL_WRAP) // C.TILE
+        return [r % C.MAP_ROWS, (r + 1) % C.MAP_ROWS]
+
+    def walk_col(self, direction, cam):
+        """The map column the ROM probes when blocking a horizontal step:
+        the leading edge of the 12 px collision box (screen x 131 walking
+        right, 124 walking left), evaluated at the camera value *cam*.
+
+        The engine's camera is the mechanics-camera m = -0xC022 (increasing
+        when walking right); the ROM's sub_0630 computes the column as
+        ((E - 0xC022) mod 256) >> 3 = ((E + m) mod 256) >> 3.
+        """
+        edge = (self.WALK_PROBE_RIGHT_EDGE if direction > 0
+                else self.WALK_PROBE_LEFT_EDGE)
+        return ((edge + cam) % 256) // C.TILE % C.MAP_COLS
 
     # ------------------------------------------------------------- movement
     def walk(self, level, direction, cam_now=0, particles=None, vscroll=None):
         """direction: +1 right / -1 left.  Advances the camera; returns the
         camera delta in px (0 when blocked or on a direction turn).
 
-        ``cam_now`` is the current camera position; the leading tile column is
-        evaluated at the *new* position (that is where the sprite will be).
+        ``cam_now`` is the current camera position.  The block test runs on
+        the camera value at the START of the frame (the ROM applies the
+        pending scroll delta to 0xC022 only afterwards, ROM 0x0434), so it
+        probes the column under the leading edge at *cam_now*, not at the
+        would-be new position.
 
         This is the ROM walk step (0x1794-0x17F8) and it is IDENTICAL on the
         ground and in the air - the ROM handler has no state gate, so a jump
@@ -209,24 +288,21 @@ class Player:
                           else 0))
             frac = self.walk_frac + self.WALK_FRAC_STEP
         cam = step
-        cam_new = cam_now + cam
-        if direction > 0:
-            # leading edge: x + PLAYER_COLLISION_W (measured, see constants)
-            col = (self.x + C.PLAYER_COLLISION_W + cam_new) // C.TILE % C.MAP_COLS
-        else:
-            col = (self.x - 1 + cam_new) // C.TILE % C.MAP_COLS
-        # Measured against the emulator (d_scroll): holding right scrolls the
-        # camera 0 -> 109 with uninterrupted +2,+1,+1,+1 deltas; the 0x83
-        # bricks at head height (round 1 row 12, cols 18-22) neither block nor
-        # break - only the 0x80-0x82 walls stop the walk (lead col 30).
-        blocked = any(level.solid(col, r) and not level.is_brick(col, r)
-                      for r in self.rows(vscroll))
+        # ROM 0x18A8 (sub_18a8h): a plain `bit 7,(hl)` solidity test on the
+        # leading edge column at the two body rows that cover screen y
+        # 96..111.  No 0x83 exemption: 0x83 platform bricks block here
+        # (round 2's staircase columns are 0x83) while 0x83 at head height
+        # (round 1) still passes because the head band is not probed.
+        col = self.walk_col(direction, cam_now)
+        blocked = any(level.solid(col, r) for r in self.walk_rows(vscroll))
         if blocked:
             # ROM l1aceh (0x1ACE): a solid cell at the leading edge clears the
-            # latch AND the accumulator, so a jump drifting into a wall loses
-            # its momentum and the next step starts a fresh 5 px / 4 f cycle.
+            # pending scroll delta, the latch AND the accumulator, so a jump
+            # drifting into a wall loses its momentum and the next step
+            # starts a fresh 5 px / 4 f cycle.
             self.air_dir = 0
             self.walk_frac = 0
+            self.pending_scroll = 0
             return 0
         # cadence advances only when the step is actually applied, so the
         # fraction does not drift after wall contact (ROM 0x17EE-0x17F5)

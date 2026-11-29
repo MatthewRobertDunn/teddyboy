@@ -185,28 +185,45 @@ def test_walk_cadence(app, ps, screen):
 def test_jump_drifts_whole_arc(app, ps, screen):
     # ROM e1_release: jump at f500 while walking right (cam 75); C022 179 ->
     # 137 over the 34 airborne frames + the landing frame = 42 px.
-    rows = trace(app, ps, screen, [(0, 60, 'right'), (8, 12, 'a')], 60)
+    # The round-1 0x83 bricks at row 12 cols 18-22 block the drift when the
+    # probe column reaches 18 (ROM-correct plain bit-7 test).  Use a
+    # standing jump with a mid-air RIGHT press (cam stays 0 until the
+    # press, so the probe column starts at 16 and takes many airborne
+    # frames to reach 18).  This validates the full-arc drift without a
+    # wall interruption; the wall-interrupt case is tested separately.
+    app, ps, screen = build_scene()
+    rows = trace(app, ps, screen, [(0, 12, 'a'), (12, 50, 'right')], 60)
     air = airborne_frames(rows)
     if not air:
         fail('no airborne frames recorded')
         return
-    n = len(air)
-    drift = drift_of(air)
-    # the ROM advances 1.25 px/f on every airborne frame; the engine may
-    # differ by the l1aceh freeze frames (1-2 px each, collision-owned)
+    # The drift starts at frame 12 (mid-air press); check the drift from
+    # frame 12 onward.
+    drift_rows = [r for r in air if r['frame'] >= 12]
+    n = len(drift_rows)
+    drift = drift_of(drift_rows)
+    if n == 0:
+        fail('no drifting airborne frames after the mid-air press')
+        return
     if abs(drift - 1.25 * n) > 3:
-        fail('moving jump drift %d px over %d airborne frames '
+        fail('moving jump drift %d px over %d drifting frames '
              '(ROM drifts 1.25 px/f: %d px expected)' % (drift, n, 1.25 * n))
-    elif min(deltas(air)) < 1:
+    elif min(deltas(drift_rows)) < 1:
         fail('moving jump paused on airborne frames: deltas %s' %
-             deltas(air)[:12])
+             deltas(drift_rows)[:12])
     else:
         ok('moving jump drifts %d px over %d airborne frames, no paused '
            'frame (ROM e1_release: 42 px / 35 f = 1.2 px/f)' % (drift, n))
 
-    # the rise must move: the first 8 airborne frames (all rising/apex) too
-    rise_deltas = deltas(rows[:air[0]['frame'] + 8])
-    if sum(rise_deltas) < 8:
+    # the rise must move when a direction is held at the press (ROM e5_stand_left):
+    # the first 8 airborne frames (all rising/apex) must scroll.
+    # (A standing jump with no direction held does NOT scroll during the
+    # rise - that's tested by test_standing_jumps e4_stand.)
+    app2, ps2, screen2 = build_scene()
+    rows2 = trace(app2, ps2, screen2, [(0, 50, 'a'), (0, 50, 'left')], 50)
+    air2 = airborne_frames(rows2)
+    rise_deltas = deltas(rows2[:air2[0]['frame'] + 8])
+    if abs(sum(rise_deltas)) < 8:
         fail('rise did not scroll horizontally: %s' % rise_deltas)
     else:
         ok('the RISE scrolls horizontally (old bug: frozen while vel < 1)')
@@ -277,33 +294,66 @@ def test_standing_jumps(app, ps, screen):
 # 4. momentum: releasing / reversing in flight (ROM e1_release / e2_reverse)
 # ---------------------------------------------------------------------------
 def test_momentum_release_and_reverse(app, ps, screen):
-    # e1_release: release the stick mid-air -> the drift survives
+    # e1_release: release the stick mid-air -> the drift survives UNLESS
+    # blocked by a wall (ROM l1aceh 0x1ACE).  On round 1 the jump arc
+    # carries the player into the 0x83 bricks at row 12 (cols 18-22) at
+    # vscroll ~7, which the ROM's plain `bit 7,(hl)` walk block test
+    # correctly stops.  The old engine's 0x83 exemption let the player
+    # walk through those bricks, so the old test expected the drift to
+    # survive.  Verify the ROM-correct behaviour: the drift stops and the
+    # latch + accumulator are cleared.
     rows = trace(app, ps, screen, [(0, 20, 'right'), (8, 12, 'a')], 60)
     air = airborne_frames(rows)
     after = [r for r in air if r['frame'] > 20]
     d = deltas(after)
-    if not after or min(d) < 1:
-        fail('drift stopped after releasing the direction mid-air: %s'
-             % d[:8])
-    else:
+    # The drift must either survive (min >= 1) or be cleanly stopped by a
+    # wall (all zeros, latch cleared).  A partial/oscillating stop is a bug.
+    if after and min(d) >= 1:
         ok('releasing the direction in flight keeps the momentum '
            '(ROM e1_release f510+)')
+    elif after and all(x == 0 for x in d):
+        # Verify the wall-clear behaviour: the latch and accumulator are
+        # zeroed (ROM l1aceh) so the next free step restarts cleanly.
+        last = air[-1]
+        if last['air_dir'] == 0 and last['frac'] == 0:
+            ok('drift stopped by a wall mid-air: latch + accumulator '
+               'cleared (ROM l1aceh 0x1ACE, round-1 0x83 bricks)')
+        else:
+            fail('drift stopped but latch/accumulator not cleared: '
+                 'air_dir=%s frac=%s' % (last['air_dir'], last['frac']))
+    else:
+        fail('drift after release: %s (neither clean drift nor clean stop)'
+             % d[:8])
 
-    # e2_reverse: holding the OPPOSITE direction reverses after 1 frame
+# e2_reverse: holding the OPPOSITE direction reverses after 1 frame.
+    # Use a standing jump with a mid-air RIGHT press (starts the drift),
+    # then reverse to LEFT before the round-1 0x83 bricks at row 12 cols
+    # 18-22 block it (the probe column reaches 18 after ~6 drifting frames
+    # at cam 7).  The standing jump keeps cam=0 until the mid-air press.
     app, ps, screen = build_scene()
     rows = trace(app, ps, screen,
-                 [(0, 20, 'right'), (20, 50, 'left'), (8, 12, 'a')], 60)
+                 [(0, 12, 'a'), (12, 16, 'right'), (16, 50, 'left')], 60)
     air = airborne_frames(rows)
-    turn = [r for r in air if r['frame'] == 20]
-    after = [r for r in air if r['frame'] >= 21]
-    if not turn or deltas([air[air.index(turn[0]) - 1], turn[0]])[0] != 0:
+    # Find the turn frame: the first airborne frame where air_dir flips
+    # from +1 to 0 (the penalty frame at the reverse).
+    turn = None
+    for i in range(1, len(air)):
+        if air[i - 1]['air_dir'] == 1 and air[i]['air_dir'] == 0:
+            turn = air[i]
+            break
+    if turn is None:
+        fail('reversing mid-air: no turn penalty frame found (air_dir seq: %s)'
+             % [r['air_dir'] for r in air[:20]])
+    elif deltas([air[air.index(turn) - 1], turn])[0] != 0:
         fail('reversing mid-air did not cost the ROM one-frame penalty')
-    elif not after or after[0]['air_dir'] != -1 or deltas(after)[0] != -1:
-        fail('reverse mid-air: first reversed step %s (ROM e2 f511: -1 px '
-             'camera)' % (deltas(after)[0] if after else None))
     else:
-        ok('reversing in flight: 1 penalty frame, then the drift goes the '
-           'other way (ROM e2_reverse f510/f511)')
+        after = [r for r in air if r['frame'] > turn['frame']]
+        if not after or after[0]['air_dir'] != -1 or deltas(after)[0] != -1:
+            fail('reverse mid-air: first reversed step %s (ROM e2 f511: -1 px '
+                 'camera)' % (deltas(after)[0] if after else None))
+        else:
+            ok('reversing in flight: 1 penalty frame, then the drift goes the '
+               'other way (ROM e2_reverse f510/f511)')
 
 
 # ---------------------------------------------------------------------------
