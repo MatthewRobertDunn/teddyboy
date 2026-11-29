@@ -48,9 +48,28 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
   gravity/advance/landing pipeline.  Falls wrap on the 224 px torus and land
   on the first solid row (measured c5_walkL: two 32 px falls, landings at
   vscroll 48 and 80) - there is no pit death in the jump/fall path.
-* Horizontal during a jump: the L/R direction is latched at the press frame
-  (ROM 0x1842-0x1850); walking is PAUSED while rising and at the apex and
-  resumes with the fall at the walk speed (measured c5_walkL).
+* Horizontal during a jump (ROM walk handler 0x1799-0x17F8, re-measured
+  frame-by-frame on runs e1_release / e2_reverse / e3_stand_then_right /
+  c4_left / c5_walkL / walk_b): the handler has NO state gate.  A held L/R
+  walks that way on the ground AND in the air, and with no direction held an
+  airborne player keeps walking in the last direction (the "latch"
+  0xC21F, set at the press by 0x1842-0x1850 and by every applied step at
+  0x17B1/0x17CB) while a grounded one stops (0x17FA).  The jump therefore
+  drifts at the walk speed 1.25 px/frame for the WHOLE arc - rise, apex and
+  fall - e.g. c4_left: camera 0 -> 70 px over the 57 airborne frames
+  (f460-f507), per-frame deltas +1,+1,+1,+2 throughout; e1_release: the drift
+  continues after the direction is released at f510; e2_reverse: holding the
+  opposite direction reverses the drift after a one-frame penalty (0x17A5/
+  0x17BF clear the opposite latch bit and 0x17FA zeroes the accumulator, so
+  f510 does not move and f511 is the first step the other way).
+  The walk accumulator is the ROM's 8.8 byte 0xC213 (+0x140 per frame, ROM
+  0x1796): the step is 1.25 px and the phase carries across ground <-> air.
+  One ROM detail is NOT modelled (owned by the collision work): l1aceh
+  (0x1ACE) clears the pending horizontal delta, the accumulator and the latch
+  when the 3-cell feet window (rows (vscroll+0x60)>>3 .. +2 at the leading
+  column 0x7C/0x83) is solid, which freezes the drift for the frame(s) the
+  window overlaps a floor/wall (measured: the frame right after the press,
+  f461 of c4_left/c5_walkL/walk_b, and f464-f471 of walk_b under the ceiling).
 * Death float is unchanged and is the only thing that moves the sprite
   vertically: enemy contact -> hidden ~30 f -> float up at 0.625 px/frame.
 """
@@ -76,6 +95,14 @@ class Player:
     V_INIT_FALL = 0x02E0                    # +2.875 px/frame
     V_GRAVITY = 0x20
     V_WRAP = 0x10000
+    # ROM 0x1794-0x17F8: horizontal walk accumulator.  Every walking frame the
+    # handler does hl = 0x00:frac +- 0x140 and applies the high byte (1 or 2
+    # px, negative going right) to the scroll; the low byte keeps the fraction
+    # (0xC213, +-0x40 per step).  MEASURED: left starts +1,+1,+1,+2 and right
+    # starts -2,-1,-1,-1 from a zeroed accumulator (e5_stand_left f500 = +1,
+    # e3_stand_then_right f505 = -2, walk_b f460 = -2), 5 px / 4 frames.
+    V_WALK = 0x140                          # 1.25 px/frame in 8.8 fixed point
+    WALK_FRAC_STEP = 0x40                   # the low-byte increment of V_WALK
 
     # Player sprite pattern tuples (SAT slots 7-12, 2x3 of 8x8; order
     # top-left, top-right, mid-left, mid-right, low-left, low-right).
@@ -109,9 +136,10 @@ class Player:
         self.float_timer = 0
         self.fire_cooldown = 0
         self.walk_anim_frame = 0
-        self.scroll_fraction = 0              # +2,+1,+1,+1 pattern pointer
+        self.walk_frac = 0                    # 8.8 fraction byte of the walk
+                                              # accumulator (ROM 0xC213)
         self.pending_scroll = 0
-        self.air_dir = 0                      # L/R latched at the jump press
+        self.air_dir = 0                      # direction latch (ROM 0xC21F)
 
     # ------------------------------------------------------------- geometry
     @property
@@ -142,29 +170,50 @@ class Player:
     # ------------------------------------------------------------- movement
     def walk(self, level, direction, cam_now=0, particles=None, vscroll=None):
         """direction: +1 right / -1 left.  Advances the camera; returns the
-        camera delta in px (0 when blocked or when horizontal motion is
-        paused, i.e. rising/apex during a jump).
+        camera delta in px (0 when blocked or on a direction turn).
 
         ``cam_now`` is the current camera position; the leading tile column is
         evaluated at the *new* position (that is where the sprite will be).
+
+        This is the ROM walk step (0x1794-0x17F8) and it is IDENTICAL on the
+        ground and in the air - the ROM handler has no state gate, so a jump
+        keeps scrolling at the walk speed (measured c4_left / c5_walkL: the
+        camera advances on every airborne frame, rise and apex included).
         """
         if self.state not in (self.STATE_IDLE, self.STATE_GROUNDED,
                               self.STATE_JUMP, self.STATE_FALL):
             return 0
-        if self.state == self.STATE_JUMP and self._int_part(self.vacc) < 1:
-            # Direction is latched at the press frame, but horizontal motion
-            # is paused during the rise AND the apex (measured walk_b: the
-            # camera freezes at the press value until the fall's first
-            # -/+1 px scroll step, i.e. while floor(vel) < 1).
+        # ROM 0x17A1/0x17BB: the facing follows the input immediately, even on
+        # a turn frame or when the step is blocked.
+        self.facing_left = direction < 0
+        if self.air_dir == -direction:
+            # ROM 0x17A5/0x17BF: walking against the latched direction costs
+            # one frame - the opposite latch bit is cleared (0x17AB/0x17C5)
+            # and the accumulator zeroed (0x17FA); no step is applied.
+            # MEASURED e2_reverse f510: reversing in mid-air does not move.
+            self.air_dir = 0
+            self.walk_frac = 0
             return 0
-        cam = direction * C.WALK_FRACTION[self.scroll_fraction % 4]
+        # ROM 0x1794-0x17F4: hl = 0x00:frac +- 0x140, applied to the HSCROLL
+        # byte 0xC022 (= -camera).  Walking RIGHT subtracts 0x140 (0x17EC) so
+        # the camera advances +2,+1,+1,+1; walking LEFT adds 0x140 (0x17E8) so
+        # the camera advances -1,-1,-1,-2.  MEASURED byte-exact: e_walk_r
+        # f700-704 camera 0,2,3,4,5,7 (right) and e5_stand_left f500-505
+        # C022 0,1,2,3,4,6 = camera 0,-1,-2,-3,-5 (left), both from a zeroed
+        # accumulator (ROM 0xC213, +-0x40 per step).
+        if direction > 0:                       # right: ROM 0x17EC sbc hl,de
+            step = 1 + (1 if self.walk_frac - self.WALK_FRAC_STEP < 0 else 0)
+            frac = self.walk_frac - self.WALK_FRAC_STEP
+        else:                                   # left: ROM 0x17E8 add hl,de
+            step = -(1 + (1 if self.walk_frac + self.WALK_FRAC_STEP > 0xFF
+                          else 0))
+            frac = self.walk_frac + self.WALK_FRAC_STEP
+        cam = step
         cam_new = cam_now + cam
         if direction > 0:
-            self.facing_left = False
             # leading edge: x + PLAYER_COLLISION_W (measured, see constants)
             col = (self.x + C.PLAYER_COLLISION_W + cam_new) // C.TILE % C.MAP_COLS
         else:
-            self.facing_left = True
             col = (self.x - 1 + cam_new) // C.TILE % C.MAP_COLS
         # Measured against the emulator (d_scroll): holding right scrolls the
         # camera 0 -> 109 with uninterrupted +2,+1,+1,+1 deltas; the 0x83
@@ -173,12 +222,49 @@ class Player:
         blocked = any(level.solid(col, r) and not level.is_brick(col, r)
                       for r in self.rows(vscroll))
         if blocked:
+            # ROM l1aceh (0x1ACE): a solid cell at the leading edge clears the
+            # latch AND the accumulator, so a jump drifting into a wall loses
+            # its momentum and the next step starts a fresh 5 px / 4 f cycle.
+            self.air_dir = 0
+            self.walk_frac = 0
             return 0
         # cadence advances only when the step is actually applied, so the
-        # +2,+1,+1,+1 phase does not drift after wall contact
-        self.scroll_fraction += 1
+        # fraction does not drift after wall contact (ROM 0x17EE-0x17F5)
+        self.walk_frac = frac & 0xFF
+        self.air_dir = direction          # ROM 0x17B1/0x17CB: latch the dir
         self.pending_scroll += cam
         return cam
+
+    # ------------------------------------------------------- ROM walk input
+    def airborne(self):
+        """States 9/10 share the ROM walk branch at 0x17D1."""
+        return self.state in (self.STATE_JUMP, self.STATE_FALL)
+
+    def walk_input(self, level, inp, cam_now=0, vscroll=None):
+        """One frame of the ROM's walk handler (0x1799-0x17F8).
+
+        * a held L/R (exclusively) walks that way - on the ground AND in the
+          air (0x1799/0x17B7 branch straight into 0x17A1/0x17BB, no state
+          test; measured e2_reverse f511 and e3_stand_then_right f505: a
+          direction pressed in mid-air starts scrolling);
+        * neither (or both) held: a grounded player stops and clears the
+          accumulator + latch (0x17FA), an airborne one keeps walking in the
+          latched direction (0x17DC-0x17F8) - the jump momentum (measured
+          e1_release: the drift survives releasing the direction at f510).
+        """
+        left = inp.down('left')
+        right = inp.down('right')
+        if left != right:
+            return self.walk(level, -1 if left else 1, cam_now,
+                             vscroll=vscroll)
+        if self.airborne() and self.air_dir:
+            return self.walk(level, self.air_dir, cam_now, vscroll=vscroll)
+        if not self.airborne():
+            # ROM 0x17FA: no direction on the ground -> accumulator and
+            # latch cleared (the next step starts a fresh 5 px / 4 f cycle)
+            self.air_dir = 0
+            self.walk_frac = 0
+        return 0
 
     # ----------------------------------------------------------- jump input
     def want_jump(self, inp):
@@ -196,8 +282,11 @@ class Player:
     def jump(self, inp=None):
         """Enter jump state 9 with the ROM's initial velocity 0xFD20.
 
-        ``inp`` (optional) samples the held L/R for the air-direction latch
-        (ROM 0x1842-0x1850: both directions cancel)."""
+        ``inp`` (optional) samples the held L/R for the direction latch
+        (ROM 0x1842-0x1850: a direction held at the press becomes the initial
+        air momentum; both held -> 0).  It keeps the walk accumulator exactly
+        as it is (measured c5_walkL f460: the cadence continues seamlessly
+        from the walk into the flight)."""
         self.state = self.STATE_JUMP
         self.vacc = self.V_INIT_JUMP
         self.vphase = 0

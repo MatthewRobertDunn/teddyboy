@@ -151,27 +151,14 @@ class PlayScene(Scene):
         if self.player.want_jump(inp):
             self.player.jump(inp)
         # 2. horizontal walk (the world moves, the player screen X is locked;
-        #    during a jump the LATCHED direction walks, paused while
-        #    rising/at the apex and resuming with the fall - walk_b measured)
-        if self.player.state == self.player.STATE_JUMP and \
-                self.player.air_dir:
-            d = self.player.walk(self.level, self.player.air_dir,
-                                 self.cam, vscroll=self.player.vscroll)
-        elif inp.down('right'):
-            d = self.player.walk(self.level, +1, self.cam,
-                                 vscroll=self.player.vscroll)
-            self.player.walk_anim_frame = 1 if d else 0
-        elif inp.down('left'):
-            # walk() already returns a SIGNED delta (-step when walking left),
-            # so it must always be added to the camera.  Subtracting it made
-            # holding left scroll the world right, i.e. the player walked
-            # right for both left and right input.
-            d = self.player.walk(self.level, -1, self.cam,
-                                 vscroll=self.player.vscroll)
-            self.player.walk_anim_frame = 1 if d else 0
-        else:
-            self.player.walk_anim_frame = 0
-            d = 0
+        #    ROM 0x1799-0x17F8: a held L/R walks that way on the ground AND in
+        #    the air, so a jump drifts at the walk speed for the whole arc;
+        #    with no direction held a grounded player stops (0x17FA) while an
+        #    airborne one keeps the latched direction (0x17DC-0x17F8) - the
+        #    jump momentum (measured e1_release / e2_reverse / e3 / c4_left)
+        d = self.player.walk_input(self.level, inp, self.cam,
+                                   vscroll=self.player.vscroll)
+        self.player.walk_anim_frame = 1 if d else 0
         self.cam = (self.cam + d) % C.MAP_W_PX
 
         # 3. vertical physics: the jump/fall state machine advances the

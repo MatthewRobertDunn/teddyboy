@@ -28,7 +28,12 @@ VSCROLL_Y = 16
 # by HORIZ_SPEED (ROM 0x2FC2 = 0x10 = 1.0 in that 4.4 notation, snapped with
 # the `cp 0x20` window) but the observable behaviour is the period-4 pattern.
 WALK_SPEED_NUM, WALK_SPEED_DEN = 5, 4    # MEASURED 5 px / 4 frames
-WALK_FRACTION = [2, 1, 1, 1]             # MEASURED per-frame px deltas
+# MEASURED per-frame camera deltas.  Player.walk no longer cycles this list:
+# it derives the step from the ROM's 8.8 walk accumulator (RAM 0xC213,
+# +0x140 = 1.25 px per frame, ROM 0x1794-0x17F4), which reproduces the ROM
+# byte-exactly - right +2,+1,+1,+1 (e_walk_r f700) and left -1,-1,-1,-2
+# (e5_stand_left f500) - and keeps the phase across ground <-> air jumps.
+WALK_FRACTION = [2, 1, 1, 1]
 PLAYER_SCREEN_X = 120                    # MEASURED SAT slot 7..12 X = 120/128
 PLAYER_W = 16                            # 2 sprite columns
 PLAYER_H = 24                            # 3 sprite rows
