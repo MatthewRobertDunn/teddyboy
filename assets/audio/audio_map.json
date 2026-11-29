@@ -244,5 +244,41 @@
   "hurt": "sfx/sfx_8B.ogg",
   "extra_life": "sfx/sfx_82.ogg",
   "round_start": "sfx/round_start_1.ogg"
+ },
+ "engine_hooks": {
+  "purpose": "where the engine fires each song; file playback only, mixer 44100/-16/2/1024, missing file = silence",
+  "app_startup": {
+   "song": "title",
+   "file": "songs/music_title.ogg",
+   "hook": "App.build_scenes() runs the boot scene's enter() via set_scene('title'), which calls Audio.play_song('title')",
+   "rom": "0x95 written at ROM 0x0826 while the title state (C016&F=1) sets up; observed live at emulator frame 80 of a cold boot",
+   "loop": true
+  },
+  "title_reentry": {
+   "song": "title",
+   "file": "songs/music_title.ogg",
+   "hook": "TitleScene.enter() on every set_scene('title') (e.g. gameover -> title)",
+   "rom": "same 0x95 trigger; gameover.enter() stops the music first",
+   "loop": true
+  },
+  "round_intro_card": {
+   "song": "gameplay",
+   "file": "songs/music_game.ogg",
+   "hook": "IntroScene.enter() calls Audio.play_song('gameplay', restart=True) - the card IS the ROM's round setup",
+   "rom": "0x81 written at ROM 0x0E9D in the round-setup routine; stream seen through intro+play (states 3/5), re-fired every round",
+   "loop": true
+  },
+  "play_entry": {
+   "song": "gameplay",
+   "file": "songs/music_game.ogg",
+   "hook": "PlayScene.enter() play_song('gameplay') - no-op while the round song from the card is already running",
+   "rom": "0x81 keeps streaming from the round setup into state 5",
+   "loop": true
+  },
+  "round_start_jingle": {
+   "file": "sfx/round_start_<round>.ogg",
+   "hook": "IntroScene.update() at card end calls play_round_start(round, stop=False): 0x89 is layered over the still-streaming 0x81 song, so the music is not stopped",
+   "rom": "0x89 @0x1E96 with C081 = round number (12 variants)"
+  }
  }
 }

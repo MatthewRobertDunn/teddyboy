@@ -118,7 +118,45 @@ assets/audio/audio_map.json `sfx`).
   (hi ≤ 0.20, lo ≤ 0.035, mid ≥ 0.45).  Per-file numbers are printed by the
   tool; before the fix 0/33 passed (hi 0.37-0.59).
 
-## 5. Engine wiring (file playback only)
+## 5. Music trigger lifecycle (cold-start fix, 2026-11)
+
+Symptom: no music at all when the app was launched, although gameplay and
+title-re-entry music played.
+
+Root cause: `App.build_scenes()` only *assigned* the boot scene
+(`self.scene = self.scenes['title']`) and never ran its `enter()`; every
+other scene entry goes through `set_scene()` -> `enter()`.  The title song is
+requested by `TitleScene.enter()` (the ROM's own hook: `ld a,0x95 /
+ld (0xC080),a` @0x0826 while the title state C016&F=1 sets up; observed live
+at emulator frame 80 of a cold boot), so on a cold boot nothing ever
+requested it.  Fix: `build_scenes()` now boots the title scene through
+`set_scene('title')`, so the track is loaded and started looping before the
+first frame (audio is initialised before `build_scenes()` in `run()`).
+
+Round song placement (ROM-accurate, unchanged files): the round intro card is
+the ROM's round setup, where 0x81 (`songs/music_game.ogg`) is requested
+(`ld a,0x81 / ld (0xC080),a` @0x0E9D) and streams through the card AND
+gameplay (states 3/5), re-fired on every round.  `IntroScene.enter()` now
+calls `play_song('gameplay', restart=True)`; `PlayScene.enter()`'s request is
+then a no-op, so the music no longer starts late (after the card) and does
+not restart at play entry.  The round-start jingle 0x89 (0x1E96, C081=round)
+is layered over the still-streaming song in the ROM, so the card's jingle no
+longer stops the music (`play_round_start(round, stop=False)`).
+
+Supporting fixes in `game/audio.py`: `play_round_start()` honours the mute
+gate (it bypassed it when called directly); `play_song()` remembers the last
+requested song and `toggle_mute()` resumes it on unmute (a scene change no
+longer has to happen before sound returns); `toggle_mute()` no longer calls
+`pygame.mixer.stop()` when the mixer failed to init.  Mapping table for the
+hook points: `assets/audio/audio_map.json -> "engine_hooks"`.
+
+Regression test: `tools/test_music.py` (SDL dummy drivers, recorded mixer) -
+cold start plays `music_title.ogg` looping at frame 0, the round song starts
+at the card and is loaded exactly once through intro -> play, the jingle does
+not stop it, muted mode touches nothing, a missing file stays silent, and
+title re-entry after game over re-requests the title song.
+
+## 6. Engine wiring (file playback only)
 
 * `game/audio.py`: `pygame.mixer.pre_init(44100, -16, 2, 512)` +
   `pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=1024)`
@@ -132,7 +170,7 @@ assets/audio/audio_map.json `sfx`).
 * Levels: no per-file gain; the files' own RMS (music 3091-4584 vs SFX
   1273-4584) is the ROM's mix.
 
-## 6. What could not be verified
+## 7. What could not be verified
 
 * The exact moment the ROM stops 0x92 (round-clear) is set by game flow, not
   the driver; the engine plays it as a one-shot in the bonus scene.

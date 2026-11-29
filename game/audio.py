@@ -54,6 +54,7 @@ class Audio:
         self._sounds = {}          # key -> pygame.mixer.Sound
         self._missing = set()
         self._current = None
+        self._requested = None   # last song name asked for (even while muted)
         if self.enabled:
             try:
                 with open(_MAP_PATH) as f:
@@ -62,12 +63,18 @@ class Audio:
                 print('audio: audio_map.json missing (%s)' % e)
 
     # ------------------------------------------------------------------ API
-    def play_song(self, name):
-        """Start a song by engine name ('title'/'gameplay'/'bonus')."""
+    def play_song(self, name, restart=False):
+        """Start a song by engine name ('title'/'gameplay'/'bonus').
+
+        ``restart=True`` re-triggers a song that is already playing: the ROM
+        fires the round song 0x81 again at every round setup (ROM 0x0E9D), so
+        the in-game music starts over with each round card.
+        """
+        key = name if isinstance(name, str) else str(name)
+        self._requested = key          # remembered even while muted (unmute)
         if self.muted or not self.enabled:
             return
-        key = name if isinstance(name, str) else str(name)
-        if self._current == ('song', key):
+        if self._current == ('song', key) and not restart:
             return
         path = self._resolve_song(key)
         if path is None:
@@ -80,9 +87,19 @@ class Audio:
         except Exception as e:                              # pragma: no cover
             self._warn(path, e)
 
-    def play_round_start(self, rnd=1):
-        """Round-start jingle; the ROM plays a different variant per round."""
-        self.stop_music()
+    def play_round_start(self, rnd=1, stop=True):
+        """Round-start jingle; the ROM plays a different variant per round.
+
+        The ROM triggers 0x89 (with C081 = round number) while the round song
+        0x81 is still streaming, so the jingle is layered over the music: pass
+        ``stop=False`` where the music must keep playing (round intro card ->
+        gameplay).  ``stop=True`` (default) keeps the pre-existing behaviour
+        for callers that end the previous song anyway.
+        """
+        if self.muted or not self.enabled:
+            return
+        if stop:
+            self.stop_music()
         idx = ((int(rnd) - 1) % 12) + 1
         self._play_sfx_file('sfx/round_start_%d.ogg' % idx)
 
@@ -116,7 +133,12 @@ class Audio:
         self.muted = not self.muted
         if self.muted:
             self.stop_music()
-            pygame.mixer.stop()
+            if self.enabled:
+                pygame.mixer.stop()
+        elif self._requested is not None:
+            # unmute resumes the song that was requested last, instead of
+            # leaving the game silent until the next scene change
+            self.play_song(self._requested)
         return self.muted
 
     # ------------------------------------------------------------- internals
