@@ -226,6 +226,57 @@ CLEARING_FRAMES = 90                     # round-clear pause before the next
 TITLE_ATTRACT_DELAY = 600                # frames before the demo starts
 CARD_DURATION = ROUND_CARD_FRAMES
 
+# ------------------------------------------------------------- BONUSROUND
+# BONUS ROUND ("treasure hunt", ROM state 0x86, /workspace/bonusround/bonus_round.md).
+# Entered on a round clear with no live eyeball bugs when the round just
+# cleared is N = 2 mod 4 (rounds 2, 6, 10, 14 - ROM 0x331E-0x3324).
+BONUS_ROUND_LEVEL = 102                  # BONUSROUND: bonus level in levels.json
+BONUS_ROUND_MOD = 4                      # BONUSROUND: (round - 2) % 4 == 0
+BONUS_ROUND_OFFSET = 2                   # BONUSROUND: rounds 2, 6, 10, 14
+BONUS_VSCROLL = 0x68                     # BONUSROUND: ROM 0xC023 = 0x68 at bonus
+                                     # init (player stands on the bottom platform)
+BONUS_CHAIN_SLOTS = 12                   # BONUSROUND: ROM 0xCE00..0xCE0B
+BONUS_TICK_FRAMES_PER_PX = 0x30          # BONUSROUND: ROM 0xC037 = 0x30 (48-frame
+                                     # drain divider, faster than normal play's 128)
+# BONUSROUND: item ids 1-6 = prizes, 7 = snail (eyeball bug), 8 = live denden
+# Score table indices L = 0x11 + 3*(item-1) + count (count 1=single, 3=pair);
+# displayed points = 10 x BCD value at ROM 0x355C+3L (see bonus_round.md sec 5)
+BONUS_SCORE_TABLE = {                    # BONUSROUND: displayed points (x10)
+    16: 1000000,                         # BONUSROUND: PERFECT BONUS (all 6 paired)
+    17: 120,                             # BONUSROUND: SPECIAL BONUS (death, 120PTS)
+    18: 400, 19: 800, 20: 1000,          # BONUSROUND: item 1 cigarettes
+    21: 800, 22: 1600, 23: 2000,         # BONUSROUND: item 2 beer
+    24: 1000, 25: 2000, 26: 5000,        # BONUSROUND: item 3 red sneakers
+    27: 2000, 28: 4000, 29: 10000,       # BONUSROUND: item 4 blue sneakers
+    30: 5000, 31: 10000, 32: 20000,      # BONUSROUND: item 5 toy bear
+    33: 10000, 34: 20000, 35: 50000,     # BONUSROUND: item 6 toy monster
+}
+BONUS_ITEM_NAMES = {                     # BONUSROUND: manual p.8 names
+    1: 'CIGARETTES', 2: 'BEER', 3: 'RED SNEAKERS', 4: 'BLUE SNEAKERS',
+    5: 'TOY BEAR', 6: 'TOY MONSTER',
+}
+BONUS_ITEM_ICONS = {                     # BONUSROUND: 2x2 icon tiles (0x3EE9)
+    1: (0x74, 0x75, 0x76, 0x77),
+    2: (0x64, 0x65, 0x66, 0x67),
+    3: (0x68, 0x69, 0x6A, 0x6B),
+    4: (0x70, 0x71, 0x72, 0x73),
+    5: (0x6C, 0x6D, 0x6E, 0x6F),
+    6: (0x60, 0x61, 0x62, 0x63),
+}
+# BONUSROUND: 20 dice, ROM 0x3CCD: (byte0 = item<<4|pips, map offset LE)
+BONUS_STATIC_DICE = [
+    (0x22, 132), (0x66, 140), (0x33, 148), (0x55, 156), (0x44, 291),
+    (0x55, 299), (0x66, 307), (0x11, 315), (0x66, 450), (0x33, 458),
+    (0x44, 466), (0x55, 474), (0x22, 609), (0x33, 617), (0x66, 625),
+    (0x44, 633), (0x11, 768), (0x55, 776), (0x22, 784), (0x66, 792),
+]
+BONUS_DENDEN_SLOTS = (0, 12, 18)         # BONUSROUND: ROM 0x3D6D - one gets item 8
+BONUS_SNAIL_SLOTS_A = (2, 9, 13)         # BONUSROUND: ROM 0x3D73 - one gets item 7
+BONUS_SNAIL_SLOTS_B = (4, 10, 15)        # BONUSROUND: ROM 0x3D79 - one gets item 7
+BONUS_EXTRA_GROUPS = ((3, 21, 11, 17), (1, 6, 8, 14, 19))  # BONUSROUND: 0x3D7F/87
+BONUS_TALLY_FRAMES = 240                 # BONUSROUND: frames for the tally screen
+BONUS_MESSAGE_FRAMES = 180               # BONUSROUND: frames for the snail msg screen
+
 # --------------------------------------------------------------- presentation
 DEFAULT_SCALE = 4
 FPS = 60

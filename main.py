@@ -79,6 +79,7 @@ class App:
         from scenes.intro import IntroScene
         from scenes.play import PlayScene
         from scenes.bonus import BonusScene
+        from scenes.bonusround import BonusRoundScene   # BONUSROUND
         from scenes.gameover import GameOverScene
         from scenes.pause import PauseScene
         self.scenes = {
@@ -86,6 +87,7 @@ class App:
             'intro': IntroScene(self),
             'play': PlayScene(self),
             'bonus': BonusScene(self),
+            'bonusround': BonusRoundScene(self),      # BONUSROUND
             'gameover': GameOverScene(self),
             'pause': PauseScene(self),
         }

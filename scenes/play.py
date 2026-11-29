@@ -104,6 +104,13 @@ class PlayScene(Scene):
             # update() - incrementing it again here made the clear pause
             # 45 frames instead of 90.
             if self.timer >= C.CLEARING_FRAMES:
+                # BONUSROUND: on a clear with no live eyeballs on rounds
+                # 2/6/10/14 (ROM 0x331E-0x3324: (round-2)&3 == 0) enter the
+                # bonus treasure hunt instead of the straight tally.
+                if self.state.dice_bonus and \
+                        (self.state.round - C.BONUS_ROUND_OFFSET) % \
+                        C.BONUS_ROUND_MOD == 0:
+                    return 'bonusround'
                 if self.state.round % C.BONUS_SCREEN_EVERY == 0:
                     # M4: the ROM shows the bonus tally only every 4th
                     # round (decomp 0x32B8); BonusScene advances the round

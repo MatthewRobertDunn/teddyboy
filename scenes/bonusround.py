@@ -1,0 +1,506 @@
+"""BONUS ROUND - the treasure hunt (ROM state 0x86, /workspace/bonusround/).
+
+A separate bonus level: 20 stationary dice in a 5x4 grid on striped platforms
+(ROM 0x3C96 map / 0x3CCD entity list).  The hatch scheduler is OFF, so the
+dice never hatch.  Shooting a die breaks it in ONE shot and reveals the hidden
+item (ROM 0x1C6C hook -> 0x3E3B dispatcher):
+
+  * items 1-6 (cigarettes/beer/sneakers x2/bear/monster) -> 2x2 icon drawn at
+    the die's centre, item id pushed onto the 12 chain slots (0xCE00..0xCE0B);
+  * item 7 = snail -> eyeball bug flies off (no chain slot);
+  * item 8 = live green denden (lethal on contact -> SPECIAL BONUS 120PTS).
+
+Chain scoring (ROM 0x36D3/0x386E/0x3768/0x378D): two identical items in a row
+score the pair value, a solo scores the single value.  Table index
+L = 0x11 + 3*(item-1) + count, points = 10 x BCD at ROM 0x355C+3L.
+
+Exit: 12 prize reveals, TIME bar exhausted, or death -> tally -> next round.
+"""
+import random
+
+import game.constants as C
+from game import atlas
+from game.level import Level
+from game.player import Player
+from game.projectile import BulletManager
+from game.hud import Hud
+from scenes import Scene
+
+
+class BonusDie:
+    """One stationary die in the bonus grid (ROM 0xCB82+16k record)."""
+
+    def __init__(self, index, col, row, pips, item):
+        self.index = index
+        self.col = col % C.MAP_COLS
+        self.row = row % C.MAP_ROWS
+        self.pips = pips              # +0 face type (1..6)
+        self.item = item              # +2 hidden item id (1..8)
+        self.shot = False             # broken by a bullet
+
+    def face_cells(self):
+        """The four face cells (col,row) of the 3x3 block."""
+        return [(self.col + 1, self.row + 1), (self.col + 2, self.row + 1),
+                (self.col + 1, self.row + 2), (self.col + 2, self.row + 2)]
+
+    def block_tiles(self):
+        """The 9 block tiles, row-major [07 08 09 / 0A f1 f2 / 0D f3 f4]."""
+        face = C.DIE_FACE_TILES.get(self.pips, C.DIE_FACE_TILES[4])
+        return [0x07, 0x08, 0x09, 0x0A, face[0], face[1],
+                0x0D, face[2], face[3]]
+
+    def icon_tiles(self):
+        """The 2x2 item icon tiles (ROM 0x3EE9 + 4*(item-1))."""
+        return C.BONUS_ITEM_ICONS.get(self.item)
+
+
+def randomise_items(rng=None):
+    """ROM sub_3D0A: randomise some item ids with the Z80 R register.
+
+    Static ROM items are 1..6 (= the pip counts); the randomiser overwrites
+    some with 7 (snail) / 8 (denden) - the "luck" element.
+    """
+    rng = rng or random
+    items = [b >> 4 for b, _ in C.BONUS_STATIC_DICE]
+    items[rng.choice(C.BONUS_DENDEN_SLOTS)] = 8
+    items[rng.choice(C.BONUS_SNAIL_SLOTS_A)] = 7
+    items[rng.choice(C.BONUS_SNAIL_SLOTS_B)] = 7
+    for group in C.BONUS_EXTRA_GROUPS:
+        for k in group:
+            if k < len(items) and rng.random() < 0.5:
+                items[k] = rng.choice([7, 8])
+    return items
+
+
+def record_from_hit(x_px, y_px):
+    """ROM 0x1C6C: die record index k = n_col + 4*n_row from a hit pixel.
+
+    n_col from the horizontal pixel (steps of 0x40, valid bands 0x08-0x37,
+    0x48-0x77, 0x88-0xB7, 0xC8-0xF7); n_row from the vertical pixel
+    (steps of 0x28, valid bands 0x28-0x37, ..., 0xC8-0xD7).
+    """
+    n_col = 0
+    a = x_px & 0xF8
+    while a >= 0x38 and n_col < 4:
+        a = (a - 0x40) & 0xFF
+        n_col += 1
+    if not (8 <= a < 0x38):
+        return None
+    n_row = 0
+    b = y_px & 0xF8
+    while b >= 0x38 and n_row < 5:
+        b = (b - 0x28) & 0xFF
+        n_row += 1
+    if not (0x28 <= b < 0x38):
+        return None
+    return n_col + 4 * n_row
+
+
+class BonusRoundScene(Scene):
+    """The interactive treasure hunt (ROM state 0x86)."""
+
+    name = 'bonusround'
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.level = None
+        self.level_surface = None
+        self.pal = None
+        self.player = None
+        self.bullets = None
+        self.hud = None
+        self.dice = []
+        self.items = []
+        self.chain = []            # ROM 0xCE00..0xCE0B (12 chain slots)
+        self.c04e = 0              # ROM 0xC04E (reveals / chain write index)
+        self.c04f = 0              # ROM 0xC04F (bit0 end, bit1 death, bit2 special, bit3 perfect)
+        self.cam = 0
+        self.frame_in_scene = 0
+        self.mode = 'play'         # play | tally | message
+        self.tally_frame = 0
+        self.message_frame = 0
+        self.death = False
+        self.special_120 = False
+        self.perfect = False
+        self.per_item = [0] * 6    # per-item points (for the tally screen)
+        self.total = 0
+        self.denden = None         # live denden sprite (item 8), if spawned
+        self.eyeball = None        # snail eyeball bug (item 7), if spawned
+        self.eyeball_frames = 0
+
+    # ------------------------------------------------------------- set-up
+    def enter(self):
+        """(Re)initialise the bonus round. Called by the app on every entry."""
+        self.level = Level(C.BONUS_ROUND_LEVEL)               # BONUSROUND
+        self.pal = atlas.gameplay_palette(self.level.backdrop_color)
+        self.level_surface = self.level.build_surface(self.pal[0])
+        # player: sprite fixed at screen (120, 86), world scrolled so the
+        # player stands on the bottom platform (ROM vscroll 0xC023 = 0x68)
+        self.player = Player()
+        self.player.reset(86, facing_left=True)
+        self.player.vscroll = C.BONUS_VSCROLL                 # BONUSROUND
+        self.cam = 0
+        self.bullets = BulletManager()
+        self.hud = Hud(self.state)
+        # BONUSROUND: faster TIME-bar drain (ROM 0xC037 = 0x30 = 48 frames/px)
+        self.hud.bar_divider = C.BONUS_TICK_FRAMES_PER_PX     # BONUSROUND
+        self.hud.timer_frames = C.TIMER_START_UNITS * 256
+        # build the 20 dice and stamp their 3x3 blocks (no hatching)
+        self.items = randomise_items()
+        self.dice = []
+        for i, (byte, offset) in enumerate(C.BONUS_STATIC_DICE):  # BONUSROUND
+            pips = byte & 0x0F
+            col = offset % C.MAP_COLS
+            row = offset // C.MAP_COLS
+            die = BonusDie(i, col, row, pips, self.items[i])
+            self.dice.append(die)
+            self._stamp_block(die)
+        self.chain = []
+        self.c04e = 0
+        self.c04f = 0
+        self.mode = 'play'
+        self.tally_frame = 0
+        self.message_frame = 0
+        self.frame_in_scene = 0
+        self.death = False
+        self.special_120 = False
+        self.perfect = False
+        self.per_item = [0] * 6
+        self.total = 0
+        self.denden = None
+        self.eyeball = None
+        self.eyeball_frames = 0
+        self.audio.play_song('bonus')
+        self.audio.play_sfx('0x92')      # ROM bonus-init SFX 0x92
+
+    def _stamp_block(self, die):
+        """Paint the 3x3 die block into block_bytes + the world surface."""
+        tiles = die.block_tiles()
+        for i, t in enumerate(tiles):
+            c = (die.col + i % 3) % C.MAP_COLS
+            r = (die.row + i // 3) % C.MAP_ROWS
+            self.level.block_bytes[r][c] = t
+            self._blit(c, r, t)
+
+    def _blit(self, col, row, tile_byte):
+        """Paint one nametable tile into the world surface (both wrapped rows)."""
+        col %= C.MAP_COLS
+        base = row % C.MAP_ROWS
+        for rr in (base, base + C.MAP_ROWS):
+            if rr >= C.VSCROLL_WRAP // C.TILE:
+                break
+            self.level_surface.blit(
+                atlas.bg_tile(C.NAMETABLE_TILE_BASE | tile_byte, self.pal[0]),
+                (col * C.TILE, rr * C.TILE))
+
+    def _erase_die(self, die):
+        """ROM 0x3EB5: erase the 3x3 block (die gone, platform restored)."""
+        for i in range(9):
+            c = (die.col + i % 3) % C.MAP_COLS
+            r = (die.row + i // 3) % C.MAP_ROWS
+            self.level.block_bytes[r][c] = 0
+            self.level.repaint_tile(c, r)
+
+    def _draw_icon(self, die):
+        """ROM 0x3EE9: draw the 2x2 item icon at the die's centre cells."""
+        icon = die.icon_tiles()
+        if icon is None:
+            return
+        cells = [(die.col + 1, die.row + 1), (die.col + 2, die.row + 1),
+                 (die.col + 1, die.row + 2), (die.col + 2, die.row + 2)]
+        for (c, r), t in zip(cells, icon):
+            self._blit(c, r, t)
+
+    # -------------------------------------------------------------- update
+    def update(self, inp):
+        super().update(inp)
+        self.frame_in_scene += 1
+        if inp.pressed('mute'):
+            self.audio.toggle_mute()
+        if self.mode == 'play':
+            return self._update_play(inp)
+        if self.mode == 'message':
+            return self._update_message(inp)
+        return self._update_tally(inp)
+
+    def _update_play(self, inp):
+        # 1. jump (same ROM rules as normal play)
+        if self.player.want_jump(inp):
+            self.player.jump(inp)
+        # 2. horizontal walk (world scrolls, player screen X locked)
+        cam0 = self.cam
+        if self.player.state == self.player.STATE_JUMP and self.player.air_dir:
+            d = self.player.walk(self.level, self.player.air_dir,
+                                 self.cam, vscroll=self.player.vscroll)
+        elif inp.down('right'):
+            d = self.player.walk(self.level, +1, self.cam,
+                                 vscroll=self.player.vscroll)
+            self.player.walk_anim_frame = 1 if d else 0
+        elif inp.down('left'):
+            d = self.player.walk(self.level, -1, self.cam,
+                                 vscroll=self.player.vscroll)
+            self.player.walk_anim_frame = 1 if d else 0
+        else:
+            self.player.walk_anim_frame = 0
+            d = 0
+        self.cam = (self.cam + d) % C.MAP_W_PX
+        # 3. vertical physics
+        if not self.player.update_vertical(self.level, inp, cam0):
+            return None
+        # 4. fire
+        if self.player.want_fire(inp):
+            b = self.player.fire(None)
+            if b:
+                self.bullets.fire(b['x'], b['y'], b['dx'],
+                                  wy=b['y'] + self.player.vscroll)
+                self.audio.play_sfx('pickup1')   # ROM shot SFX 0x86
+        if self.player.fire_cooldown:
+            self.player.fire_cooldown -= 1
+        # 5. bullets
+        self.bullets.update()
+        self._bullet_vs_world()
+        self.bullets.bullets = [b for b in self.bullets.bullets if not b.dead]
+        # 6. denden / eyeball contact
+        self._check_hazards()
+        # 7. timer (BONUSROUND: faster drain, ROM 0x3951, divider 0xC037 = 0x30)
+        self.hud.timer_frames -= 1
+        if self.hud.timer_frames % 256 == 0:
+            self.hud.timer_units = max(0, self.hud.timer_units - 1)
+        # BONUSROUND: the TIME bar drains 1 px per 48 frames (ROM 0xC037 = 0x30),
+        # faster than normal play's 128 frames/px.
+        self.hud.bar_divider -= 1
+        if self.hud.bar_divider <= 0:
+            self.hud.bar_divider = C.BONUS_TICK_FRAMES_PER_PX
+            if self.hud.bar_px > 0:
+                self.hud.bar_px -= 1
+        if self.hud.bar_px <= 0:
+            self.c04f |= 1                       # ROM bit0: end bonus
+            self.audio.play_sfx('0x93')           # ROM tally SFX 0x93
+            self._start_tally()
+            return None
+        # 8. exit on 12 reveals
+        if self.c04e >= C.BONUS_CHAIN_SLOTS:
+            self.c04f |= 1
+            self._start_tally()
+            return None
+        # animation timers advance in update(), not draw()
+        self.player.update_anim()
+        return None
+
+    def _bullet_vs_world(self):
+        """ROM 0x1BB2: bullet vs solid map tiles (walls + die faces).
+
+        A bullet that hits a solid tile dies (type 0x0D, SFX 0x87).  If the
+        solid tile belongs to an unshot die's face the die-shot hook fires
+        (ROM 0x1C6C, armed only when C016 == 0x86).
+        """
+        for b in self.bullets.bullets:
+            if b.dead:
+                continue
+            bcol = (int(b.x) + int(self.cam) + 2) // C.TILE % C.MAP_COLS
+            brow = (int(b.wy) + 3) // C.TILE % (C.VSCROLL_WRAP // C.TILE)
+            if not self.level.solid(bcol, brow):
+                continue
+            b.dead = True
+            self.audio.play_sfx('0x87')           # ROM 0x1C10 impact SFX
+            # BONUSROUND: die-shot hook 0x1C15/0x1C6C - check if the solid
+            # tile is a die face cell (face tiles 0x84..0x98 have bit 7 set)
+            for die in self.dice:
+                if die.shot:
+                    continue
+                for (c, r) in die.face_cells():
+                    if (c % C.MAP_COLS) == bcol % C.MAP_COLS and \
+                            (r % C.MAP_ROWS) == brow % (C.VSCROLL_WRAP // C.TILE):
+                        self._shoot_die(die.index)
+                        break
+
+    def _shoot_die(self, k):
+        """ROM 0x3E3B: one shot breaks die k and reveals its hidden item."""
+        die = self.dice[k]
+        if die.shot:
+            return
+        die.shot = True
+        self._erase_die(die)
+        item = die.item
+        if 1 <= item <= 6:
+            # prize: push onto the chain slots (ROM 0xCE00[C04E] = item)
+            self.chain.append(item)
+            self.c04e += 1
+            self._draw_icon(die)
+            self.audio.play_sfx('0x88')           # ROM monster-hit SFX
+            if self.c04e >= C.BONUS_CHAIN_SLOTS:
+                self.c04f |= 1                     # ROM 0x3EAE: 12 -> end
+        elif item == 7:
+            # snail: spawn the eyeball bug (ROM type 0x1A -> 0x10 fly-away)
+            self.c04f |= 4                         # ROM 0x3E6D: bit2 special
+            self.eyeball = (die.col * C.TILE + 6, die.row * C.TILE)
+            self.eyeball_frames = 0
+            self.audio.play_sfx('0x88')
+        elif item == 8:
+            # denden: spawn a live green denden (ROM type 0x19, lethal)
+            self.c04f |= 4                         # ROM 0x3E51: bit2 special
+            self.denden = [die.col * C.TILE + 6, die.row * C.TILE]
+            self.audio.play_sfx('0x88')
+
+    def _check_hazards(self):
+        """Contact with the denden (or eyeball) kills the player (ROM 0x066B)."""
+        px, py = self.player.x, self.player.y
+        if self.denden is not None:
+            dx = (self.denden[0] - self.cam) % C.MAP_W_PX
+            dx = min(dx, C.MAP_W_PX - dx)
+            dy = (self.denden[1] - self.player.vscroll) % C.VSCROLL_WRAP
+            dy = min(dy, C.VSCROLL_WRAP - dy)
+            if dx < 14 and dy < 22:
+                self._die(denden_contact=True)
+        if self.eyeball is not None:
+            self.eyeball_frames += 1
+            ex = (self.eyeball[0] - self.cam) % C.MAP_W_PX
+            ex = min(ex, C.MAP_W_PX - ex)
+            ey = (self.eyeball[1] - self.player.vscroll) % C.VSCROLL_WRAP
+            ey = min(ey, C.VSCROLL_WRAP - ey)
+            if ex < 10 and ey < 12:
+                self._die()
+            # eyeball flies off and despawns (~215 frames, ROM 0x2CF2 chain)
+            if self.eyeball_frames > 215:
+                self.eyeball = None
+
+    def _die(self, denden_contact=False):
+        """Death in the bonus round (ROM 0x3F2B): C04F = 3 -> SPECIAL BONUS.
+
+        Contact with the live denden (item 8) is the only death that earns the
+        SPECIAL BONUS 120PTS message (ROM score-table index 17).
+        """
+        if self.death:
+            return
+        self.death = True
+        self.c04f = 3                              # bit0 end + bit1 death
+        if denden_contact:
+            self.special_120 = True
+            self.c04f |= 4                        # ROM 0x3E6D: bit2 special
+            self.state.add_score(120)
+        self.audio.play_sfx('death')
+        self.mode = 'message'                      # show the snail message
+        self.message_frame = 0
+
+    # ------------------------------------------------------------- tally
+    def _start_tally(self):
+        """Compute the chain tally (ROM 0x36D3/0x386E/0x3768/0x378D)."""
+        self._compute_tally()
+        self.mode = 'tally'
+        self.tally_frame = 0
+
+    def _compute_tally(self):
+        """Scan the chain slots and compute per-item / total points."""
+        counts = [0] * 6                           # ROM 0xC055..0xC05A
+        i = 0
+        while i < len(self.chain):
+            item = self.chain[i]
+            if i + 1 < len(self.chain) and self.chain[i + 1] == item:
+                counts[item - 1] = 3               # pair: assigned 3, skip next
+                i += 2
+            else:
+                counts[item - 1] += 1              # solo
+                i += 1
+        self.perfect = bool(self.chain) and all(c == 3 for c in counts)
+        if self.perfect:
+            self.c04f |= 8                         # ROM 0x36F9: perfect flag
+        self.per_item = []
+        self.total = 0
+        for e, c in enumerate(counts):
+            if c == 0:
+                self.per_item.append(0)
+                continue
+            L = 0x11 + 3 * e + c                   # ROM sub_386E
+            pts = C.BONUS_SCORE_TABLE.get(L, 0)    # BONUSROUND
+            self.per_item.append(pts)
+            self.total += pts
+        if self.c04f & 2:                          # death -> SPECIAL BONUS 120
+            self.total += C.BONUS_SCORE_TABLE[17]  # BONUSROUND
+            self.special_120 = True
+        if self.perfect and not (self.c04f & 2):   # PERFECT BONUS 1,000,000
+            self.total += C.BONUS_SCORE_TABLE[16]  # BONUSROUND
+        # add to the score exactly once (ROM 0x378D)
+        if self.total:
+            gained, extra = self.state.add_score(self.total)
+            if extra:
+                self.audio.play_sfx('extra_life')
+
+    def _update_message(self, inp):
+        """The snail/death message screen (ROM 0x37D3)."""
+        self.message_frame += 1
+        if self.message_frame == 1:
+            self.audio.play_sfx('0x93')            # ROM tally SFX 0x93
+        if self.message_frame >= C.BONUS_MESSAGE_FRAMES or inp.pressed('start'):
+            self._start_tally()
+        return None
+
+    def _update_tally(self, inp):
+        """Tally screen -> hand over to the existing 'bonus' tally scene."""
+        self.tally_frame += 1
+        if self.tally_frame >= C.BONUS_TALLY_FRAMES or inp.pressed('start'):
+            # store the bonus points for the 'bonus' scene (TIME/ENEMIES/SPECIAL)
+            from game.scoring import BonusTally
+            self.state.bonus = BonusTally()
+            self.state.bonus.time = self.hud.timer_units
+            self.state.bonus.enemies = 0
+            self.state.bonus.bonus = self.total
+            self.state.bonus.perfect = self.perfect
+            return 'bonus'
+        return None
+
+    # ---------------------------------------------------------------- draw
+    def draw(self, surf):
+        if self.mode in ('message', 'tally'):
+            self._draw_message_screen(surf)
+            return
+        bg, spr = self.pal
+        # world blits at (-cam, -vscroll) with wrap on both axes (torus)
+        x0 = -int(self.cam) % C.MAP_W_PX
+        y0 = -(int(self.player.vscroll) % C.VSCROLL_WRAP)
+        for dx in (0, -C.MAP_W_PX):
+            for dy in (0, C.VSCROLL_WRAP):
+                surf.blit(self.level_surface, (x0 + dx, y0 + dy))
+        # denden / eyeball hazards
+        if self.denden is not None:
+            dx = (self.denden[0] - self.cam) % C.MAP_W_PX
+            dy = (self.denden[1] - self.player.vscroll) % C.VSCROLL_WRAP
+            img = atlas.sprite_block((0x50, 0x51, 0x50, 0x51, 0x50, 0x51), spr)
+            surf.blit(img, (dx, dy + 1))
+        if self.eyeball is not None:
+            ex = (self.eyeball[0] - self.cam) % C.MAP_W_PX
+            ey = (self.eyeball[1] - self.player.vscroll) % C.VSCROLL_WRAP
+            surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | C.EYEBALL_TILE, spr),
+                      (ex, ey + 1))
+        # player + bullets
+        self.player.draw(surf, spr)
+        self.bullets.draw(surf, spr)
+        # HUD + TIME bar
+        self.hud.draw(surf, self.pal)
+        self.hud.draw_time(surf, spr)
+
+    def _draw_message_screen(self, surf):
+        """The tally / snail message screen (ROM 0x37D3, state 6 tally)."""
+        bg, spr = self.app.palette('round_intro')
+        surf.fill((0, 0, 0))
+        if self.mode == 'message':
+            # "CONGRATULATIONS! SPECIAL BONUS 120PTS. BUT DON'T TOUCH THE DENDEN!"
+            atlas.text(surf, 'CONGRATULATIONS!', 48, 48, bg)
+            atlas.text(surf, 'SPECIAL BONUS 120PTS.', 40, 72, bg)
+            atlas.text(surf, "BUT DON'T TOUCH THE DENDEN!", 16, 96, bg)
+            return
+        # tally: 6 item icons + per-item values + BONUS <total>
+        atlas.text(surf, 'BONUS GAME', 88, 24, bg)
+        y = 56
+        for e in range(6):
+            icon = C.BONUS_ITEM_ICONS.get(e + 1)   # BONUSROUND
+            if icon:
+                cells = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                for i, t in enumerate(icon):
+                    surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | t, bg),
+                              (64 + (i % 2) * 8, y + (i // 2) * 8))
+            atlas.text(surf, C.BONUS_ITEM_NAMES[e + 1], 88, y, bg)  # BONUSROUND
+            atlas.text(surf, '%06d' % self.per_item[e], 176, y, bg)
+            y += 24
+        atlas.text(surf, 'BONUS %06d' % self.total, 72, y + 8, bg)
+        if self.perfect:
+            atlas.text(surf, 'PERFECT BONUS', 72, y + 28, bg)
