@@ -16,6 +16,7 @@ from game.projectile import BulletManager
 from game.particles import Particles
 from game.hud import Hud
 from game.scoring import BonusTally
+from game.floor_fire import FloorFire
 from scenes import Scene
 
 
@@ -36,6 +37,9 @@ class PlayScene(Scene):
         self.timer = 0
         self.pal = None
         self.level_surface = None
+        self.floor_fire = FloorFire()      # floor-fire / collapse state machine
+        self._fire_tile_a = None        # cached fire tile surface (frame A)
+        self._fire_tile_b = None        # cached fire tile surface (frame B)
 
     # ------------------------------------------------------------- set-up
     def enter(self, round_number=None, lives=None, score=None):
@@ -77,8 +81,63 @@ class PlayScene(Scene):
         self.mode = 'play'
         self.timer = 0
         self.particles = Particles()
+        self.floor_fire.reset()
+        self._init_fire_tiles()
         # new round: re-arm the one-shot extra-life flag (ROM round_flags)
         self.state.scorer.begin_round()
+
+    def _init_fire_tiles(self):
+        """Create the 8x8 fire tile surfaces (2-frame animation cycle)."""
+        if self._fire_tile_a is not None:
+            return
+        # Simple 8x8 fire pattern: red/orange pixels on a transparent surface
+        # Frame A: flame pattern 1
+        surf_a = pygame.Surface((8, 8), pygame.SRCALPHA)
+        # Row 0: . . . # . . . .
+        # Row 1: . . # # # . . .
+        # Row 2: . # # # # # . .
+        # Row 3: # # # # # # # #
+        # Row 4: # # # # # # # #
+        # Row 5: . # # # # # . .
+        # Row 6: . . # # # . . .
+        # Row 7: . . . # . . . .
+        colors_a = [
+            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (255, 69, 0, 255),
+            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 0, 0, 0), (255, 165, 0, 255), (255, 165, 0, 255),
+            (255, 165, 0, 255), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
+            (0, 0, 0, 0), (255, 69, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
+            (255, 165, 0, 255), (255, 165, 0, 255), (255, 69, 0, 255), (0, 0, 0, 0),
+            (255, 69, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
+            (255, 165, 0, 255), (255, 165, 0, 255), (255, 69, 0, 255), (0, 0, 0, 0),
+            (0, 0, 0, 0), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
+            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 0, 0, 0), (255, 69, 0, 255), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
+        ]
+        for i, color in enumerate(colors_a):
+            surf_a.set_at((i % 8, i // 8), color)
+
+        # Frame B: slightly different flame pattern
+        surf_b = pygame.Surface((8, 8), pygame.SRCALPHA)
+        colors_b = [
+            (0, 0, 0, 0), (0, 0, 0, 0), (255, 69, 0, 255), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
+            (0, 0, 0, 0), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
+            (255, 165, 0, 255), (255, 165, 0, 255), (0, 0, 0, 0), (0, 0, 0, 0),
+            (255, 69, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
+            (255, 165, 0, 255), (255, 165, 0, 255), (255, 69, 0, 255), (0, 0, 0, 0),
+            (0, 0, 0, 0), (255, 165, 0, 255), (255, 165, 0, 255), (255, 165, 0, 255),
+            (255, 69, 0, 255), (255, 165, 0, 255), (255, 69, 0, 255), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 0, 0, 0), (255, 69, 0, 255), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
+        ]
+        for i, color in enumerate(colors_b):
+            surf_b.set_at((i % 8, i // 8), color)
+
+        self._fire_tile_a = surf_a
+        self._fire_tile_b = surf_b
 
     # -------------------------------------------------------------- update
     def update(self, inp):
@@ -168,15 +227,74 @@ class PlayScene(Scene):
             return
 
         # 3. fire
+        fired_this_frame = False
         if self.player.want_fire(inp):
+            fired_this_frame = True
             b = self.player.fire(None)
             if b:
                 self.bullets.fire(b['x'], b['y'], b['dx'],
                                   wy=b['y'] + self.player.vscroll)
                 self.particles.muzzle(b['x'], b['y'])
                 self.audio.play_sfx('pickup1')
+            # firing cancels the floor-fire idle timer
+            self.player.reset_idle_timer()
+            self.floor_fire.reset()
         if self.player.fire_cooldown:
             self.player.fire_cooldown -= 1
+
+        # 3b. floor-fire idle timer (ROM 0xC072 = 0x12, 7-frame anim cycle)
+        # Only starts when the player is grounded on a 0x83 platform tile and
+        # has not moved/jumped/fired.  Once the FIRE phase begins the collapse
+        # runs to completion regardless of later input (the ROM's tile clear
+        # at 0x3074 is unconditional once triggered).
+        player_idle = (self.player.state == self.player.STATE_GROUNDED
+                       and d == 0)
+        if self.floor_fire.phase == self.floor_fire.PHASE_OFF:
+            if player_idle and not fired_this_frame:
+                if not self.player.idle_active:
+                    # check the tile under the player's feet is 0x83 (platform)
+                    feet_row = ((self.player.vscroll + C.PLAYER_SCREEN_Y
+                                 + C.PLAYER_FEET_OFF) % C.VSCROLL_WRAP) // C.TILE
+                    c0 = (((124 + cam0) % 256) >> 3) % C.MAP_COLS
+                    c1 = (((131 + cam0) % 256) >> 3) % C.MAP_COLS
+                    for col in (c0, c1):
+                        if self.level.tile(col, feet_row) == 0x83:
+                            self.player.start_idle_timer()
+                            self.floor_fire.start(col, feet_row)
+                            break
+                else:
+                    self.player.idle_tick()
+            elif self.player.idle_active:
+                self.player.reset_idle_timer()
+        elif self.floor_fire.phase == self.floor_fire.PHASE_IDLE:
+            if not player_idle:
+                # movement/jump cancels the timer before it expires
+                self.player.reset_idle_timer()
+                self.floor_fire.reset()
+            else:
+                self.player.idle_tick()
+                self.floor_fire.update()
+
+        # 3c. fire / collapse phases (run to completion once triggered)
+        elif self.floor_fire.phase in (self.floor_fire.PHASE_FIRE,
+                                       self.floor_fire.PHASE_COLLAPSE):
+            if self.floor_fire.update():
+                if self.floor_fire.igniting:
+                    # fire phase started: play ignite SFX
+                    self.audio.play_sfx(C.FLOOR_FIRE_SFX_IGNITE)
+                elif self.floor_fire.collapsing:
+                    # collapse: clear BOTH foot columns (ROM sub_30cbh with
+                    # BC=0x0202 walks a 2-cell span) so the existing support
+                    # check fails and the real FALL physics takes over.
+                    row = self.floor_fire.row
+                    for col in (self.floor_fire.col,
+                                (self.floor_fire.col + 1) % C.MAP_COLS):
+                        if self.level.tile(col, row) == 0x83:
+                            self.level.map[row][col] = 0x00
+                            self.level.repaint_tile(col, row)
+                    self.audio.play_sfx(C.FLOOR_FIRE_SFX_COLLAPSE)
+                    self.floor_fire.reset()
+                    self.player.reset_idle_timer()
 
         # 4. bullets
         self.bullets.update()
@@ -292,6 +410,18 @@ class PlayScene(Scene):
         for dx in (0, -C.MAP_W_PX):
             for dy in (0, C.VSCROLL_WRAP):
                 surf.blit(self.level_surface, (x0 + dx + ox, y0 + dy))
+        # floor-fire overlay (drawn on top of the level surface, below entities)
+        if self.floor_fire.phase == self.floor_fire.PHASE_FIRE:
+            fire_tile = self._fire_tile_a if self.floor_fire.fire_frame() == 0 \
+                else self._fire_tile_b
+            # The fire burns across BOTH foot columns at the player's feet
+            # (screen X 120..135, feet screen Y 112).  The player screen X is
+            # locked at 120, so the tile columns are 15 and 16.
+            fire_y = (C.PLAYER_SCREEN_Y + C.PLAYER_FEET_OFF) // C.TILE * C.TILE
+            for fire_x in (C.PLAYER_SCREEN_X,
+                           C.PLAYER_SCREEN_X + C.TILE):
+                surf.blit(fire_tile, (fire_x, fire_y))
+
         # entities & player
         self.enemies.draw(surf, self.cam, spr, self.player.vscroll)
         if self.mode != 'dying' or self.player.state == self.player.STATE_FLOAT:

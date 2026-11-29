@@ -375,6 +375,20 @@ BONUS_EXTRA_GROUPS = ((3, 21, 11, 17), (1, 6, 8, 14, 19))  # BONUSROUND: 0x3D7F/
 BONUS_TALLY_FRAMES = 240                 # BONUSROUND: frames for the tally screen
 BONUS_MESSAGE_FRAMES = 180               # BONUSROUND: frames for the snail msg screen
 
+# --------------------------------------------------------- floor-fire / collapse
+# ROM-derived: idle timer at RAM 0xC072 = 0x12 (18) cycles of 7 frames.
+# First cycle is 1 frame (0xC071 starts at 1), subsequent cycles are 7 frames.
+# Total idle delay: 1 + 17*7 = 120 frames before the idle-expiry flag (0xC06F=3).
+# The ROM's PLAYER_TILE_COLLISION (0x3074) clears tile 0x83 to 0x00 on the
+# frame after the timer expires; the user reports a fire animation phase between
+# idle expiry and collapse.  We model that as a 30-frame fire phase.
+FLOOR_FIRE_IDLE_FRAMES = 120     # ROM 0xC072=0x12, 0xC071 cycle=7 -> 1+17*7
+FLOOR_FIRE_FIRE_FRAMES = 30      # estimated fire animation duration
+FLOOR_FIRE_MAP_BYTE = 0x84       # new map byte for the fire tile (not in ROM)
+FLOOR_FIRE_TILE_NUMBER = 0x184   # nametable tile = map_byte | 0x100
+FLOOR_FIRE_SFX_IGNITE = '0x88'   # ROM 0x1C38: brick hit SFX
+FLOOR_FIRE_SFX_COLLAPSE = '0x8E' # ROM 0x1C4D: brick break SFX
+
 # --------------------------------------------------------------- presentation
 DEFAULT_SCALE = 4
 FPS = 60
