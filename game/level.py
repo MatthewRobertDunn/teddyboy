@@ -1,6 +1,6 @@
 """Level loading: the 101-round torus playfield from assets/levels.json.
 
-The playfield is 32x24 tiles (256x192 px) that wraps on BOTH axes (torus).
+The playfield is 32x28 tiles (256x224 px) that wraps on BOTH axes (torus).
 Solidity rule (ROM 0x2FDB/0x3078/0x3095): map_byte & 0x80 with the byte
 below 0x84 (0x80..0x83 are solid, 0x83 = breakable brick).
 """
@@ -43,12 +43,18 @@ class Level:
         return self.map[row % C.MAP_ROWS][col % C.MAP_COLS]
 
     def solid(self, col, row):
-        b = self.tile(col, row)
+        col %= C.MAP_COLS
+        row %= C.MAP_ROWS
+        b = self.map[row][col]
         if C.TILE_SOLID_MIN <= b <= C.TILE_SOLID_MAX:
             return True
+        # wall expansion (ROM 0x0BB1): the two rows below a 0x80 are solid too
+        a1 = self.map[(row - 1) % C.MAP_ROWS][col]
+        a2 = self.map[(row - 2) % C.MAP_ROWS][col]
+        if a1 == 0x80 or a2 == 0x80:
+            return True
         # entity-block bytes (dice cubes) are solid when bit 7 is set
-        return bool(self.block_bytes[row % C.MAP_ROWS][col % C.MAP_COLS]
-                    & 0x80)
+        return bool(self.block_bytes[row][col] & 0x80)
 
     def is_brick(self, col, row):
         return self.tile(col, row) == C.TILE_BRICK
@@ -56,56 +62,83 @@ class Level:
     def breakable(self, col, row):
         """True for map tiles a bullet can wear down.
 
-        ROM 0x1BB2 damages the solid map bytes 0x80-0x82 (the wall blocks;
-        the 0x83 platform bricks are excluded there but are kept breakable
-        here so the advertised "bricks break after 3 hits" holds for them
-        too).  Entity-block/dice bytes live in ``block_bytes``, never in the
-        map, so they stay solid and unbreakable.
+        ROM 0x1C1E: only 0x80-0x82 (the disappearing-wall tiles) are
+        breakable; 0x83 platform bricks are immune (``cp 0x83; ret nc``).
+        Entity-block/dice bytes live in ``block_bytes``, never in the map,
+        so they stay solid and unbreakable.
         """
         b = self.tile(col, row)
-        return C.TILE_SOLID_MIN <= b <= C.TILE_SOLID_MAX
+        return 0x80 <= b <= 0x82
 
     # ------------------------------------------------------------ rendering
+    # Decoration table from ROM 0x0C7A — the 3-bit neighbour code selects
+    # which edge/side face tile a blank cell draws.
+    _DECO = [0x00, 0x04, 0x02, 0x06, 0x01, 0x05, 0x03, 0x05]
+
     def cell_tile(self, col, row):
         """Nametable tile number to draw in one cell of the world.
 
-        The base tile is ``0x100 | map_byte``.  On top of that the ROM's
-        map->VRAM pass paints a platform edge tile (0x03, or 0x01 at the right
-        end of a run) in every blank cell that sits directly above a solid
-        cell (measured on the round-1 nametable, see VERIFICATION.md).
+        Implements the ROM's map->VRAM pipeline (0x0BB1 wall expansion +
+        0x0C62/0x0C82 decoration pass).  A 0x80 map cell expands into a
+        3-tile column (0x80/0x81/0x82); blank cells get a decoration tile
+        from the 3-neighbour code.
         """
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
         b = self.map[row][col]
-        if b != 0:
-            return C.NAMETABLE_TILE_BASE | b
-        below = self.map[(row + 1) % C.MAP_ROWS][col]
-        if C.TILE_SOLID_MIN <= below <= C.TILE_SOLID_MAX:
-            nxt = self.map[row][(col + 1) % C.MAP_COLS]
-            nxt_below = self.map[(row + 1) % C.MAP_ROWS][(col + 1) % C.MAP_COLS]
-            right_open = (nxt == 0 and
-                          C.TILE_SOLID_MIN <= nxt_below <= C.TILE_SOLID_MAX)
-            return C.NAMETABLE_TILE_BASE | (0x03 if right_open else 0x01)
-        return C.NAMETABLE_TILE_BASE
+        a1 = self.map[(row - 1) % C.MAP_ROWS][col]     # wall expansion
+        a2 = self.map[(row - 2) % C.MAP_ROWS][col]
+        if a2 == 0x80:
+            return C.NAMETABLE_TILE_BASE | 0x82
+        if a1 == 0x80:
+            return C.NAMETABLE_TILE_BASE | 0x81
+        if b == 0x80:
+            return C.NAMETABLE_TILE_BASE | 0x80
+        if b == 0x83:
+            return C.NAMETABLE_TILE_BASE | 0x83
+        if b != 0x00:
+            return C.NAMETABLE_TILE_BASE | b      # entity-block bytes etc.
+        # decoration pass — ROM 0x0C62/0x0C82 (runs after wall expansion)
+        below = self._eff(col, (row + 1) % C.MAP_ROWS)
+        br = self._eff((col + 1) % C.MAP_COLS, (row + 1) % C.MAP_ROWS)
+        right = self._eff((col + 1) % C.MAP_COLS, row)
+        code = (self._solid(below) << 2) | (self._solid(br) << 1) | self._solid(right)
+        return C.NAMETABLE_TILE_BASE | self._DECO[code]
+
+    @staticmethod
+    def _solid(b):
+        return b >= 0x80
+
+    def _eff(self, col, row):
+        """Map byte at (col,row) after wall expansion (ROM 0x0BB1).
+
+        The ROM's decoration pass runs *after* the marker scan, so the
+        0x81/0x82 expansion bytes are visible to the neighbour test.
+        """
+        col %= C.MAP_COLS
+        row %= C.MAP_ROWS
+        b = self.map[row][col]
+        if b != 0x00:
+            return b
+        a1 = self.map[(row - 1) % C.MAP_ROWS][col]
+        a2 = self.map[(row - 2) % C.MAP_ROWS][col]
+        if a2 == 0x80:
+            return 0x82
+        if a1 == 0x80:
+            return 0x81
+        return 0x00
 
     def build_surface(self, bg_pal):
         """Render the whole playfield once; play.py re-blits single tiles when
         the map changes (brick breaking) so per-frame cost is one blit + 1-3
         tile blits.
 
-        The surface is 256x224 (28 rows): rows 0-23 = the 24-row map, rows
-        24-27 = a copy of rows 0-3 - the ROM's name table is 28 rows tall with
-        the first four map rows pre-wrapped at the bottom, which is what makes
-        vertical scrolling wrap at 224 px (measured on the emulator dumps)."""
+        The surface is 256x224 (28 rows) — the map is genuinely 28 rows
+        (ROM 0xC800-0xCB7F), so we render rows 0..27 directly.  Vertical
+        scrolling wraps mod 224 = 28 rows exactly like the ROM."""
         surf = pygame.Surface((C.MAP_W_PX, C.VSCROLL_WRAP))
         surf.fill(bg_pal[0])
         for r in range(C.MAP_ROWS):
-            y = r * C.TILE
-            for c in range(C.MAP_COLS):
-                surf.blit(atlas.bg_tile(self.cell_tile(c, r), bg_pal),
-                          (c * C.TILE, y))
-        # pre-wrapped band: the ROM's name-table rows 24-27 repeat rows 0-3
-        for r in range(C.MAP_ROWS, C.VSCROLL_WRAP // C.TILE):
             y = r * C.TILE
             for c in range(C.MAP_COLS):
                 surf.blit(atlas.bg_tile(self.cell_tile(c, r), bg_pal),
@@ -115,15 +148,18 @@ class Level:
         return surf
 
     def repaint_tile(self, col, row):
+        """Re-blit a cell and its right neighbour (a cell's decoration depends
+        on the cell to its right, ROM 0x0C62 left-to-right scan)."""
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
-        for rr in (row, row + C.MAP_ROWS):
-            if rr >= C.VSCROLL_WRAP // C.TILE:
-                break
-            self.surface.fill(self.bg_pal[0], (col * C.TILE, rr * C.TILE, 8, 8))
-            self.surface.blit(
-                atlas.bg_tile(self.cell_tile(col, rr), self.bg_pal),
-                (col * C.TILE, rr * C.TILE))
+        for c in (col, (col + 1) % C.MAP_COLS):
+            for rr in (row, row + C.MAP_ROWS):
+                if rr >= C.VSCROLL_WRAP // C.TILE:
+                    continue
+                self.surface.fill(self.bg_pal[0], (c * C.TILE, rr * C.TILE, 8, 8))
+                self.surface.blit(
+                    atlas.bg_tile(self.cell_tile(c, rr), self.bg_pal),
+                    (c * C.TILE, rr * C.TILE))
 
     def redraw_rect(self, col, row, w, h):
         for r in range(row, row + h):
@@ -132,26 +168,38 @@ class Level:
 
     # ---------------------------------------------------------- destruction
     def hit_tile(self, col, row):
-        """Wear a breakable tile down by one bullet hit.
+        """Wear a breakable wall tile down by one bullet hit.
 
-        ROM 0x1BB2: each bullet that reaches a breakable solid tile
-        increments that tile's counter (map_ptr+0x400 in the ROM, mirrored
-        by ``self.hits``); at BRICK_HITS_TO_BREAK (3) the counter resets and
-        the tile becomes the ROM's broken-brick byte (0x06 -> nametable
-        0x106, measured in d_play f00726).
+        ROM 0x1BB2/0x1C1E: each bullet that reaches a 0x80-0x82 cell
+        increments the per-cell counter at map+0x400.  On the 3rd hit the
+        ROM clears the whole 3-cell column (0x80/0x81/0x82 -> 0) and
+        re-runs the decoration pass over the affected cells and their
+        neighbours (ROM 0x30B2 + 0x30CB).
         """
         col %= C.MAP_COLS
         row %= C.MAP_ROWS
         if not self.breakable(col, row):
             return False
-        self.hits[row][col] += 1
-        if self.hits[row][col] >= C.BRICK_HITS_TO_BREAK:
-            self.hits[row][col] = 0
-            self.map[row][col] = C.TILE_BROKEN_MAP_BYTE
-            self.repaint_tile(col, row)
-            # the cell above decorates itself from the row below, so repaint
-            # it too (a vanished platform edge must not stay on screen)
-            self.repaint_tile(col, row - 1)
+        # find the wall top cell (the counter lives at the 0x80 cell)
+        b = self.map[row][col]
+        if b == 0x80:
+            top = row
+        elif b == 0x81:
+            top = (row - 1) % C.MAP_ROWS
+        elif b == 0x82:
+            top = (row - 2) % C.MAP_ROWS
+        else:
+            return False
+        self.hits[top][col] += 1
+        if self.hits[top][col] >= C.BRICK_HITS_TO_BREAK:
+            self.hits[top][col] = 0
+            # clear the 3-cell column
+            for r in (top, (top + 1) % C.MAP_ROWS, (top + 2) % C.MAP_ROWS):
+                self.map[r][col] = 0x00
+            # re-decorate the affected region (rows top-1..top+2, cols col-1..col+1)
+            for r in range(top - 1, top + 3):
+                for c in range(col - 1, col + 2):
+                    self.repaint_tile(c % C.MAP_COLS, r % C.MAP_ROWS)
             return True
         return False
 
