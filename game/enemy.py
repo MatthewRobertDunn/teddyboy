@@ -134,61 +134,145 @@ class Enemy:
         self.anim += 1
 
     # ------------------------------------------------------------- ENEMYPHYS
-    def _update_shrunk(self, level):
-        """Shrunk-enemy bounce physics (ROM 0x1DC6/0x1EF4).
+    def _shrink_body_rect(self):
+        """The 8x8 shrunk blob's world rect inside the 16x24 record frame.
 
-        Vertical accumulator is 8.8 fixed point (consistent with the player
-        jump at ROM 0x1A05/0x1A32); horizontal velocity is a plain float
-        (px/frame) damped by 3/4 on each ground contact (emulator trace:
-        0x0200 -> 0x0180 -> 0x00D8 -> 0x0000).
+        The draw call centres the blob at (+4, +9) (see draw()); the ROM
+        probes the same 8x8 body for an 8x8 object record (+0x1A = 1,
+        +0x1C = 9, +0x1E = 6, ROM 0x1D94).
         """
-        # --- horizontal: move, wall-bounce ---
-        old_wx = self.wx
-        self.wx = (self.wx + self._shrink_vx) % C.MAP_W_PX
-        # wall test: leading edge in the direction of travel
-        lead = int(self.wx + (C.PLAYER_W if self._shrink_vx > 0 else 0))
-        c = lead // C.TILE % C.MAP_COLS
-        foot = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
-        if level.solid(c, foot):
-            # bounce off the wall (ROM 0x1E57: negate vx, flip dir bit)
-            self._shrink_vx = -self._shrink_vx
-            self.dir = -self.dir
-            self.wx = old_wx  # stay in place this frame
+        return (self.wx + C.SHRUNK_BODY_X_OFF,
+                self.wy + C.SHRUNK_BODY_Y_OFF,
+                C.SHRUNK_BODY_W, C.SHRUNK_BODY_H)
 
-        # --- vertical: gravity accumulator + fall ---
-        self._shrink_vy_acc = (self._shrink_vy_acc + C.SHRUNK_GRAVITY_8_8) & 0xFFFF
+    def _shrink_wall_hit(self, level, wx, wy, vx):
+        """Genuine side-wall test for the shrunk blob (ROM 0x1F89-0x1FC1).
 
-        # ground test: is there a solid tile directly below the enemy?
-        foot_row = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
-        c0 = int(self.wx) // C.TILE % C.MAP_COLS
-        on_ground = level.solid(c0, foot_row)
+        The ROM walks the object's BODY rows (sprite height in tiles,
+        starting at the row the blob occupies - 0x1F8A/0x1F93 load the row
+        offsets, 0x1FAB loops `+0x0F` rows) at the LEADING horizontal edge
+        (left probe X-1, right probe X+8, ROM 0x1F97-0x1FA2).  The floor row
+        below the feet is never probed here - it belongs to the vertical
+        ground test (0x1FCC).  Probing the floor row here instead (the old
+        bug) made the test true every frame on the ground, so vx flipped
+        sign each frame and the monster froze in place.
+        """
+        bx, by, bw, bh = (wx + C.SHRUNK_BODY_X_OFF, wy + C.SHRUNK_BODY_Y_OFF,
+                          C.SHRUNK_BODY_W, C.SHRUNK_BODY_H)
+        lead = int(bx - 1) if vx < 0 else int(bx + bw)
+        col = lead // C.TILE % C.MAP_COLS
+        rows = sorted({int(by) // C.TILE,
+                       (int(by) + bh - 1) // C.TILE})
+        return any(level.solid(col, r) for r in rows)
 
-        if on_ground:
-            if not self._shrink_on_ground:
-                # first frame on ground: friction + bounce
-                self._shrink_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
-                self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
-                self._shrink_on_ground = True
+    def _shrink_ground_solid(self, level, wx, wy):
+        """Ground support under the blob's feet (row BELOW the body)."""
+        bx, by = (wx + C.SHRUNK_BODY_X_OFF, wy + C.SHRUNK_BODY_Y_OFF)
+        row = (int(by) + C.SHRUNK_BODY_H) // C.TILE
+        return any(level.solid(c, row) for c in
+                   (int(bx) // C.TILE % C.MAP_COLS,
+                    (int(bx) + C.SHRUNK_BODY_W - 1) // C.TILE % C.MAP_COLS))
+
+    def _update_shrunk(self, level):
+        """Shrunk-enemy bounce physics.
+
+        ROM 0x1DC6 -> 0x1EF4 -> 0x1DE5/0x1E57, verified frame-by-frame
+        against the emulator trace /workspace/dice/dyn/shoot2 (object k10,
+        shot at f1311):
+          * knock-up on the shot: vy = 0xFD80 (-2.5 px/f, ROM 0x1D94);
+          * gravity: the 8.8 accumulator gains 0x30 per frame (ROM 0x1F0A),
+            falling speed capped at 0x0500 = 5 px/f (ROM 0x1F17);
+          * ground hit (probe the row BELOW the feet, ROM 0x1FCC): the
+            impact velocity is negated - the monster bounces (emulator:
+            f1340 vy=0260 -> f1350 vy=FEC8 = -0x260 exactly);
+          * the bounce decays 3/4 per frame (ROM 0x1E50 damping); below
+            0.5 px/f (ROM 0x1E29, 0x80) it becomes rest instead of the
+            ROM's sub-pixel micro-jitter;
+          * horizontal: vx slides freely in the air and decays 3/4 per
+            frame only while resting on the ground (emulator: vx=0200 for
+            the whole f1311-f1345 flight, decaying from f1345);
+          * walls: only a genuine side wall (body rows at the leading edge,
+            ROM 0x1F89-0x1FC1 + negate at 0x1E57) reverses vx - never the
+            floor row.
+        """
+        # --- vertical: gravity -> integrate -> collide -------------------
+        acc = self._shrink_vy_acc if self._shrink_vy_acc < 0x8000 \
+            else self._shrink_vy_acc - 0x10000          # signed 8.8
+        vy = acc / 256.0 + C.SHRUNK_GRAVITY_8_8 / 256.0
+        cap = C.SHRUNK_TERMINAL_VY_8_8 / 256.0
+        if vy > cap:                                    # falling cap only
+            vy = cap
+        ground_contact = False                          # friction trigger
+
+        if vy > 0:                                      # falling
+            bx, by, _, bh = self._shrink_body_rect()
+            new_bottom = by + bh + vy                   # bottom edge next frame
+            foot_row = int(new_bottom) // C.TILE % C.MAP_ROWS
+            if self._shrink_ground_solid(level, self.wx, self.wy + vy):
+                # land: snap the blob's bottom onto the platform top
+                self.wy = (foot_row * C.TILE - C.SHRUNK_BODY_Y_OFF
+                           - C.SHRUNK_BODY_H) % C.VSCROLL_WRAP
+                # ROM 0x1FFC negates the impact velocity; the settle path
+                # (ROM 0x1E50, 3/4 per frame) decays it - applied here at the
+                # bounce so the arcs shrink and rest is guaranteed on flat
+                # ground too (the pure negate oscillates forever)
+                vy = -vy * C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
+                if -vy < C.SHRUNK_SETTLE_VY_8_8 / 256.0:
+                    vy = 0.0                            # rest, no jitter
+                self._shrink_vy_acc = int(round(vy * 256)) & 0xFFFF
+                self._shrink_on_ground = vy == 0.0
+                ground_contact = True
             else:
-                # already on ground: micro-bounce cycle (emulator trace:
-                # vy_acc oscillates 0xFF80..0x0070, resetting when >= 0x0040)
-                # NOTE: check signed range [0x0040, 0x7FFF] to avoid matching
-                # negative values like 0xFF80 (which is > 0x0040 unsigned)
-                if 0x0040 <= self._shrink_vy_acc <= 0x7FFF:
-                    self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
-                    # each wrap = one ground contact -> friction
-                    self._shrink_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
-                # y position does NOT change while on ground
-        else:
-            # falling: move down at terminal velocity (emulator: ~2 px/f)
-            self._shrink_on_ground = False
-            self.wy = (self.wy + C.SHRUNK_TERMINAL_FALL_PX) % C.VSCROLL_WRAP
+                self._shrink_on_ground = False
+                self.wy = (self.wy + vy) % C.VSCROLL_WRAP
+                self._shrink_vy_acc = int(round(vy * 256)) & 0xFFFF
+        elif vy < 0:                                    # rising (knock-up)
+            bx, by, _, _ = self._shrink_body_rect()
+            new_top = by + vy
+            head_row = int(new_top) // C.TILE % C.MAP_ROWS
+            blocked = any(level.solid(c, head_row) for c in
+                          (int(bx) // C.TILE % C.MAP_COLS,
+                           (int(bx) + C.SHRUNK_BODY_W - 1) // C.TILE
+                           % C.MAP_COLS))
+            if blocked:                                 # ROM 0x1F7E/0x1F80
+                # park the blob's top just below the solid tile
+                self.wy = ((head_row + 1) * C.TILE
+                           - C.SHRUNK_BODY_Y_OFF) % C.VSCROLL_WRAP
+                vy = 0.0                                # stop, no bounce
+                self._shrink_vy_acc = 0
+            else:
+                self._shrink_on_ground = False
+                self.wy = (self.wy + vy) % C.VSCROLL_WRAP
+                self._shrink_vy_acc = int(round(vy * 256)) & 0xFFFF
+        else:                                           # settled
+            if self._shrink_ground_solid(level, self.wx, self.wy):
+                ground_contact = True                   # resting on support
+            else:
+                # the platform vanished under the blob -> fall again
+                self._shrink_on_ground = False
+                self._shrink_vy_acc = 0
 
-        # --- at rest? ---
-        if (abs(self._shrink_vx) * 256.0 <= C.SHRUNK_REST_VX_THRESH_8_8
-                and self._shrink_on_ground):
-            self._shrink_vx = 0.0
-            self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
+        # --- horizontal: slide, wall bounce, friction --------------------
+        if ground_contact or self._shrink_on_ground:
+            # friction every frame in contact with the ground (ROM 0x1E50,
+            # settle path; emulator shoot2: vx=0200 while airborne, decaying
+            # from the first ground contact at f1345)
+            self._shrink_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
+            if abs(self._shrink_vx) * 256.0 <= C.SHRUNK_REST_VX_THRESH_8_8:
+                self._shrink_vx = 0.0                   # full rest
+        if self._shrink_vx:
+            new_wx = (self.wx + self._shrink_vx) % C.MAP_W_PX
+            if self._shrink_wall_hit(level, new_wx, self.wy,
+                                     self._shrink_vx):
+                # genuine side wall: negate vx and flip facing (ROM 0x1E57,
+                # 0x1E6C); do not move into the wall this frame
+                self._shrink_vx = -self._shrink_vx
+                self.dir = -self.dir
+            else:
+                self.wx = new_wx
+
+        if self._shrink_on_ground and self._shrink_vx == 0.0:
+            self._shrink_vy_acc = 0                     # stay pinned
 
     # -------------------------------------------------------------- update
     def on_shot(self, shot_dir=None):
@@ -201,10 +285,11 @@ class Enemy:
             return False
         self.state = self.DYING
         self.dying_start = self.timer
-        # ENEMYPHYS: initialise shrink bounce physics (ROM 0x1D69)
+        # ENEMYPHYS: initialise shrink bounce physics (ROM 0x1D69 shot handler
+        # sets vx = +-0x200; 0x1D94 adds the knock-up vy = 0xFD80 = -2.5 px/f)
         d = 1 if shot_dir is None or shot_dir > 0 else -1
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
-        self._shrink_vy_acc = 0
+        self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
         self._shrink_on_ground = False
         return True
 

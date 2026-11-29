@@ -119,14 +119,13 @@ class DiceMonster(Enemy):
         self.hatch_timer = self.hatch_delay
         self.shrink_timer = 0            # ROM +0x1D (init 0x78 on the shot)
         self.shrink_phase = 0            # ROM +0x16 (init 4)
-        self.bounce_vx = 0               # ROM +0x12/0x13 = +-0x200
         self.shot_dir = 1
         self.eyeball_frames = 0
         self.evx = C.EYEBALL_SPEED
         self.has_block = False           # the 3x3 block is BG, not this sprite
-        # ENEMYPHYS: shrink physics state (shared with Enemy)
-        self._shrink_vy_acc = 0
-        self._shrink_on_ground = False
+        # ENEMYPHYS: shrink physics state lives in the shared Enemy fields
+        # (_shrink_vx / _shrink_vy_acc / _shrink_on_ground; ROM +0x12/0x13 vx,
+        # +0x14/0x15 vy, +0x17 flags)
 
     # -------------------------------------------------------------- lifecycle
     def on_shot(self, shot_dir=None):
@@ -140,10 +139,11 @@ class DiceMonster(Enemy):
         # knock-back runs along the bullet's travel direction, i.e. away from
         # the player (ROM 0x1D69: velocity sign from the shooter's facing bit)
         d = 1 if shot_dir is None or shot_dir > 0 else -1
-        self.bounce_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self.shot_dir = d
-        # ENEMYPHYS: initialise shrink physics
-        self._shrink_vy_acc = 0
+        # ENEMYPHYS: initialise shrink physics (ROM 0x1D69 vx +-0x200 away
+        # from the shooter; ROM 0x1D94 knock-up vy = 0xFD80 = -2.5 px/f)
+        self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
+        self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
         self._shrink_on_ground = False
         return True
 
@@ -175,44 +175,14 @@ class DiceMonster(Enemy):
     def _update_shrunk(self, level):
         # ROM 0x1DC6: dec +0x1D; on 0 reload 0xF0 and dec +0x16; +0x16 == 0
         # -> 0x1EC4 (eyeball bug).  Total 120 + 3*240 = 840 frames.
-        # ENEMYPHYS: the shrunk monster now has bounce physics (gravity +
-        # ground bounce + horizontal friction) just like the plain Enemy,
-        # using the same 8.8 fixed-point accumulator (ROM 0x1EF4).
-        self._shrink_vy_acc = (self._shrink_vy_acc + C.SHRUNK_GRAVITY_8_8) & 0xFFFF
-
-        # horizontal: move + wall bounce
-        old_wx = self.wx
-        self.wx = (self.wx + self.bounce_vx) % C.MAP_W_PX
-        lead = int(self.wx + (C.PLAYER_W if self.bounce_vx > 0 else 0))
-        c = lead // C.TILE % C.MAP_COLS
-        foot = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
-        if level.solid(c, foot):
-            self.bounce_vx = -self.bounce_vx
-            self.wx = old_wx
-
-        # ground test
-        foot_row = (int(self.wy) + C.PLAYER_COLLISION_H) // C.TILE % C.MAP_ROWS
-        c0 = int(self.wx) // C.TILE % C.MAP_COLS
-        on_ground = level.solid(c0, foot_row)
-
-        if on_ground:
-            if not self._shrink_on_ground:
-                self.bounce_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
-                self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
-                self._shrink_on_ground = True
-            else:
-                if 0x0040 <= self._shrink_vy_acc <= 0x7FFF:
-                    self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
-                    self.bounce_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
-        else:
-            self._shrink_on_ground = False
-            self.wy = (self.wy + C.SHRUNK_TERMINAL_FALL_PX) % C.VSCROLL_WRAP
-
-        # at rest
-        if (abs(self.bounce_vx) * 256.0 <= C.SHRUNK_REST_VX_THRESH_8_8
-                and self._shrink_on_ground):
-            self.bounce_vx = 0.0
-            self._shrink_vy_acc = C.SHRUNK_BOUNCE_VY_8_8 & 0xFFFF
+        # ENEMYPHYS: the bounce physics (gravity + knock-up + ground bounce +
+        # horizontal slide/friction + body-row wall bounce) is shared with the
+        # plain Enemy (game/enemy.py::_update_shrunk, ROM 0x1EF4/0x1DE5/0x1E57
+        # - verified against /workspace/dice/dyn/shoot2).  The dice-specific
+        # part is only the lifetime timer below.
+        super()._update_shrunk(level)
+        if self.state != Enemy.SHRUNK:
+            return                                  # collected mid-update
 
         self.shrink_timer -= 1
         if self.shrink_timer <= 0:
