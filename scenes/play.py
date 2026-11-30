@@ -75,7 +75,13 @@ class PlayScene(Scene):
         self.bullets = BulletManager()
         self.hud = Hud(self.state)
         self.hud.timer_frames = C.TIMER_START_UNITS * 256
+        # EYEBALL timer bite (ROM 0x149B called from the type-0x18 handler
+        # 0x2E82): the dice manager needs the HUD to remove a bar pixel, and
+        # the camera/vscroll to derive the spawn fly-away velocity (0x2D20).
+        self.dice.hud = self.hud
         self.cam = 0
+        self.dice.cam = self.cam
+        self.dice.vscroll = self.player.vscroll
         self.mode = 'play'
         self.timer = 0
         self.particles = Particles()
@@ -335,6 +341,15 @@ class PlayScene(Scene):
                                 if not b.dead]
 
         # 7. enemies + the shared DICE hatch scheduler (ROM 0x071D/0x079C)
+        # The dice manager needs THIS frame's screen mapping BEFORE the entity
+        # update: the shrunk -> eyeball switch (ROM 0x1EC4) happens inside
+        # DiceMonster.update() and its phase/fly-away velocity (ROM 0x2D20 /
+        # 0x2D3D) is read from the object's SAT bytes, i.e. from the camera and
+        # vscroll the sprite writer used for this frame.  The same pair feeds
+        # the TIME-bar bite (ROM 0x149B).  (It used to be refreshed only after
+        # the entity update, so the spawn frame saw the previous frame's pair.)
+        self.dice.cam = self.cam
+        self.dice.vscroll = self.player.vscroll
         self.enemies.update(self.level)
         self.dice.update()
 

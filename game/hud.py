@@ -37,6 +37,19 @@ class Hud:
         if self.timer_frames % 256 == 0:
             self.timer_units = max(0, self.timer_units - 1)
 
+    def bite(self, px=1):
+        """One EYEBALL-BUG bite out of the visible TIME bar (ROM 0x149B).
+
+        The type-0x18 eyeball handler (ROM 0x2E82) calls the SHARED bar
+        routine 0x149B every 10 frames (its +0x1D reload is 0x0A) while the
+        eyeball sits on the bar.  0x149B does `dec (hl)` on the byte pointed at
+        by 0xC044 - the X coordinate of the last visible bar sprite - so each
+        call removes one pixel.  Measured shoot3: two live eyeballs take the
+        bar from X=140 to X=136 over f2242-2253, while the normal drain
+        (1 px / 128 f) contributes nothing in that window."""
+        if self.bar_px > 0:
+            self.bar_px = max(0, self.bar_px - px)
+
     @property
     def time_fraction(self):
         return max(0.0, min(1.0,

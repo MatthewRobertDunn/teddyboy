@@ -515,8 +515,11 @@ class BonusRoundScene(Scene):
         if self.eyeball is not None:
             ex = (self.eyeball[0] - self.cam) % C.MAP_W_PX
             ey = (self.eyeball[1] - self.player.vscroll) % C.VSCROLL_WRAP
-            # ROM /tmp/br11: the snail's eyeball bug is sprite pattern 0x0D
-            # (phase 0x0C), one 8x8 SAT sprite - not a background tile.
+            # ROM /tmp/br11: the snail's eyeball bug is a single 8x8 SAT
+            # sprite, not a background tile.  The bonus reveal was measured in
+            # phase 0x0D (f01000), while gameplay's timeout eyeball is measured
+            # in phase 0x0C (shoot3 f2159 = C.EYEBALL_SPRITE_PATTERN).  Same ROM
+            # object, so the bonus scene keeps the phase it was verified against.
             surf.blit(atlas.sprite_pattern(C.BONUS_EYEBALL_PATTERN, spr),
                       (ex, ey + 1))
         # player + bullets
