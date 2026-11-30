@@ -436,10 +436,12 @@ def main():
     check(block.get_size() == (16, 16),
           'denden is a 16x16 2x2 sprite block (ROM SAT slots 27-31)',
           'denden block size %r' % (block.get_size(),))
-    # every icon tile of the tally must be the ROM VRAM pattern
+    # every icon tile of the tally must be the ROM VRAM pattern - read from
+    # the BONUS pattern bank (the ROM reloads 352-375 with the icons there)
     md5 = hashlib.md5()
     for tile in range(0x160, 0x178):
-        surf = atlas.bg_tile(C.NAMETABLE_TILE_BASE | tile, bg)
+        surf = atlas.bg_tile(C.NAMETABLE_TILE_BASE | tile, bg,
+                             bank=atlas.BG_BANK_BONUS)
         md5.update(pygame.image.tostring(surf, 'RGB'))
     check(md5.hexdigest() == ICON_ART_MD5,
           'the 24 item-icon tiles are the ROM VRAM patterns (md5 %s)'
