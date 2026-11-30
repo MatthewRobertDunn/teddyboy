@@ -513,3 +513,65 @@ def enemy_block(round_no, patterns, spr_pal, flip=False):
             s.blit(t, (col * 8, (i // 2) * 8))
         c[key] = s
     return c[key]
+
+
+# ------------------------------------------------ species-1 base-set art
+# The ROM art loader (0x1572) copies a static 0x20-pattern base set from
+# 0x5B7C into VRAM whenever the per-round descriptor list contains a
+# count-1 entry.  tools/extract_enemy_banks.py does not model that base set,
+# so the bank pattern numbers are relative to the descriptor sequence only.
+# Species 1's sprite script (0xD200) uses both ranges: poses 2/3 are base-set
+# patterns and poses 0/1/4/5 are descriptor chunks.  assets/
+# species1_base_set.json holds the decoded base set (species-1-specific
+# asset; the shared bank extractor is left untouched and the general bug is
+# reported in docs/enemy_species.md).
+_SPECIES1_BASE = None
+
+
+def species1_base():
+    global _SPECIES1_BASE
+    if _SPECIES1_BASE is None:
+        _SPECIES1_BASE = _json('species1_base_set.json').get('patterns', {})
+    return _SPECIES1_BASE
+
+
+def species1_pattern(round_no, pattern, spr_pal):
+    """8x8 species-1 sprite surface for a VRAM pattern of ``round_no``.
+
+    Maps the script's absolute VRAM pattern number to the static base set
+    (patterns ``base .. base+0x1F``) or to the per-round descriptor chunks
+    (``enemy_pattern`` with the base-set shift removed).
+    """
+    import game.constants as C
+    base = C.SPECIES1_BASE_OFFSET.get(round_no,
+                                      C.SPECIES1_BASE_OFFSET_DEFAULT)
+    if base <= pattern < base + 0x20:
+        rel = pattern - base
+        entry = species1_base().get('%02x' % rel)
+        if entry is not None:
+            key = ('sp1base', rel, tuple(spr_pal))
+            if key not in _enemy_cache:
+                _enemy_cache[key] = _surface(entry['pixels'], spr_pal,
+                                             transparent_first=True)
+            return _enemy_cache[key]
+    if pattern >= base + 0x20:
+        pattern -= 0x20
+    return enemy_pattern(round_no, pattern, spr_pal)
+
+
+def species1_block(round_no, patterns, spr_pal, flip=False):
+    """Compose the 16x16 species-1 block from a pose's 4 pattern numbers."""
+    key = ('sp1', round_no, patterns, tuple(spr_pal), flip)
+    c = _spr_cache.setdefault(('sp1block',), {})
+    if key not in c:
+        s = pygame.Surface((16, 16), pygame.SRCALPHA)
+        for i, p in enumerate(patterns):
+            t = species1_pattern(round_no, p, spr_pal)
+            if flip:
+                t = pygame.transform.flip(t, True, False)
+                col = 1 - (i % 2)
+            else:
+                col = i % 2
+            s.blit(t, (col * 8, (i // 2) * 8))
+        c[key] = s
+    return c[key]
