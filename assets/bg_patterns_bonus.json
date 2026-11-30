@@ -1,0 +1,344 @@
+{
+  "count": 24,
+  "tiles_per_row": 16,
+  "bank": "bonus",
+  "note": "Bonus-round reload of background tiles 352-375 (VRAM 0x2000+352*8): the six 2x2 item icons the ROM writes when the bonus round starts, replacing the TEDDY BOY title logo that lives at the same tile numbers in assets/bg_patterns.json. Only the reloaded tiles are listed; every other tile falls back to the default bank. Extracted from the bonus-round frames (VRAM 0x2C00-0x2DFF = tiles 0x160-0x177).",
+  "tiles": {
+    "352": {
+      "pixels": [
+        "0000cccc",
+        "000cc22c",
+        "0cccc32c",
+        "0ccccccc",
+        "02ddd2cc",
+        "00cccccc",
+        "0000cccc",
+        "000bbccc"
+      ],
+      "vram_tile_number": 352,
+      "is_blank": false
+    },
+    "353": {
+      "pixels": [
+        "00000000",
+        "cc000000",
+        "cc660000",
+        "ccc00000",
+        "ccc66000",
+        "ccc00000",
+        "ccc66000",
+        "cccc0000"
+      ],
+      "vram_tile_number": 353,
+      "is_blank": false
+    },
+    "354": {
+      "pixels": [
+        "00bbbbcc",
+        "00bbbbcc",
+        "00bbcccc",
+        "00bccccc",
+        "111ccccc",
+        "1bcbcbcc",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 354,
+      "is_blank": false
+    },
+    "355": {
+      "pixels": [
+        "cccc6600",
+        "cccc0000",
+        "cccc6600",
+        "ccccc000",
+        "cccccc61",
+        "ccccccc1",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 355,
+      "is_blank": false
+    },
+    "356": {
+      "pixels": [
+        "00222222",
+        "00222222",
+        "00222222",
+        "00222222",
+        "00278787",
+        "00287878",
+        "00278787",
+        "00287878"
+      ],
+      "vram_tile_number": 356,
+      "is_blank": false
+    },
+    "357": {
+      "pixels": [
+        "22200000",
+        "22200000",
+        "22200000",
+        "22222000",
+        "87200200",
+        "78200200",
+        "87200200",
+        "78200200"
+      ],
+      "vram_tile_number": 357,
+      "is_blank": false
+    },
+    "358": {
+      "pixels": [
+        "00278787",
+        "00287878",
+        "00278787",
+        "00287878",
+        "11222222",
+        "11222222",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 358,
+      "is_blank": false
+    },
+    "359": {
+      "pixels": [
+        "87200200",
+        "78200200",
+        "87200200",
+        "78222000",
+        "22211111",
+        "22211111",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 359,
+      "is_blank": false
+    },
+    "360": {
+      "pixels": [
+        "00000000",
+        "00000000",
+        "07770000",
+        "0ddd7ddd",
+        "0dddd777",
+        "0dddd7dd",
+        "0ddddd77",
+        "0dd22d7d"
+      ],
+      "vram_tile_number": 360,
+      "is_blank": false
+    },
+    "361": {
+      "pixels": [
+        "00000000",
+        "00000000",
+        "00000000",
+        "00000000",
+        "00000000",
+        "70000000",
+        "d0000000",
+        "d7000000"
+      ],
+      "vram_tile_number": 361,
+      "is_blank": false
+    },
+    "362": {
+      "pixels": [
+        "0d2aa2d7",
+        "0d2aa2dd",
+        "0dd22ddd",
+        "02dddddd",
+        "12222222",
+        "12222222",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 362,
+      "is_blank": false
+    },
+    "363": {
+      "pixels": [
+        "7dd70000",
+        "7d7d2200",
+        "d7722220",
+        "ddd22220",
+        "22222221",
+        "22222221",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 363,
+      "is_blank": false
+    },
+    "364": {
+      "pixels": [
+        "00009900",
+        "00098890",
+        "00098999",
+        "00099999",
+        "00093977",
+        "00099788",
+        "00069883",
+        "00006988"
+      ],
+      "vram_tile_number": 364,
+      "is_blank": false
+    },
+    "365": {
+      "pixels": [
+        "09900000",
+        "98890000",
+        "99890000",
+        "99990000",
+        "79390000",
+        "87990000",
+        "88960000",
+        "89600000"
+      ],
+      "vram_tile_number": 365,
+      "is_blank": false
+    },
+    "366": {
+      "pixels": [
+        "00899999",
+        "00899988",
+        "00069888",
+        "00889888",
+        "11889888",
+        "11889988",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 366,
+      "is_blank": false
+    },
+    "367": {
+      "pixels": [
+        "99998000",
+        "89998000",
+        "88960000",
+        "88988000",
+        "88988111",
+        "89988111",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 367,
+      "is_blank": false
+    },
+    "368": {
+      "pixels": [
+        "00000000",
+        "00000000",
+        "00000000",
+        "00000000",
+        "00000000",
+        "00000007",
+        "0000000e",
+        "0000007e"
+      ],
+      "vram_tile_number": 368,
+      "is_blank": false
+    },
+    "369": {
+      "pixels": [
+        "00000000",
+        "00000000",
+        "00007770",
+        "eee7eee0",
+        "777eeee0",
+        "ee7eeee0",
+        "77eeeee0",
+        "e7e22ee0"
+      ],
+      "vram_tile_number": 369,
+      "is_blank": false
+    },
+    "370": {
+      "pixels": [
+        "00007ee7",
+        "0022e7e7",
+        "0222277e",
+        "02222eee",
+        "12222222",
+        "12222222",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 370,
+      "is_blank": false
+    },
+    "371": {
+      "pixels": [
+        "7e2dd2e0",
+        "ee2dd2e0",
+        "eee22ee0",
+        "eeeeee20",
+        "22222221",
+        "22222221",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 371,
+      "is_blank": false
+    },
+    "372": {
+      "pixels": [
+        "00077744",
+        "00022244",
+        "00022222",
+        "00077777",
+        "000bbbbb",
+        "000bbbbb",
+        "00044444",
+        "00077777"
+      ],
+      "vram_tile_number": 372,
+      "is_blank": false
+    },
+    "373": {
+      "pixels": [
+        "47770000",
+        "42220000",
+        "22220000",
+        "77770000",
+        "bbbb0000",
+        "bbbb0000",
+        "44440000",
+        "77770000"
+      ],
+      "vram_tile_number": 373,
+      "is_blank": false
+    },
+    "374": {
+      "pixels": [
+        "00022222",
+        "00022222",
+        "00022222",
+        "00022222",
+        "1112222c",
+        "11122222",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 374,
+      "is_blank": false
+    },
+    "375": {
+      "pixels": [
+        "22220000",
+        "22220000",
+        "22220000",
+        "22220000",
+        "22221111",
+        "22221111",
+        "11111111",
+        "11111111"
+      ],
+      "vram_tile_number": 375,
+      "is_blank": false
+    }
+  }
+}

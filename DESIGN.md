@@ -54,6 +54,12 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
                          (bg_patterns*.json, sprite_patterns.json, glyphs.json,
                          levels.json, rom_data.json, palettes.json; every sprite
                          block is composed at runtime, there are no PNG crops);
+                         the background patterns are split per ROM pattern set
+                         ("banks"): bg_patterns.json is the boot set whose
+                         tiles 352-380 are the TEDDY BOY title logo and
+                         bg_patterns_bonus.json is the bonus-round reload of
+                         tiles 352-375 (the six item icons) - see
+                         atlas.BG_BANK_DEFAULT / atlas.BG_BANK_BONUS;
                          there is no assets.py - game/atlas.py loads the JSON
                          directly.  The pack was produced by the analysis agents
                          (no in-repo build script; tools/build_assets.py does not

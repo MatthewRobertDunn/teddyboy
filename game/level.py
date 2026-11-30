@@ -11,7 +11,15 @@ from game import atlas
 
 
 class Level:
-    def __init__(self, index):
+    def __init__(self, index, bg_bank=atlas.BG_BANK_DEFAULT):
+        """Load round ``index``.
+
+        ``bg_bank`` is the atlas background-pattern bank the playfield is
+        painted from: the gameplay rounds use the default bank (the one the
+        ROM loads at boot), the bonus round passes atlas.BG_BANK_BONUS because
+        its ROM reload puts the item icons where the title logo lives.
+        """
+        self.bg_bank = bg_bank
         rounds = atlas.levels()
         rec = None
         for r in rounds:
@@ -190,7 +198,8 @@ class Level:
         for r in range(C.MAP_ROWS):
             y = r * C.TILE
             for c in range(C.MAP_COLS):
-                surf.blit(atlas.bg_tile(self.cell_tile(c, r), bg_pal),
+                surf.blit(atlas.bg_tile(self.cell_tile(c, r), bg_pal,
+                                        bank=self.bg_bank),
                           (c * C.TILE, y))
         self.surface = surf
         self.bg_pal = tuple(bg_pal)
@@ -211,7 +220,8 @@ class Level:
                 continue
             self.surface.fill(self.bg_pal[0], (col * C.TILE, rr * C.TILE, 8, 8))
             self.surface.blit(
-                atlas.bg_tile(self.cell_tile(col, rr), self.bg_pal),
+                atlas.bg_tile(self.cell_tile(col, rr), self.bg_pal,
+                              bank=self.bg_bank),
                 (col * C.TILE, rr * C.TILE))
 
     def repaint_tile(self, col, row):
@@ -359,5 +369,6 @@ class Level:
         for i, t in enumerate(tiles):
             cx = (col + i % 3) % C.MAP_COLS
             cy = (row + i // 3) % C.MAP_ROWS
-            surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | t, bg_pal),
+            surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | t, bg_pal,
+                                    bank=self.bg_bank),
                       (cx * C.TILE, cy * C.TILE))

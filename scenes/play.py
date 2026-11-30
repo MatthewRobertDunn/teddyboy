@@ -55,7 +55,10 @@ class PlayScene(Scene):
         self.state.round = n
 
     def _load_round(self, number):
-        self.level = Level(number)
+        # gameplay paints from the ROM's boot pattern set (the default bank):
+        # tiles 352-375 are not referenced by any round's nametable data, and
+        # the bonus-round reload must never leak into the playfield.
+        self.level = Level(number, bg_bank=atlas.BG_BANK_DEFAULT)
         self.pal = atlas.gameplay_palette(self.level.backdrop_color)
         self.level_surface = self.level.build_surface(self.pal[0])
         self.player.reset(86, facing_left=True)
@@ -153,7 +156,8 @@ class PlayScene(Scene):
                 self.level.repaint_tile(col, row)
             else:
                 self.level_surface.blit(
-                    atlas.bg_tile(tile, self.pal[0]),
+                    atlas.bg_tile(tile, self.pal[0],
+                                  bank=atlas.BG_BANK_DEFAULT),
                     (col * C.TILE, row * C.TILE))
 
     def _update_floor_fire(self, cam):
