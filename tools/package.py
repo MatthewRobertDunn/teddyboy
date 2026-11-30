@@ -17,7 +17,9 @@ so the archive extracts into one directory tree and ``python3 main.py`` (or
 
 Included
     the playable source (main.py, config.py, input.py, run.sh, game/, scenes/),
-    assets/ (levels, bg/sprite pattern atlases, glyphs, palettes, music, SFX),
+    assets/ (levels, bg/sprite pattern atlases - including the per-screen
+    background banks bg_patterns.json / bg_patterns_bonus.json - glyphs,
+    palettes, music, SFX),
     audio/ (PSG docs),
     tools/ (replay, comparisons, tests, this helper), the existing project
     docs (README.md, DESIGN.md, VERIFICATION.md, audio/FIX_NOTES.md,
@@ -66,6 +68,15 @@ REQUIRED_FILES = (
     'DESIGN.md',
     'VERIFICATION.md',
     'assets/levels.json',
+    # both live background pattern datasets: the ROM's boot pattern set (the
+    # title logo lives at tiles 352-380) and the bonus-round reload of the
+    # same tile numbers (the item icons) - see game/atlas.py BG_BANK_*
+    'assets/bg_patterns.json',
+    'assets/bg_patterns_bonus.json',
+    'assets/sprite_patterns.json',
+    'assets/glyphs.json',
+    'assets/palettes.json',
+    'assets/rom_data.json',
     'assets/audio/audio_map.json',
     'game/constants.py',
     'game/player.py',
