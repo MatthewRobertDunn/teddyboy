@@ -158,7 +158,9 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
     EB_S10, EB_S16, EB_S1B, EB_S17, EB_S18 = 0x10, 0x16, 0x1B, 0x17, 0x18
 
     def __init__(self, die, manager, variant=0):
-        super().__init__(die.species, die.col, die.row, variant)
+        super().__init__(die.species, die.col, die.row, variant,
+                         species=die.species)
+        self.round = getattr(manager.level, 'index', None)
         # hatch at the die's top-middle cell in WORLD coordinates (see module
         # docstring): object +9 = X, +0xB = Y, SAT = (X-1, Y-vscroll)
         self.wx = die.spawn_x % C.MAP_W_PX
@@ -190,10 +192,19 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
 
     # -------------------------------------------------------------- lifecycle
     def on_shot(self, shot_dir=None):
-        """Bullet hit (ROM 0x1D69): type 0x0F, velocity +-0x200 away from the
-        shooter, shrunk lifetime timer starts (120f first phase)."""
+        """Bullet hit: species 3 uses the 0x221C hit reaction (8 shots); every
+        other species shrinks on the first hit (ROM 0x1D69)."""
         if self.state != Enemy.ALIVE or not self.active:
             return False
+        if self.species == 3:
+            return self._shot_species3(shot_dir)
+        self._begin_shrink(shot_dir)
+        return True
+
+    def _begin_shrink(self, shot_dir=None):
+        """Dice shrink init (ROM 0x1D69): type 0x0F, velocity +-0x200 away
+        from the shooter, shrunk lifetime timer starts (120f first phase).
+        Overrides the plain-Enemy DYING animation with the dice SHRUNK state."""
         self.state = Enemy.SHRUNK
         self.shrink_timer = C.SHRINK_LIFE_FIRST_FRAMES       # 0x78
         self.shrink_phase = C.SHRINK_LIFE_PHASES             # 4
@@ -201,12 +212,17 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
         # the player (ROM 0x1D69: velocity sign from the shooter's facing bit)
         d = 1 if shot_dir is None or shot_dir > 0 else -1
         self.shot_dir = d
+        # clear any in-flight jump state so the shrink physics starts clean
+        self.airborne = False
+        self._vy_acc = 0
+        self._landed = False
+        self._wall_hit = False
+        self._bounce = False
         # ENEMYPHYS: initialise shrink physics (ROM 0x1D69 vx +-0x200 away
         # from the shooter; ROM 0x1D94 knock-up vy = 0xFD80 = -2.5 px/f)
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
         self._shrink_on_ground = False
-        return True
 
     def update(self, level):
         if not self.active:

@@ -63,6 +63,7 @@ import pygame  # noqa: E402
 
 import game.constants as C  # noqa: E402
 from game.enemy import Enemy, EnemyManager  # noqa: E402
+from game.dice import DiceMonster  # noqa: E402
 from game.level import Level  # noqa: E402
 
 SOLID = 0x83          # solid byte; avoids the 0x80 two-rows-below expansion
@@ -685,24 +686,41 @@ def test_mid_jump_shot_and_lethal():
 # ---------------------------------------------------------------------------
 # 6. non-jumping types and the shrunk regression
 # ---------------------------------------------------------------------------
-def test_non_jumping_unchanged():
-    lv = blank_level()
-    fill_row(lv, FLOOR_ROW, 0, C.MAP_COLS - 1)
-    # etype 15 (vertical mover) never jumps and keeps its own movement
-    e = make_enemy(4 * C.TILE, 10 * C.TILE, etype=15, dir=1, rng=FixedRng(0))
-    y0 = e.wy
-    for _ in range(20):
-        e.update(lv)
-    if e.airborne or e._landed or e.wy == y0:
-        fail('etype-15 vertical mover changed (air=%s y %s -> %s)'
-             % (e.airborne, y0, e.wy))
+def test_invalid_types_do_not_spawn():
+    """Types 7-15 are invalid shipped data, not direct-sprite enemies.
+
+    The ROM's ENTITY_TYPE_TABLE (0x0CEE) has 7 entries; types >= 7 read past
+    its end into code.  EnemyManager must not invent a direct enemy for them,
+    and the old etype-15 "vertical mover" placeholder is gone: a bare Enemy
+    built with etype 15 just uses the default species-5 walker.
+    """
+    lv = Level(1)                      # round 1: four type-4 dice blocks
+    mgr = EnemyManager(lv)
+    if mgr.enemies:
+        fail('EnemyManager must not direct-spawn from dice-block entities '
+             '(got %d)' % len(mgr.enemies))
     else:
-        ok('etype-15 vertical mover untouched (no jump, keeps moving)')
+        ok('EnemyManager direct-spawns nothing from the level entity list')
+    # a hand-built invalid type has no special vertical behaviour
+    lv2 = blank_level()
+    fill_row(lv2, FLOOR_ROW, 0, C.MAP_COLS - 1)
+    e = make_enemy(4 * C.TILE, 135, etype=15, dir=1, rng=FixedRng(3))
+    if e.species != C.SPECIES_FALLBACK:
+        fail('etype 15 should fall back to species %d, got %d'
+             % (C.SPECIES_FALLBACK, e.species))
+    x0 = e.wx
+    for _ in range(40):
+        e.update(lv2)
+    if e.wx != x0 + 40:
+        fail('etype 15 should walk like species 5 (x %s -> %s)'
+             % (x0, e.wx))
+    else:
+        ok('etype 15 has no vertical-mover behaviour (species-5 walker)')
     # a plain walker on flat ground with the ROM's landing phase just walks
     e = make_enemy(2 * C.TILE, 135, dir=1, rng=FixedRng(3))
     x0 = e.wx
     for _ in range(40):
-        e.update(lv)
+        e.update(lv2)
     if e.airborne or e.wx != x0 + 40:
         fail('flat-ground walk broken (air=%s x %s -> %s)'
              % (e.airborne, x0, e.wx))
@@ -728,10 +746,26 @@ def test_shrunk_regression():
 # 7. real round-1 manager + play scene trajectories
 # ---------------------------------------------------------------------------
 def test_round1_manager_trajectories():
-    """The real round-1 EnemyManager: every frame obeys the ROM flight rules."""
+    """The real round-1 DiceManager monsters: every frame obeys the flight rules.
+
+    The level entity list only holds dice blocks, so the monsters are the
+    DiceManager's hatched species-5 walkers (the existing exact path).
+    """
+    from game import atlas
+    from game.dice import DiceManager
     rng = random.Random(4242)
     lv = Level(1)
+    pal = atlas.gameplay_palette(lv.backdrop_color)
+    surf = lv.build_surface(pal[0])
     mgr = EnemyManager(lv, rng=rng)
+    dm = DiceManager(lv, surf, pal[0], mgr)
+    # hatch the round-1 monsters directly (the scheduler normally does this)
+    for die in dm.dice:
+        m = DiceMonster(die, dm, variant=dm.spawns)
+        dm.spawns += 1
+        mgr.enemies.append(m)
+        m.active = True
+        m.state = Enemy.ALIVE
     frames = 900
     jumps = landings = 0
     bad = 0
@@ -832,7 +866,7 @@ def main():
     test_landing_turn_real_episode()
     test_apex_and_wrap()
     test_mid_jump_shot_and_lethal()
-    test_non_jumping_unchanged()
+    test_invalid_types_do_not_spawn()
     test_shrunk_regression()
     test_round1_manager_trajectories()
     test_play_scene_trajectories()

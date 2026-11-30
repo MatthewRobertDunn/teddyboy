@@ -256,12 +256,13 @@ ENEMY_WALK_B = (71, 69, 75, 73, 79, 77)
 # is also flagged in enemy.py so a future table can replace it wholesale.
 ENEMY_SPEED_4_4 = 0x10                   # SEEDED (same 4.4 fixed point as walk)
 ENEMY_SPEED = ENEMY_SPEED_4_4 / 16.0     # 1.0 px/frame
+ENEMY_SPEED_8_8 = 0x0100                 # ROM state-5 walker VX (1.0 px/frame)
 ENEMY_FALL_SPEED_4_4 = 0x50              # SEEDED from decomp 0x1BB2 (0x0500)
 ENEMY_TURN_ON_WALL = True                # SEEDED (wall bounce, bit 1 flags)
 ENEMY_SHRINK_FRAMES = 16                 # SEEDED: shrink animation length
 ENEMY_COLLECT_SCORE = 100                # SEEDED (points per collected enemy)
 ENEMY_SHOOT_SCORE = 50                   # SEEDED (points per shrinking hit)
-ENEMY_PATROL = 'platform'                # 'platform' | 'bounce' | 'vertical'
+ENEMY_PATROL = 'platform'                # species-5 walker (ROM 0x2020)
 
 # ------------------------------------------------- enemy jump (ROM state 5, l2020h)
 # VERIFIED by two independent emulator captures (front2 + real ROM):
@@ -325,6 +326,55 @@ ENEMY_FLIGHT_WALL_LEAD = (12, 3)              # l1f8a airborne lead X+12 / X+3
 ENEMY_FLIGHT_WALL_ROWS = (9, 17, 25)          # l1fabh airborne wall probe rows
 ENEMY_LAND_TURN_ODDS = 4                      # l2064h `ld a,r; and 3`: 1 in 4
 
+# --------------------------------------------------- enemy species dispatch
+# Post-emerge dispatch follows ROM OBJECT_JUMPTABLE (0x1945): a hatched
+# walker's object state IS its species (0x1D39 copies +0x11 into +0x00), so
+# state 1..7 selects handlers 0x28BE/0x2367/0x2198/0x25A2/0x2020/0x2285/0x2424.
+# Species 8 remaps to 7 at hatch (ROM 0x07B0).  Only species 3 and 5 are
+# implemented; 1/2/4/6/7 fall back to the species-5 walker until their
+# per-species agents land (the dispatch table is the extension point).
+SPECIES_HANDLERS = {
+    3: 'species3',          # ROM 0x2198 slow hopper (implemented)
+    5: 'species5',          # ROM 0x2020 walker (implemented, exact)
+}
+SPECIES_FALLBACK = 5        # unimplemented species use the species-5 walker
+SPECIES_MIN, SPECIES_MAX = 1, 7
+SPECIES_REMAP = {8: 7}      # ROM 0x07B0: die species 8 hatches as 7
+
+# Sprite geometry per species (ROM sub_04BBH: object+0x0F rows x 2 cols).
+# Species 5 is the only 2x3 (16x24) walker; 1-4/6/7 are 2x2 (16x16).
+SPECIES_SPRITE_ROWS = {1: 2, 2: 2, 3: 2, 4: 2, 5: 3, 6: 2, 7: 2}
+
+# ------------------------------------------------------- species 3 (0x2198)
+# Slow hopper.  Init 0x2250: +0x1C = 0x10, ANIM_TIMER/RELOAD = 0x12, script
+# 0xD2EA, ANIM_MODE = 5, FLAGS3 |= 4 (no ceiling bounce), VX = +-0x0080
+# (0.5 px/frame, big-endian pair written at 0x2273/0x2277 or 0x227C/0x2280).
+SPECIES3_VX_8_8 = 0x0080        # ROM 0x2273/0x2277: +-0x0080 = +-0.5 px/frame
+SPECIES3_BODY_H = 0x10          # ROM 0x2250: +0x1C = 0x10 (collision height)
+SPECIES3_ANIM_TIMER = 0x12      # ROM 0x2254/0x2258: ANIM_TIMER/RELOAD = 18
+SPECIES3_SCRIPT = 0xD2EA        # ROM 0x225C/0x2260: sprite script pointer
+SPECIES3_PROBE_ROW = 0x12       # ROM 0x21F9/0x2202: probe row offset Y+0x12
+SPECIES3_PROBE_COL_A = 0x04     # ROM 0x21F9: first probe column X+4
+SPECIES3_PROBE_COL_B = 0x0C     # ROM 0x2202: second probe column X+0x0C
+SPECIES3_HIT_POSES = (2, 3, 4, 4)   # ROM 0x224C table, index (TIMER16-1)>>1
+SPECIES3_HIT_TIMER_B = 0x28     # ROM 0x223F: TIMER_B = 40 after a hit
+SPECIES3_HIT_ANIM_TIMER = 5     # ROM 0x2247: ANIM_TIMER = 5
+SPECIES3_HIT_ANIM_RELOAD = 1    # ROM 0x2243: ANIM_RELOAD = 1
+SPECIES3_HIT_SHRINK_AT = 8      # ROM 0x222C/0x222E: TIMER16 == 8 -> shrink
+# Sprite pattern sets (VRAM numbers) from evidence/enemy_species_traces.json
+# species 3 sprite_sets: walk frame 0/1 x facing, then the hit pose.
+SPECIES3_PATTERNS = {
+    (0, 0): (0x48, 0x4A, 0x4C, 0x4E),   # walk A, facing right
+    (0, 1): (0x4B, 0x49, 0x4F, 0x4D),   # walk A, facing left
+    (1, 0): (0x50, 0x52, 0x54, 0x56),   # walk B, facing right
+    (1, 1): (0x53, 0x51, 0x57, 0x55),   # walk B, facing left
+    (2, 0): (0x40, 0x42, 0x44, 0x46),   # hit pose, facing right
+    (2, 1): (0x43, 0x41, 0x47, 0x45),   # hit pose, facing left
+}
+# Species 5 keeps its existing 16x24 art (round-1 variant) on its exact path.
+SPECIES5_PATTERNS_A = (0x3B, 0x39, 0x3F, 0x3D, 0x43, 0x41)
+SPECIES5_PATTERNS_B = (0x44, 0x46, 0x48, 0x4A, 0x4C, 0x4E)
+
 # ------------------------------------------------------------- ENEMYPHYS
 # Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1D94 shrink init,
 # 0x1DC6 shrink update, 0x1EF4 physics routine, 0x1DE5/0x1E57 movement and
@@ -357,11 +407,15 @@ SHRUNK_BODY_H = 8
 SHRUNK_BODY_X_OFF = 4
 SHRUNK_BODY_Y_OFF = 9
 
-# Entity type -> behaviour class (SEEDED approximation of the spawn table).
-# types 0-6 place a 3x3 BG block (ROM 0x529D+9i) and hatch walkers,
-# types 7-15 are direct sprite enemies (all hatch as 'walk' variants).
+# Entity type -> behaviour class (ROM 0x0CEE ENTITY_TYPE_TABLE).
+# Only types 0-6 are valid: each places a 3x3 BG block (ROM 0x529D+9i) and
+# hatches the die's species.  Types 7-15 are NOT direct-sprite enemies - the
+# 7-entry table reads past its end into code bytes at 0x0CFC-0x0D0D, no level
+# stream or emulator spawn list contains them, and a mid-round poke has no
+# effect (ENTITY_SPAWN only runs at round load).  There is no "type 15
+# vertical mover": the ROM's only vertical movers are object behaviours.
 ENTITY_TYPES_BG_BLOCKS = range(0, 7)
-ENTITY_TYPES_SPRITE = range(7, 16)
+ENTITY_TYPES_INVALID = range(7, 16)     # shipped data never contains these
 
 # --------------------------------------------------------------------- tiles
 TILE_SOLID_MIN, TILE_SOLID_MAX = 0x80, 0x83   # ROM 0x2FDB/0x3078/0x3095

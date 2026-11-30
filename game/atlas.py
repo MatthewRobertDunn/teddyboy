@@ -412,3 +412,104 @@ def sprite_block(patterns, spr_pal, flip=False):
             s.blit(t, (col * 8, (i // 2) * 8))
         c[key] = s
     return c[key]
+
+
+# ------------------------------------------------ per-round enemy sprite bank
+# The ROM reloads the enemy sprite patterns every round (loader 0x1572, see
+# docs/pseudocode/enemy-spawn-species.md section 13.3).  assets/
+# sprite_patterns.json only holds the first-seen (round-1) variant, so it
+# cannot draw species 1-4/6/7 in later rounds.  tools/extract_enemy_banks.py
+# decodes the loader into assets/enemy_sprite_banks.json:
+#
+#     rounds[R].patterns["<hex vram pattern>"] = 32-byte 4bpp blob hex
+#
+# The bank keys are VRAM pattern numbers 0x38.. (chunk k -> 0x38+2k raw /
+# 0x39+2k bit-reversed).  Rounds 51..100 reuse 1..50 (the loader wraps).
+_ENEMY_BANK = None
+
+
+def enemy_bank():
+    global _ENEMY_BANK
+    if _ENEMY_BANK is None:
+        _ENEMY_BANK = _json('enemy_sprite_banks.json').get('rounds', {})
+    return _ENEMY_BANK
+
+
+def enemy_bank_pattern(round_no, pattern):
+    """(32-byte hex blob) for a VRAM pattern in a round's enemy bank, or None.
+
+    ``round_no`` is the 1-based round; rounds 51..100 wrap to 1..50 exactly
+    like the ROM loader (0x0E36 ``cp 0x33 / sub 0x32``).  Returns None when
+    the round's descriptor sequence does not load that pattern, so callers can
+    fall back to the static atlas instead of inventing art.
+    """
+    if round_no is None:
+        return None
+    r = int(round_no)
+    if r < 1:
+        return None
+    if r > 50:
+        r = ((r - 1) % 50) + 1
+    entry = enemy_bank().get(str(r))
+    if not entry:
+        return None
+    return entry['patterns'].get('%02x' % (pattern & 0xFF))
+
+
+_enemy_cache = {}
+
+
+def enemy_pattern(round_no, pattern, spr_pal):
+    """8x8 sprite surface for a VRAM pattern from a round's enemy bank.
+
+    Falls back to :func:`sprite_pattern` (the round-1 static atlas) when the
+    round does not load the pattern, so a screen never draws blank art.
+    """
+    entry = enemy_bank_pattern(round_no, pattern)
+    if entry is None:
+        return sprite_pattern(pattern, spr_pal)
+    key = (round_no, pattern, tuple(spr_pal))
+    if key not in _enemy_cache:
+        rows = entry.get('pixels')
+        if rows is None:
+            # legacy asset without the decoded grid: decode the 4bpp planar
+            # blob here (MSB-first, the SMS VDP order)
+            blob = entry['hex']
+            rows = []
+            for y in range(8):
+                p0, p1, p2, p3 = (int(blob[y * 8 + k:y * 8 + k + 2], 16)
+                                  for k in (0, 2, 4, 6))
+                row = []
+                for x in range(8):
+                    bit = 7 - x
+                    v = ((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1) | \
+                        (((p2 >> bit) & 1) << 2) | (((p3 >> bit) & 1) << 3)
+                    row.append('%x' % v)
+                rows.append(''.join(row))
+        _enemy_cache[key] = _surface(rows, spr_pal, transparent_first=True)
+    return _enemy_cache[key]
+
+
+def enemy_block(round_no, patterns, spr_pal, flip=False):
+    """Compose a 2-column sprite block from a round's enemy bank.
+
+    Same layout rules as :func:`sprite_block` (4 patterns = 16x16, 6 = 16x24),
+    but every 8x8 tile is resolved through :func:`enemy_pattern` so the art
+    matches the round's reloaded bank.  ``flip`` mirrors the block and swaps
+    the columns, exactly like :func:`sprite_block`.
+    """
+    key = ('enemy', round_no, patterns, tuple(spr_pal), flip)
+    c = _spr_cache.setdefault(('eblock',), {})
+    if key not in c:
+        h = 8 * ((len(patterns) + 1) // 2)
+        s = pygame.Surface((16, h), pygame.SRCALPHA)
+        for i, p in enumerate(patterns):
+            t = enemy_pattern(round_no, p, spr_pal)
+            if flip:
+                t = pygame.transform.flip(t, True, False)
+                col = 1 - (i % 2)
+            else:
+                col = i % 2
+            s.blit(t, (col * 8, (i // 2) * 8))
+        c[key] = s
+    return c[key]

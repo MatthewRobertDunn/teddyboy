@@ -183,16 +183,98 @@ which selects the per-species handler.
 
 ## 5. Engine status (`game/enemy.py`, `game/dice.py`) vs ROM
 
+This branch (`feat-enemy-species-core`) establishes the shared enemy-species
+foundation and implements **one** missing species (3) end-to-end.  The
+remaining five are deliberately left for follow-up per-species agents; the
+dispatch table is the extension point.
+
+### 5.1 Shared architecture (`game/enemy.py`)
+
+Post-emerge dispatch now follows `OBJECT_JUMPTABLE` (0x1945): a hatched
+monster's object state *is* its species (0x1D39), so `Enemy._update_alive`
+routes state 1..7 to a per-species handler:
+
+```
+Enemy.SPECIES_HANDLERS = {3: 'species3', 5: 'species5'}   # game/constants.py
+missing species -> species-5 walker (documented fallback)
+```
+
+Species 8 remaps to 7 at hatch (0x07B0).  Spawn, the 16-frame emerging blob,
+the shrink bounce, collect and the eyeball chain are shared and never
+rewritten per species.  Each handler only supplies the live behaviour.
+
+The old single-walker assumption, the `etype == 15` "vertical mover"
+placeholder and the comments claiming every walker uses 0x2020 are gone.
+`EnemyManager` no longer invents direct-spawn enemies from the level entity
+list: types 0-6 are dice blocks (owned by `DiceManager`) and types 7-15 are
+invalid shipped data, so the hatched monsters are the only enemies.
+
+### 5.2 Species 3 pilot (handler 0x2198)
+
+Fully decoded and implemented in `Enemy._update_species3`:
+
+* **init 0x2250**: `+0x1C = 0x10`, `ANIM_TIMER/RELOAD = 0x12`, script
+  `0xD2EA`, `ANIM_MODE = 5`, `FLAGS3 |= 4` (no ceiling bounce), `VX = ±0x0080`
+  (0.5 px/frame, 8.8 big-endian at 0x2273/0x2277 or 0x227C/0x2280).
+* **hit reaction 0x221C**: each shot sets `FLAGS1` bit3, clears bit2, bumps
+  `TIMER16` and picks a pose from the 0x224C table `(2,3,4,4)`; `TIMER_B =
+  0x28`, `ANIM_TIMER = 5`, `ANIM_RELOAD = 1`.  The 8th hit (`TIMER16 == 8`)
+  shrinks (0x222E → 0x1D69).  `TIMER16` resets when `TIMER_B` expires
+  (0x21D0).
+* **hit-reaction hold 0x21ED**: first probe `(Y+0x12, X+4)`; solid → hold
+  still.  Otherwise the ROM runs a second probe `(Y+0x12, X+0x0C)` whose
+  result it then discards (0x2209 `rlca` is overwritten by 0x220a), sets
+  `FLAGS3 = 0x82` and falls from rest through `l1EF4H`, with `DX` cancelled
+  (0x2215).
+* **fall-through 0x2032**: when `FLAGS1` bit3 is clear the monster runs the
+  *shared* walker body (the same code species 5 uses): ground/edge probes at
+  `(Y + body_h + 4, X+5/X+10)`, wall probes, ledge hop `b=5`, wall jump
+  `b=4..1`, gravity 0x30, landing turn (1 in 4) and re-jump.  Species 3's
+  `body_h = 0x10` (vs species 5's 0x17) makes its ground and feet probes
+  shallower and its sprite block 16×16 (2 rows) instead of 16×24 (3 rows).
+
+Frame-exact: `tools/test_enemy_species.py` replays a real round-11 trace
+(`evidence/species3_pilot_trace.json`, object slot 8, f527-f646) and matches
+X, Y and the 8.8 `vy` on every frame (120 frames: two b=5 ledge hops and a
+long shaft fall capped at `0x04D0`).
+
+### 5.3 Per-round enemy art
+
+The ROM reloads the enemy sprite bank every round (loader 0x1572).  Section
+13.3 left the descriptor packing open; `tools/extract_enemy_banks.py` finishes
+it: the VDP address is set once at 0x0700 (sprite pattern 0x38), the
+per-round pointer table (0x0F5F + 2·round) selects a descriptor sequence
+(0x15D4 + 8·(count−1)), and each 0x20-byte source chunk is written to pattern
+`0x38+2k` (raw) and `0x39+2k` (bit-reversed).  The tool writes
+`assets/enemy_sprite_banks.json` (50 rounds; 51-100 wrap to 1-50).
+
+`game/atlas.py` gains `enemy_pattern(round, pattern, pal)` /
+`enemy_block(round, patterns, pal)` and the species-3 draw path uses them.
+Validated **pixel-for-pixel** against the native emulator framebuffer crops:
+species 3 round 11 (196 opaque px, 0 mismatches) and species 5 round 27 (198
+opaque px, 0 mismatches).  Round 11 and round 10 draw different art at the
+same pattern numbers (199 px differ), so the per-round bank is genuinely
+wired.
+
+**Coverage caveat**: the species→pattern-number map is taken from the
+evidence capture (round 11 for species 3, round 27 for species 5).  A round
+whose descriptor sequence places different art at those pattern numbers will
+render that art — which is the actual ROM VRAM state, but the species'
+intended art for that round is not separately decoded.  The interface
+(`atlas.enemy_pattern` / `enemy_block`) is the narrow extension point; no
+all-round species-art selector is claimed.
+
+### 5.4 Status table
+
 | Behaviour | ROM | Engine |
 |---|---|---|
-| State-5 walk ±1 px/f, ledge/wall jump, gravity 0x30, R-register turn | `l2020h`/`l1EF4H`/`l2094h`/`l2123h`/`l2119h` | ✅ implemented, frame-exact vs traces (species 5) |
+| State-5 walk ±1 px/f, ledge/wall jump, gravity 0x30, R-register turn | `l2020h`/`l1EF4H`/`l2094h`/`l2123h`/`l2119h` | ✅ implemented, frame-exact vs traces (species 5, unchanged) |
 | Hatch: 16 f emerging blob → species | `sub_079CH` | ✅ |
-| Shot → shrink 0x0F → collect/eyeball 0x10 | 0x1D69/0x1DC6/0x1E84/0x2CF2 | ✅ |
-| Species 1/2/3/4/6/7 handlers | 0x28BE/0x2367/0x2198/0x25A2/0x2285/0x2424 | ❌ not implemented — the engine has one walker behaviour and `ENEMY_SPEED` is a placeholder. Verified differences to implement: speed (2.0/1.25/1.19/1.0/0.5 px/f), sprite size (16×16 vs 16×24) and the per-species ground/air profile. |
-| Enemy sprite art in rounds > 1 | 0x30–0x67 bank reloaded per round (§7) | ❌ `game/atlas.py` draws the round-1 variant stored in `sprite_patterns.json`; the contact sheet uses the correct per-round blobs, but engine enemy art is only exact for round 1 |
-| `etype == 15` vertical mover | — | ❌ no ROM entity type 15 exists (§2); the placeholder should be dropped, not implemented |
-
-Gameplay code is intentionally unchanged in this branch.
+| Shot → shrink 0x0F → collect/eyeball 0x10 | 0x1D69/0x1DC6/0x1E84/0x2CF2 | ✅ shared |
+| Species 3 handler (slow hopper, 8-shot shrink) | 0x2198 / 0x221C / 0x21ED | ✅ implemented, frame-exact round-11 trace |
+| Species 1/2/4/6/7 handlers | 0x28BE/0x2367/0x25A2/0x2285/0x2424 | ⏳ not implemented; dispatch falls back to the species-5 walker. Each is one `SPECIES_HANDLERS` entry + one `_update_speciesN` method. |
+| Enemy sprite art in rounds > 1 | 0x30–0x67 bank reloaded per round (§7) | ✅ species 3 uses the per-round bank (round 11/27 validated); species 5 keeps its exact round-1 art |
+| `etype == 15` vertical mover | — | ✅ removed; types 7-15 spawn nothing |
 
 ---
 
@@ -334,12 +416,19 @@ Both tools are deterministic (byte-identical JSON / PNG on re-run).
 3. **Per-species shot counts (type-nibble consumption).** The low nibble is
    decremented at hatch (`sub_079CH`), but which die class consumes how many
    shots is a gameplay rule outside this branch's scope and was not traced.
-4. **ROM source/encoding of the per-round enemy sprite bank.** The 30 blobs
-   used by the contact sheet are all in the ROM (12 raw, 18 bit-reversed per
-   byte), but the table/pointer that selects the bank for a round, and why some
-   blocks are stored raw while others are bit-reversed, were not isolated. The
-   live-VRAM decode used by the sheet is exact either way.
-5. **Engine enemy art for rounds > 1.** The ROM reloads the 0x30–0x67 sprite
-   bank per round; `game/atlas.py` still draws the round-1 variant from
-   `sprite_patterns.json`. Fixing that needs a per-round art table in the engine
-   (out of scope for this research branch; the contact sheet is correct).
+4. **ROM source/encoding of the per-round enemy sprite bank.** *Resolved*
+   (`feat-enemy-species-core`): `tools/extract_enemy_banks.py` decodes the
+   loader 0x1572 - the per-round pointer table 0x0F5F selects a descriptor
+   sequence (0x15D4 + 8·(count−1)), the VDP address is set once at 0x0700
+   (pattern 0x38), and each 0x20-byte source chunk goes to pattern 0x38+2k
+   (raw) and 0x39+2k (bit-reversed).  Written to
+   `assets/enemy_sprite_banks.json` for rounds 1-50 (51-100 wrap).  Validated
+   byte-exactly against the evidence ROM offsets.
+5. **Engine enemy art for rounds > 1.** *Resolved for species 3*:
+   `game/atlas.py` now has `enemy_pattern` / `enemy_block` backed by the
+   per-round bank, and the species-3 draw path uses it (round 11/27 native
+   crops pixel-exact).  Species 5 keeps its exact round-1 art.  The
+   species→pattern-number map is still taken from the evidence capture, so a
+   round that loads a different descriptor sequence renders whatever the ROM
+   VRAM holds at those pattern numbers; the species-specific selector for all
+   50 rounds is not claimed.  Species 1/2/4/6/7 remain unimplemented.

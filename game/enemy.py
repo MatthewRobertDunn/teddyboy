@@ -1,22 +1,39 @@
 """Enemies.
 
-The real behaviour table (types, patrol rules, per-type speeds) is still being
-extracted by another agent; until it lands this module implements the
-documented, observable behaviour and is structured so the table can replace it:
+A hatched monster's object *state* IS its species: the emerge handler copies
+object ``+0x11`` into ``+0x00`` (ROM 0x1D39), so ``OBJECT_JUMPTABLE`` (ROM
+0x1945) dispatches state 1..7 to a per-species handler:
 
-  * spawn from the per-round entity list (types 0-15, position col/row),
-  * walk on platforms / patrol between walls, 1 px/frame (ROM state 5 handler
-    l2020h; every walker in /tmp/enemy_jump1 moves exactly +-1 px/frame),
-  * jump: hop off a ledge or up through a wall opening, arc under gravity and
-    land (ROM l2094h/l2123h/l1ef4h -- see the ENEMY JUMP block below),
-  * shot -> shrink state -> collectible; touching a shrunk enemy collects it
-    (arcade rule, decomp 0x1DC6: progress at 0xCB83+16k vs required
-    0xCB89+16k, completion flag 0xCB8A),
-  * touching an unshrunk enemy kills the player.
+    1 -> 0x28BE   2 -> 0x2367   3 -> 0x2198   4 -> 0x25A2
+    5 -> 0x2020   6 -> 0x2285   7 -> 0x2424
 
-Placeholder flags are marked PLACEHOLDER: below.  Enemy groups (per round)
-track collected/required counts so the round-clear rule in play.py matches
-ROM 0x071D.
+Species 8 remaps to 7 at hatch (ROM 0x07B0).  This module implements the
+shared object machinery and two handlers:
+
+  * **species 5** (0x2020) - the original exact path: 1 px/frame walk, ledge
+    and wall jumps, 8.8 gravity, the landing-turn RNG, shot -> shrink ->
+    collect/eyeball.  Verified frame-by-frame against /tmp/enemy_jump1.
+  * **species 3** (0x2198) - the pilot for the remaining species: a slow
+    hopper at +-0x0080 (0.5 px/frame) with its own hit reaction (8 shots to
+    shrink) and a terrain probe, falling through to the *shared* walker body
+    at 0x2032 when it is not in the hit reaction.
+
+Species 1/2/4/6/7 are **not** implemented yet: they fall back to the species-5
+walker through :data:`game.constants.SPECIES_HANDLERS`.  A follow-up agent
+adds one entry plus one ``_update_speciesN`` method; spawn, emerging, shrink,
+collect and eyeball are already shared.
+
+Three layers that must not be confused (docs/enemy_species.md section 1):
+  * **entity type** (level byte low nibble, 0-6) selects the 3x3 dice block
+    and the hatch count; 7-15 are invalid and never spawn anything.
+  * **species** (level byte high nibble, 1-8) selects the behaviour set; it is
+    latched into object +0x11 and promoted into +0x00 at hatch.
+  * **object state** (+0x00) is the dispatch index.  It equals the species
+    only while the monster is alive; 0x0F/0x10/0x11 are shrink/eyeball/emerge.
+
+The module docstring of the previous revision claimed every walker used
+0x2020 and that types 7-15 were direct sprite enemies.  Both were wrong and
+are corrected here.
 """
 import random
 
@@ -32,8 +49,18 @@ class Enemy:
     # (ix+0x17) and the vertical velocity lives in the 8.8 accumulator at
     # ix+0x14/0x15.  States 10/11 belong to the player object, not enemies.
 
-    def __init__(self, etype, col, row, variant=0, rng=None):
-        self.type = etype
+    # Species dispatch (ROM OBJECT_JUMPTABLE 0x1945).  A value is a method
+    # name; a missing species falls back to the species-5 walker.
+    SPECIES_HANDLERS = C.SPECIES_HANDLERS
+
+    def __init__(self, etype, col, row, variant=0, rng=None, species=None):
+        # etype = entity type (0-6 valid dice classes, 7-15 invalid).  species
+        # = the behaviour set (1-7); defaults to 5 so a bare Enemy (the
+        # round-1 tests and the legacy spawn path) keeps the exact walker.
+        self.etype = etype
+        self.species = C.SPECIES_REMAP.get(species, species) \
+            if species is not None else C.SPECIES_FALLBACK
+        self.type = etype                            # legacy alias
         self.variant = variant
         # landing-turn RNG (ROM l2064h reads the Z80 R register).  Injectable
         # like scenes/bonusround.randomise_items(rng) so tests stay deterministic.
@@ -50,9 +77,12 @@ class Enemy:
         self.dir = -1 if variant % 2 else 1          # PLACEHOLDER: start dir
         self.anim = 0
         self.timer = 0
-        self.speed = C.ENEMY_SPEED                    # PLACEHOLDER
-        self.vertical = (etype == 15)                 # PLACEHOLDER: one enemy
-        self.vspeed = 8.0 / 60                        # observed 8 px/frame
+        # VX as explicit 8.8 fixed point (the ROM stores it as a signed
+        # big-endian pair at +0x12/+0x13; the engine keeps the magnitude here
+        # and applies ``dir`` for the sign, which is equivalent and lets a
+        # test set ``.dir`` directly).  Species 5 = 0x0100 (1.0 px/f),
+        # species 3 = 0x0080 (0.5 px/f).
+        self._vx_8_8 = C.ENEMY_SPEED_8_8
         self.hatch_delay = 16 + (etype % 4) * 8       # PLACEHOLDER: measured 16-32 f in round 1
         self.hatch_timer = self.hatch_delay           # (was 0: enemies hatched on frame 1)
         self.active = False
@@ -70,11 +100,33 @@ class Enemy:
         self._landed = False           # ROM ix+0x01 bit 2: landed -> next frame l2060h
         self._wall_hit = False         # ROM ix+0x17 bit 6: airborne wall probe hit
         self._bounce = False           # ROM ix+0x17 bit 4: re-jump with the same b
+        # species-3 state (ROM 0x2198): flags1 bit3 = hit reaction, TIMER16 =
+        # hit counter, TIMER_B = hit-reaction countdown, POSE = sprite pose.
+        self.flags1 = 0                # ROM ix+0x01
+        self.pose = 0                  # ROM ix+0x07 (0/1 facing, 2..4 hit)
+        self.hit_count = 0             # ROM ix+0x16 (TIMER16) during the hit
+        self.timer_b = 0               # ROM ix+0x1D (TIMER_B)
+        self.anim_timer = 0            # ROM ix+0x05
+        self.anim_reload = 0           # ROM ix+0x06
+        self.body_h = C.ENEMY_BODY_H_PX  # ROM ix+0x1C (species 5 = 0x17)
+        self._species3_initialised = False
+        self._hit_frame = False        # the frame a shot landed (no movement)
+        # per-round sprite bank (ROM 0x1572 loader); set by the scene/dice
+        self.round = None
 
     # ------------------------------------------------------------- geometry
     @property
+    def sprite_rows(self):
+        return C.SPECIES_SPRITE_ROWS.get(self.species, 3)
+
+    @property
+    def sprite_h(self):
+        return self.sprite_rows * C.TILE
+
+    @property
     def rect(self):
-        return (self.wx, self.wy, C.PLAYER_W, C.PLAYER_H)
+        # Contact uses the species' sprite block height (16x16 vs 16x24).
+        return (self.wx, self.wy, C.PLAYER_W, self.sprite_h)
 
     def screen_pos(self, cam, vscroll=C.VSCROLL_Y):
         x = int(self.wx - cam) % C.MAP_W_PX
@@ -91,14 +143,9 @@ class Enemy:
             if self.hatch_timer <= 0:
                 self.active = True
                 # NOTE: the 3x3 BG block (the dice cube) is NOT cleared here.
-                # It used to call level.redraw_rect(col, row, 3, 3), which
-                # repainted the nine cells from the bare map byte and so wiped
-                # the dice faces *and* the platform edge tiles around them for
-                # good (the world surface is only rebuilt on a round reload).
                 # The ROM keeps the block on screen for the whole dice-roll
-                # animation (verified in d_play: the dice at (6,4) are still
-                # there at frame 720, ~150 frames into play) and re-draws it
-                # column by column as the world scrolls.
+                # animation and re-draws it column by column as the world
+                # scrolls.
             return
         if self.state == self.DYING:
             if self.timer - self.dying_start >= C.ENEMY_SHRINK_FRAMES:
@@ -108,40 +155,22 @@ class Enemy:
             # ENEMYPHYS: bounce physics (ROM 0x1DC6/0x1EF4)
             self._update_shrunk(level)
             return
-        # patrol AI (ROM object state 5, handler l2020h) ----------------------
-        # Everything below is the ROM's state-5 walker handler, so the jumps
-        # below apply to exactly the objects the ROM runs through it: every
-        # hatched walker, whether it came from a 3x3 block (engine types 0-6)
-        # or is a direct-sprite enemy (7-15).  etype 15 (vertical mover), the
-        # DYING/SHRUNK paths above and the dice monsters never reach it.
-        if self.vertical:                              # PLACEHOLDER
-            self.wy += self.vspeed * self.dir
-            r = (self.wy // C.TILE) % C.MAP_ROWS
-            c = int(self.wx) // C.TILE % C.MAP_COLS
-            if level.solid(c, int((self.wy + (24 if self.dir > 0 else -2)) //
-                                   C.TILE % C.MAP_ROWS)):
-                self.dir = -self.dir
-            return
-        # l2060h: after landing the ROM negates vx (turns around)
-        # l2032h bit2 -> l2060h: the frame after a landing decides the direction
-        if self._landed:
-            self._landed = False
-            if self._landing_turn():
-                # l2064h `ld a,r; and 3; jr nz` -> 1 in 4 turns (l206ah)
-                self._turn()
-                return                    # l206ah ends with ret: no move this frame
-            if self._bounce:
-                # l208bh: hit a wall and landed on the take-off Y -> re-jump
-                self._bounce = False
-                self._start_jump(self._jump_row)
-                return
-        if self.airborne:
-            # l1ef4h: gravity + probes + integrate while airborne (ix+0x17 bit 7)
-            self._update_flight(level)
-            self.anim += 1
-            return
-        self._walk_and_probe(level)
-        self.anim += 1
+        # ALIVE: dispatch on the species (ROM OBJECT_JUMPTABLE 0x1945).
+        self._update_alive(level)
+
+    def _update_alive(self, level):
+        """Dispatch the live monster to its species handler (0x1945).
+
+        The ROM dispatches state-1, so species N -> entry N-1 -> handler.  A
+        species without an implementation uses the species-5 walker (see
+        ``game.constants.SPECIES_HANDLERS``); spawn, emerging, shrink, collect
+        and eyeball are shared and never rewritten here.
+        """
+        handler = self.SPECIES_HANDLERS.get(self.species)
+        fn = getattr(self, '_update_' + handler, None) if handler else None
+        if fn is None:
+            fn = self._update_species5          # documented fallback
+        fn(level)
 
     # ------------------------------------------------- ENEMY JUMP (ROM l2020h/l2094h/l2123h, physics l1ef4h)
     def _col(self, px):
@@ -194,30 +223,33 @@ class Enemy:
         landing turn (l206ah from l2060h) returns before it is set, so neither
         of those frames moves the enemy.
         """
-        step = self.speed * self.dir               # vx for this frame (l209a)
-        foot = self._row(self.wy + C.ENEMY_FEET_PROBE_OFF)
+        step = (self._vx_8_8 * self.dir) / 256.0   # vx for this frame (l209a)
+        # l209d..l20b1: ground probes at (Y + body_h + 4, X+5) and (..., X+10)
+        foot = self._row(self.wy + self.body_h + 4)
         cols = [self._col(self.wx + off) for off in C.ENEMY_GROUND_PROBE_COLS]
         if not all(level.solid(c, foot) for c in cols):
             self._start_jump(5)                    # l20ebh: no ground -> hop
             return
-        # l20c0h: leading edge X+18 (dir 1) / X-2 (dir 0), rows Y+16,+24,+32
+        # l20c0h..l20e8: leading edge X+18 (dir 1) / X-2 (dir 0), sprite_rows
+        # rows starting at Y+16, +8 per row (species 5: Y+16,+24,+32;
+        # species 3: Y+16,+24).  The last row is the fall-through test.
         lcol = self._col(self.wx + (C.ENEMY_WALL_LEAD[0] if self.dir > 0
                                     else C.ENEMY_WALL_LEAD[1]))
-        down = [level.solid(lcol, self._row(self.wy + off))
-                for off in C.ENEMY_WALL_ROW_DOWN]
-        if down[0] or down[1]:
+        rows = tuple(16 + 8 * i for i in range(self.sprite_rows))
+        down = [level.solid(lcol, self._row(self.wy + off)) for off in rows]
+        if any(down[:-1]):
             # l2123h: walk up rows Y+16,+8,+0,-8; first open row -> jump
             for b, off in zip((4, 3, 2, 1), C.ENEMY_WALL_ROW_UP):
                 if not level.solid(lcol, self._row(self.wy + off)):
                     self._start_jump(b)
                     return
             self._turn()                           # all four solid -> l206ah
-        elif not down[2]:
+        elif not down[-1]:
             self._start_jump(5)                    # nothing ahead -> hop
         if not self.airborne:
             self.wx = (self.wx + step) % C.MAP_W_PX
 
-    def _update_flight(self, level):
+    def _update_flight(self, level, move_x=True):
         """Airborne physics (ROM l1ef4h + position update in sub_0471h).
 
         Order matters and was verified frame-by-frame: gravity, then the vy
@@ -227,6 +259,10 @@ class Enemy:
         the frame instead of correcting the position afterwards; that is why
         the ROM never sinks into a platform and why the apex frame does not
         move at all (vy forced to 0).
+
+        ``move_x`` is False on the species-3-specific paths that end with
+        ``ld hl,0 / ld (0xC028),hl`` (0x2215), which cancels the horizontal
+        step the ROM's l1ef4h just committed.
         """
         y0, x0 = int(self.wy), int(self.wx)
         vy = self._vy_acc + C.ENEMY_JUMP_GRAVITY_8_8
@@ -248,7 +284,7 @@ class Enemy:
                 move = 0.0
                 self._vy_acc = 0
         else:
-            feet = y0 + C.ENEMY_BODY_H_PX          # l1f38h: d = Y + ix+0x1c
+            feet = y0 + self.body_h                # l1f38h: d = Y + ix+0x1c
             if any(level.solid(c, self._row(feet)) for c in cols):
                 move = 0.0                         # l1f7eh: land, no movement
                 landed = True
@@ -259,14 +295,18 @@ class Enemy:
                 if a < (vy >> 8) + 1:
                     move = float(a)
                     landed = True
-        # l1f89h: airborne wall probe (always runs, also after the ceiling hit)
+        # l1f89h: airborne wall probe (always runs, also after the ceiling
+        # hit).  Leading edge X+12 (dir 1) / X+3 (dir 0), sprite_rows rows
+        # starting at Y+9, +8 per row (3 rows: 9/17/25, 2 rows: 9/17).
         lcol = self._col(x0 + (C.ENEMY_FLIGHT_WALL_LEAD[0] if self.dir > 0
                                else C.ENEMY_FLIGHT_WALL_LEAD[1]))
+        wall_rows = tuple(9 + 8 * i for i in range(self.sprite_rows))
         self._wall_hit = any(level.solid(lcol, self._row(y0 + off))
-                             for off in C.ENEMY_FLIGHT_WALL_ROWS)
+                             for off in wall_rows)
         self.wy = (self.wy + move) % C.VSCROLL_WRAP
-        if not self._wall_hit:
-            self.wx = (self.wx + self.speed * self.dir) % C.MAP_W_PX
+        if not self._wall_hit and move_x:
+            self.wx = (self.wx + (self._vx_8_8 * self.dir) / 256.0) \
+                % C.MAP_W_PX
         if landed:
             # l1f85h + the state handler (l2048h): airborne off, landed flag
             # set; a wall hit plus a landing on the take-off Y sets bit4, which
@@ -274,6 +314,147 @@ class Enemy:
             self.airborne = False
             self._landed = True
             self._bounce = self._wall_hit and y0 == int(self._ground_y)
+
+    # ------------------------------------------------------- species 5 (0x2020)
+    def _update_species5(self, level):
+        """ROM 0x2020 walker - the original exact path, unchanged.
+
+        The ROM handler also calls the shot/player hit tests (0x069d/0x066b)
+        before this body; the engine does those in the scene (``on_shot`` and
+        the contact test), so only the movement is left here.
+        """
+        self._walker_common(level)
+
+    def _walker_common(self, level):
+        """Shared walker body at ROM 0x2032 (species 5 and species 3 fall into
+        it when the species-3 hit-reaction flag is clear).
+
+        l2032: landed? -> l2060 landing handler; airborne? -> l1ef4h flight
+        (and the l2048/l208b landing decision); else -> l2094 walk trigger.
+        """
+        if self._landed:
+            self._landed = False
+            if self._landing_turn():
+                # l2064h `ld a,r; and 3; jr nz` -> 1 in 4 turns (l206ah)
+                self._turn()
+                return                    # l206ah ends with ret: no move this frame
+            if self._bounce:
+                # l208bh: hit a wall and landed on the take-off Y -> re-jump
+                self._bounce = False
+                self._start_jump(self._jump_row)
+                return
+        if self.airborne:
+            # l1ef4h: gravity + probes + integrate while airborne (ix+0x17 bit 7)
+            self._update_flight(level)
+            self.anim += 1
+            return
+        self._walk_and_probe(level)
+        self.anim += 1
+
+    # ------------------------------------------------------- species 3 (0x2198)
+    def _init_species3(self):
+        """ROM 0x2250 first-entry init (FLAGS1 bit0 clear).
+
+        +0x1C = 0x10, ANIM_TIMER/RELOAD = 0x12, script 0xD2EA, ANIM_MODE = 5
+        (reload shape), FLAGS3 |= 4 (no ceiling bounce), VX = +-0x0080 (8.8
+        big-endian: +0x12 pixel byte, +0x13 fraction byte).
+        """
+        self._vx_8_8 = C.SPECIES3_VX_8_8
+        self.anim_timer = C.SPECIES3_ANIM_TIMER
+        self.anim_reload = C.SPECIES3_ANIM_TIMER
+        self.body_h = C.SPECIES3_BODY_H            # 0x2250: +0x1C = 0x10
+        self.pose = 0 if self.dir > 0 else 1
+        self.hit_count = 0
+        self.timer_b = 0
+        self.flags1 |= 0x01               # 0x05C0 shape-reload "initialised"
+        self._species3_initialised = True
+
+    def _update_species3(self, level):
+        """ROM 0x2198 slow hopper.
+
+        Flow (all addresses static):
+          0x2198  FLAGS1 bit0 clear -> init (0x2250) and return
+          0x219F  POSE < 2 and ANIM_FRAME bit0 -> BODY_Y_OFF = 5 (hitbox tweak)
+          0x21B0  player test + shot test (engine: scene); 0x21BF hit -> 0x221C
+          0x21C2  FLAGS1 bit3 clear -> fall through to the shared body 0x2032
+          0x21C7  hit reaction: dec TIMER_B; 0 -> 0x21CC end, else 0x21ED probe
+        """
+        if not self._species3_initialised:
+            self._init_species3()
+            return
+        # 0x21B0-0x21BF: the scene already ran the shot/player tests before
+        # update(); on the frame a shot landed the ROM's 0x221C returns
+        # without moving, so skip this frame (the flag is set by on_shot).
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        # 0x21C2: no hit reaction -> shared walker body at 0x2032
+        if not (self.flags1 & 0x08):
+            self._walker_common(level)
+            return
+        # 0x21C7: hit-reaction countdown
+        self.timer_b = (self.timer_b - 1) & 0xFF
+        if self.timer_b == 0:
+            # 0x21CC: end the hit reaction and restart the walk animation
+            self.flags1 &= ~0x08
+            self.hit_count = 0            # 0x21D0 TIMER16 = 0
+            self.anim_timer = C.SPECIES3_ANIM_TIMER       # 0x21D4
+            self.anim_reload = C.SPECIES3_ANIM_TIMER      # 0x21D8
+            self.pose = 0 if self.dir > 0 else 1          # 0x21DC/0x21E1
+            if self.airborne:
+                self._update_flight(level, move_x=False)  # 0x21E8 -> 0x2212
+            else:
+                self._start_jump(5)                       # 0x21EA -> 0x20EB
+            return
+        # 0x21ED: hit-reaction hold
+        if self.airborne:
+            self._update_flight(level, move_x=False)      # 0x21F1 -> 0x2212
+            return
+        self._species3_probe(level)
+
+    def _species3_probe(self, level):
+        """ROM 0x21ED..0x221B: probe the ground ahead while in the hit pose.
+
+        First probe (Y+0x12, X+4): a solid cell means the ground is right
+        there, so the monster holds still (``ret c`` at 0x2201).  Otherwise
+        the ROM runs a second probe (Y+0x12, X+0x0C) whose result it then
+        *discards* (0x2209 ``rlca`` is overwritten by 0x220a ``ld a,(ix+17)``),
+        sets FLAGS3 = 0x82 (airborne + falling) and falls from rest through
+        l1ef4h, with DX cancelled at 0x2215.
+        """
+        foot = self._row(self.wy + C.SPECIES3_PROBE_ROW)
+        if level.solid(self._col(self.wx + C.SPECIES3_PROBE_COL_A), foot):
+            return                                    # 0x21FC-0x2201
+        # second probe executed for ROM fidelity, result unused (0x2202-0x2209)
+        level.solid(self._col(self.wx + C.SPECIES3_PROBE_COL_B), foot)
+        self.airborne = True                          # 0x220A OR 0x82
+        self._wall_hit = False
+        self._vy_acc = 0                              # fall from rest
+        self._update_flight(level, move_x=False)      # 0x2212 + 0x2215 DX=0
+
+    def _shot_species3(self, shot_dir=None):
+        """ROM 0x221C hit reaction for species 3.
+
+        Each shot hit sets FLAGS1 bit3, clears bit2, bumps TIMER16 and picks a
+        hit pose from the 0x224C table; on the 8th hit (TIMER16 == 8) the
+        monster shrinks (0x222E -> 0x1D69).  TIMER16 resets when the hit
+        reaction ends (0x21D0), so the 8 hits must land within the 40-frame
+        windows.
+        """
+        self.flags1 |= 0x08                           # 0x221F
+        self.flags1 &= ~0x04                          # 0x2221 clear landed
+        self.hit_count += 1                           # 0x2226
+        if self.hit_count >= C.SPECIES3_HIT_SHRINK_AT:
+            self._begin_shrink(shot_dir)              # 0x222E -> 0x1D69
+            return True
+        idx = (self.hit_count - 1) >> 1               # 0x2231/0x2233
+        idx = min(idx, len(C.SPECIES3_HIT_POSES) - 1)
+        self.pose = C.SPECIES3_HIT_POSES[idx]         # 0x223C
+        self.timer_b = C.SPECIES3_HIT_TIMER_B         # 0x223F
+        self.anim_reload = C.SPECIES3_HIT_ANIM_RELOAD  # 0x2243
+        self.anim_timer = C.SPECIES3_HIT_ANIM_TIMER   # 0x2247
+        self._hit_frame = True                        # 0x224B ret: no move
+        return True
 
     # ------------------------------------------------------------- ENEMYPHYS
     def _shrink_body_rect(self):
@@ -417,19 +598,13 @@ class Enemy:
             self._shrink_vy_acc = 0                     # stay pinned
 
     # -------------------------------------------------------------- update
-    def on_shot(self, shot_dir=None):
-        """Bullet hit: start shrinking (arcade: shoot -> shrink -> collect).
+    def _begin_shrink(self, shot_dir=None):
+        """Shared shot -> shrink init (ROM 0x1D69 + 0x1D94).
 
-        ``shot_dir`` (optional, supplied by scenes/play.py from the bullet's
-        dx) is used by the dice monsters (game/dice.py) for the knock-back
-        direction (ROM 0x1D69 +-0x200); the plain Enemy ignores it.
-
-        A jumping enemy is still shootable: the ROM's state-5 handler checks
-        the bullet collision (l2020h -> sub_069dh -> l1d69h) before the
-        airborne branch, and jumping enemies stay in state ALIVE, so this
-        accepts them unchanged.  Only DYING/SHRUNK/COLLECTED are immune."""
-        if self.state != self.ALIVE:
-            return False
+        Sets the DYING state (the engine's short shrink animation) and starts
+        the bounce physics with vx = +-0x200 away from the shooter and the
+        0xFD80 knock-up.
+        """
         self.state = self.DYING
         self.dying_start = self.timer
         # clear any in-flight jump state so the shrink physics starts clean
@@ -444,6 +619,27 @@ class Enemy:
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
         self._shrink_on_ground = False
+
+    def on_shot(self, shot_dir=None):
+        """Bullet hit: start shrinking (arcade: shoot -> shrink -> collect).
+
+        ``shot_dir`` (optional, supplied by scenes/play.py from the bullet's
+        dx) is used by the dice monsters (game/dice.py) for the knock-back
+        direction (ROM 0x1D69 +-0x200); the plain Enemy ignores it.
+
+        A jumping enemy is still shootable: the ROM's state-5 handler checks
+        the bullet collision (l2020h -> sub_069dh -> l1d69h) before the
+        airborne branch, and jumping enemies stay in state ALIVE, so this
+        accepts them unchanged.  Only DYING/SHRUNK/COLLECTED are immune.
+
+        Species 3 overrides this with the 0x221C hit reaction (8 shots to
+        shrink); every other species shrinks on the first hit.
+        """
+        if self.state != self.ALIVE:
+            return False
+        if self.species == 3 and self.active:
+            return self._shot_species3(shot_dir)
+        self._begin_shrink(shot_dir)
         return True
 
     def can_collect(self):
@@ -457,6 +653,15 @@ class Enemy:
         return self.state == self.ALIVE and self.active
 
     # ---------------------------------------------------------------- draw
+    def _species3_patterns(self):
+        """(patterns) for the current species-3 pose/facing (evidence sets)."""
+        if self.pose >= 2:
+            key = (2, 1 if self.dir < 0 else 0)
+        else:
+            frame = 1 if (self.anim // C.SPECIES3_ANIM_TIMER) % 2 else 0
+            key = (frame, 1 if self.dir < 0 else 0)
+        return C.SPECIES3_PATTERNS.get(key, C.SPECIES3_PATTERNS[(0, 0)])
+
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         if self.state == self.COLLECTED:
             return
@@ -467,9 +672,21 @@ class Enemy:
             img = atlas.sprite_pattern(20, spr_pal)
             surf.blit(img, (x + 4, y + 9))     # +1: SMS sprite Y rule
             return
-        # walker art is composed straight from the ROM sprite patterns
-        # (68-79); the framebuffer-extracted PNGs were cropped wrong
+        if self.species == 3:
+            # species 3: 16x16, per-round art bank (ROM 0x1572).  The pattern
+            # sets are the four 8x8 tiles of the 2x2 block; the bank resolves
+            # them to this round's reloaded art.
+            pats = self._species3_patterns()
+            img = atlas.enemy_block(self.round, pats, spr_pal)
+            surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
+            return
+        # species 5 (and unimplemented species until their agents land): the
+        # existing exact walker art (round-1 variant, as before).  An
+        # unimplemented 16x16 species draws the first 4 patterns so its block
+        # still matches its hit box; species 5 keeps the full 16x24 art.
         pats = C.ENEMY_WALK_A if (self.anim // 8) % 2 == 0 else C.ENEMY_WALK_B
+        if self.sprite_rows == 2:
+            pats = pats[:4]
         img = atlas.sprite_block(pats, spr_pal, flip=self.dir < 0)
         surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
 
@@ -481,23 +698,29 @@ class EnemyManager:
     required count 0xCB89+16k, completion flag 0xCB8A+16k.  A round is clear
     when every group is collected AND every flag is set.  PLACEHOLDER: one
     group per entity until the real group table arrives.
+
+    It is a container: the level entity list only holds dice blocks (types
+    0-6), which DiceManager owns, and the hatched monsters are appended here.
+    Types 7-15 are invalid shipped data and never spawn anything.
+    ``EnemyManager.spawn`` remains for tests and for a future direct-spawn
+    path.
     """
 
     def __init__(self, level, rng=None):
         self.enemies = []
         self.groups = []          # list of dicts {required, collected, done}
         self.rng = rng            # landing-turn RNG (None -> the random module)
-        for e in level.entities:
-            t, col, row = e['type'], e['col'], e['row']
-            # types 0-6 place a 3x3 BG block that hatches one walker; types
-            # 7-15 are direct sprite enemies.  Both are one group per entity
-            # until the real group table arrives (ROM 0x071D).
-            n = self.spawn(t, col, row, variant=len(self.enemies))
-            self.groups.append({'required': 1, 'collected': 0,
-                                'done': False, 'enemy': n})
+        self.round = getattr(level, 'index', None)
+        # The level entity list only holds dice blocks (types 0-6).  Those are
+        # owned by DiceManager, which stamps the 3x3 block and runs the hatch
+        # scheduler; the hatched monsters are appended to this list.  There is
+        # NO direct-spawn entity type: types 7-15 index past the end of the
+        # 7-entry ENTITY_TYPE_TABLE (ROM 0x0CEE) and never appear in shipped
+        # data, so nothing is spawned from them here.
 
-    def spawn(self, etype, col, row, variant=0):
-        e = Enemy(etype, col, row, variant, rng=self.rng)
+    def spawn(self, etype, col, row, variant=0, species=None):
+        e = Enemy(etype, col, row, variant, rng=self.rng, species=species)
+        e.round = self.round
         self.enemies.append(e)
         return e
 

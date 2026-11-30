@@ -66,14 +66,12 @@ class PlayScene(Scene):
         # ---- DICE hook (game/dice.py) -------------------------------------
         # Entity types 0-6 are dice: DiceManager stamps their 3x3 blocks
         # (block_bytes + face tiles), runs the shared hatch scheduler and owns
-        # the hatch/shrink/eyeball lifecycle.  EnemyManager keeps only the
-        # direct sprite entities (types 7-15).
+        # the hatch/shrink/eyeball lifecycle.  Types 7-15 are invalid shipped
+        # data (the 7-entry ENTITY_TYPE_TABLE reads past its end); EnemyManager
+        # skips them, so it only ever holds the dice blocks (which the dice
+        # manager also owns) - the hatched monsters live in this same list.
         self.dice = DiceManager(self.level, self.level_surface, self.pal[0],
                                 self.enemies)
-        self.enemies.enemies = [e for e in self.enemies.enemies
-                                if e.type > 6]
-        self.enemies.groups = [g for g in self.enemies.groups
-                               if g.get('enemy') is None or g['enemy'].type > 6]
         # ---------------------------------------------------------------------
         self.bullets = BulletManager()
         self.hud = Hud(self.state)
