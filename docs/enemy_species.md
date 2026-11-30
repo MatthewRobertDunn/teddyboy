@@ -319,7 +319,7 @@ as predicted by the loader's wrap rule.
 
 ## 7. Sprite extraction / contact sheet correction
 
-`assets/enemy_contact_sheet.png` was visibly wrong (red/green/yellow/cyan
+`docs/images/enemy_contact_sheet.png` was visibly wrong (red/green/yellow/cyan
 stripes) and has been rebuilt from real emulator frames. Two independent bugs
 caused that, plus one asset limitation.
 
@@ -380,7 +380,7 @@ bit-reversed per byte (species 2/4/5/7), recorded per pattern in
 
 Artifacts:
 
-* `assets/enemy_contact_sheet.png` — seven species strips, each decoded panel
+* `docs/images/enemy_contact_sheet.png` — seven species strips, each decoded panel
   next to its emulator crop, labelled with species, handler, size, round/frame
   and pattern IDs.
 * `evidence/enemy_sprite_frames.json` — raw blobs, CRAM, SAT geometry,

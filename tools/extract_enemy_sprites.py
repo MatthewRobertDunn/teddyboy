@@ -32,7 +32,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-    HERE, "assets", "enemy_contact_sheet.png")
+    HERE, "docs", "images", "enemy_contact_sheet.png")
 EVIDENCE = os.path.join(HERE, "evidence", "enemy_sprite_frames.json")
 ATLAS = os.path.join(HERE, "assets", "sprite_patterns.json")
 SCALE = 4
