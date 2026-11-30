@@ -858,26 +858,27 @@ def test_effective_map_matches_rom():
                     (over if old > eff[r][c] else under).append(rec_)
     check(not bad, f'{len(bad)} cells disagree with the ROM expansion: '
                    f'{bad[:6]}')
-    # the three mismatch families of the old raw-first _eff (62 cells):
+    # the three mismatch families of the old raw-first _eff (26 cells):
     #  * 22 cells whose raw byte is 0x83 but which the expansion turns into
     #    0x81/0x82 (rounds 34/84 (13,14)x(22,5,18) and 47/97 (15,16)x17,
     #    34/84 (30,23)) - the old view returned the 0x83
-    #  * 26 cells the old view invented an expansion for because a 0x80 two
-    #    rows above had itself been destroyed (rounds 43/93 (29,4) and 101
-    #    rows 11-12) - the ROM sees 0x00 there
-    #  * 14 cells holding a raw 0x80 that the expansion overwrote to
-    #    0x81/0x82 - the old view returned the raw 0x80
+    #  * 2 cells the old view invented an expansion for because a 0x80 two
+    #    rows above had itself been destroyed (rounds 43/93 (29,4)) - the ROM
+    #    sees 0x00 there (round 101 no longer exercises this: it is the ROM map
+    #    for level 1, which has no destroyed marker at (15,10)/(15,11))
+    #  * 2 cells holding a raw 0x80 that the expansion overwrote to
+    #    0x81 - the old view returned the raw 0x80
     buried = [x for x in over if x[3] == 0x83]
     phantom = [x for x in over if x[3] == 0x00]
     check(len(buried) == 22,
           f'{len(buried)} buried-0x83 cells, expected 22: {buried[:6]}')
-    check(len(phantom) == 26,
-          f'{len(phantom)} phantom-expansion cells, expected 26: '
+    check(len(phantom) == 2,
+          f'{len(phantom)} phantom-expansion cells, expected 2: '
           f'{phantom[:6]}')
-    check(len(under) == 14,
-          f'{len(under)} overwritten-0x80 cells, expected 14: {under[:6]}')
-    check(len(under) + len(over) == 62,
-          f'{len(under) + len(over)} raw-view mismatches, expected 62')
+    check(len(under) == 2,
+          f'{len(under)} overwritten-0x80 cells, expected 2: {under[:6]}')
+    check(len(under) + len(over) == 26,
+          f'{len(under) + len(over)} raw-view mismatches, expected 26')
     for rnd, c, r, raw_b, old, new in under + over:
         lv = Level(rnd)
         check(lv.eff_tile(c, r) == new,
@@ -912,14 +913,14 @@ def test_effective_map_matches_rom():
           'round 34 (14,22) must expand to 0x82 as well')
     check(lv34.eff[23][30] == 0x81,
           f'round 34 (30,23) must read 0x81, got {lv34.eff[23][30]:#04x}')
-    # a marker destroyed by the marker two rows above it never expands
-    lv101 = Level(101)
-    check(lv101.map[10][15] == 0x80 and lv101.eff[10][15] == 0x82,
-          'round 101 (15,10): the raw 0x80 is overwritten by the row-8 '
-          f'marker, expected 0x82, got {lv101.eff[10][15]:#04x}')
-    check(lv101.map[11][15] == 0x00 and lv101.eff[11][15] == 0x00,
-          'round 101 (15,11) must be empty (the destroyed marker does not '
-          f'expand), got {lv101.eff[11][15]:#04x}')
+    # a marker destroyed by the marker one row above it never expands
+    lv43 = Level(43)
+    check(lv43.map[2][29] == 0x80 and lv43.eff[2][29] == 0x81,
+          'round 43 (29,2): the raw 0x80 is overwritten by the row-1 '
+          f'marker, expected 0x81, got {lv43.eff[2][29]:#04x}')
+    check(lv43.map[4][29] == 0x00 and lv43.eff[4][29] == 0x00,
+          'round 43 (29,4) must be empty (the destroyed marker does not '
+          f'expand), got {lv43.eff[4][29]:#04x}')
     print(f'  OK effective map = ROM 0x0BB1 on all {len(rounds)} rounds '
           f'({len(under) + len(over)} cells fixed: {len(buried)} buried '
           f'0x83, {len(phantom)} phantom, {len(under)} overwritten 0x80)')
@@ -961,10 +962,10 @@ def test_nametable_matches_rom_map():
           lv34.cell_tile(14, 22) & 0xFF == 0x82,
           'round 34 (13/14,22) must draw the 0x82 wall tile')
     # a destroyed marker cell falls back to the decoration tile
-    lv101 = Level(101)
-    check(lv101.cell_tile(15, 11) & 0xFF == 0x00,
-          f'round 101 (15,11) must draw the empty/deco tile, got '
-          f'{lv101.cell_tile(15, 11) & 0xFF:#04x}')
+    lv43 = Level(43)
+    check(lv43.cell_tile(29, 4) & 0xFF == 0x04,
+          f'round 43 (29,4) must draw the decoration tile, got '
+          f'{lv43.cell_tile(29, 4) & 0xFF:#04x}')
     print(f'  OK nametable/decoration matches the ROM map on all '
           f'{len(rounds)} rounds')
 

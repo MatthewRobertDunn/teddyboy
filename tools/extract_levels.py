@@ -7,53 +7,89 @@ rule below is taken from the disassembly of "Teddy Boy (USA, Europe).sms"
 and /workspace/analysis/rom_layout.md.  ROM addresses are the Z80 addresses,
 which equal the file offsets because the cart is mapped at 0x0000-0x7FFF.
 
-Level pointer selection (ROM 0x0E2A-0x0E5C, the only map loader):
-    0x0E2D  ld hl,0x0C018          ; 1P level counter (0x0C01A for 2P)
-    0x0E36  cp 0x33                ; levels >= 51 wrap into the same 50 maps
-    0x0E3A  sub 0x32
-    0x0E54  ld de,0x0EFB           ; table base, index = hl*2
-    0x0E58  ld a,(hl) / inc hl / ld h,(hl) / ld l,a     ; little-endian word
-so  pointer(n) = LE16[0x0EFB + 2*(n if n < 0x33 else n-0x32)].
-Level 1 -> 0x0EFD -> 0x68DC, level 4 -> 0x0F03 -> 0x6994 (matches the community
-decoding document, whose "table 1 = 0x0EFD-0x0F60" is this table seen 2 bytes
-later; the doc's own note says the code references it at $0EFB).
+Round counter: the round number vs the LEVEL index
+--------------------------------------------------
+* RAM 0xC017/0xC018 is a 16-bit BCD pair: 0xC017 = the DISPLAYED round
+  (BCD 1..100), 0xC018 = the *level index* (1..50).  The round-advance code
+  (0x32F6-0x3318) does ``add a,1 / daa`` on 0xC017 and propagates the carry
+  into 0xC018 - so the level index is +1 exactly on the 100->1 round wrap:
+  rounds 1-50 -> index 1..50, rounds 51-100 -> index 1..50 again, and the
+  engine's round 101 -> index 51.
+* The map loader (0x0E2A-0x0E5C) reads **0xC018, the level index - not the
+  round** - and re-wraps it: ``cp 0x33 / sub 0x32`` (0x0E36/0x0E3A) folds an
+  index of 51 back to 1.  Both views therefore collapse to
 
-Map RLE (ROM 0x0B77-0x0BAF, 32x28 = 896 byte buffer at 0xC800):
-    0x00        end of map stream (0x0B7C ``or a / jr z``)
+      table_index(round) = ((round - 1) % 50) + 1
+
+  round 1..50 -> index 1..50, rounds 51-100 -> 1..50, round 101 -> index 51
+  folded to 1.  Getting this wrong is exactly the old round-101 bug: applying
+  ``n - 0x32`` to the ROUND number 101 yields index 51 and lands on
+  0x0EFB+102 = 0x0F61, which is the *tile-set* table's entry 1 (0x690A, the
+  round-1 tile-set pointer) - 0x0F61 is not a level pointer at all.  The level
+  pointer table holds exactly 50 entries at 0x0EFD..0x0F60; its last word
+  (level 50 -> 0x7326) shares the two bytes 0x0F5F/0x0F60 with the tile-set
+  table's unused slot 0.
+
+Map stream (ROM 0x0B77-0x0BAF, 32x28 = 896-byte buffer at 0xC800)
+-----------------------------------------------------------------
+    ptr = LE16[0x0EFB + 2 * table_index]        (0x0E54 ``ld de,0x0EFB``)
+
+  The decode loop stops ONLY at a 0x00 opcode (0x0B7A ``ld a,(hl)`` / 0x0B7B
+  ``or a`` / 0x0B7C ``jr z``) - the terminator; it is never a run count.
+  Every other byte is consumed as an opcode:
+
     0x01-0x7F   skip that many cells                     (0x0B83-0x0B89)
     0x80-0x9F   (n & 0x1F) x 0x83 to the right           (0x0B94/0x0B98)
     0xA0-0xBF   (n & 0x1F) x 0x83 downwards, stride 0x20 (0x0B9A-0x0BA8)
     0xC0-0xFF   (n & 0x1F) x 0x80 to the right           (0x0B8E/0x0B92)
-``bit 6`` of the opcode selects 0x80 vs 0x83, ``bit 5`` selects a vertical
-column (only when bit 6 is clear).  The post-decode marker scan (0x0BB1, which
-turns 0x80 into 0x80/0x81/0x82) and the decoration pass (0x0C62) are NOT part
-of the stored map - the engine re-runs both at load time (game/level.py).
 
-Dice/entity list: the bytes after the 0x00 terminator.
-    count          number of dice/sprites (0x0BE4 ``ld a,(hl) / ldi``)
-    count x 3      triple (0x0BF6-0x0C36):
+  ``bit 6`` of the opcode selects 0x80 vs 0x83, ``bit 5`` selects a vertical
+  column (only when bit 6 is clear).  The buffer is cleared to 0x00 first
+  (0x0E0B-0x0E16, ``ldir`` over 0xC020..0xD03F), so cells past DE stay blank;
+  DE itself is unchecked by the ROM, so a stream longer than 896 cells would
+  scribble over 0xCB80 (the 0x45 end marker written at 0x0E25-0x0E27) and the
+  entity staging area - no shipped stream does (max DE = 896), and the
+  extractor raises if one would.  The post-decode marker scan (0x0BB1, which
+  turns 0x80 into 0x80/0x81/0x82) and the decoration pass (0x0C62) are NOT part
+  of the stored map - the engine re-runs both at load time (game/level.py).
+
+Dice/entity list (ROM 0x0BE4 / 0x0BF6-0x0C36)
+---------------------------------------------
+  When the RLE loop stops, DE still holds the ROM address of the 0x00
+  terminator (0x0BB1 ``ex de,hl`` moves the source pointer into DE and keeps
+  it through the marker scan).  The entity copy then does ``ex de,hl`` /
+  ``inc hl`` (0x0BF6/0x0BF7) and resumes at terminator+1:
+
+    count          number of dice/sprites (0x0BFB ``ld a,(hl)`` + 0x0BFC ldi)
+    count x 3      triples (0x0BFF-0x0C36, ``djnz`` on ``ld b,a``):
                      b0 = species<<4 | pips
                      b1, b2 = map offset, LITTLE ENDIAN (0x0CC9/0x0CCB:
                               ``ld e,(hl) / inc hl / ld d,(hl)`` then
                               0x0CCC ``ld hl,0xC800 / add hl,de``)
     so  offset = b1 | b2<<8,  col = offset & 0x1F,  row = offset >> 5.
-    Species 1-7 = dendens/crocs/gloves/swabs/jumpers/mustis/hoppers|beetles
-    (entity art table 0x0CEE -> 0x529D + 9*pips); pips 1-6 select the 3x3 dice
-    block art (0x529D, 0x52A6, 0x52AF, 0x52B8, 0x52C1, 0x52CA, 0x52D3).
 
-Per-round tile set (the community doc's "level pointer 2"):
-    ROM 0x157E ``ld de,0x0F5F`` -> LE16[0x0F5F + 2*(n-0x32)] (levels 51-101),
-    a 0-terminated list of species codes.  Not stored in levels.json (the
-    engine draws the dice from the per-pip art tables), but decoded here so the
-    extractor can cross-check it against the entity species.
+  The unpacked 16-byte record lands at 0xCB82+16k: +0 pips (0x0C01-0x0C04),
+  +2 species (0x0C08-0x0C0F), +3/+4 offset (0x0C12-0x0C17), +5 = (b1*8+8)&0xFF
+  = hatch X (0x0C1A-0x0C1F), +6 = ((b1|b2<<8)>>2)&0xF8 = hatch Y (0x0C21-0x0C2A)
+  and +7 required = b0 & 0x0F = the PIPS NIBBLE ITSELF (0x0C01/0x0C04 ``and
+  0x0F`` parked with ``ex af,af'``, stored at 0x0C2C-0x0C2D).  The preset path
+  (0x0C39-0x0C60) confirms the layout: ``pips = required - collected``.
+  So required == pips == the block-art index 1:1 for every record 1-6 - the
+  old ``{5: 3, 6: 4}`` seeding in game/dice.py had no ROM basis (80 dice carry
+  pips 6 and 8 dice carry pips 5).  Species 1-7 = the walking monsters
+  (species 8 is remapped to 7 by 0x07B0); pips 1-6 select the 3x3 dice block
+  art 0x529D + 9*pips (entity art table 0x0CEE, 7 entries 0x529D..0x52D3).
+
+Per-round tile set (0x157B-0x1584, table at 0x0F5F)
+---------------------------------------------------
+    ptr = LE16[0x0F5F + 2 * table_index]
+  a 0-terminated list of species codes; decoded here so the extractor can
+  cross-check it against the entity species.
 
 Backdrop colour (CRAM[0]): ROM 0x0E40 ``ld de,0x0FC4`` + the same index ->
-    backdrop = rom[0x0FC4 + index].
-
-Known ROM quirk: level 101 indexes 0x0EFB+2*51 = 0x0F61, which is level 1's
-tile-set pointer (0x690A), so the ROM decodes an EMPTY map for round 101.  The
-shipped levels.json keeps the old (non-ROM) round-101 map; the extractor reports
-it as a known divergence instead of rewriting it.
+    backdrop = rom[0x0FC4 + table_index]
+(the ROM writes the byte straight to CRAM 0x8000; the hardware keeps 6 bits,
+ so the extractor stores value & 0x3F).
 
 Community document ("teddy boy levels.txt") vs the ROM - audited, not followed:
   * Its pointer tables ("0x0EFD-0x0F60" / "0x0F61-0x0FC4", "referenced using
@@ -73,7 +109,7 @@ Community document ("teddy boy levels.txt") vs the ROM - audited, not followed:
     (b1>>5) + 8*b2 and col = b1 & 0x1F.
   * Its dice "mapping" tables at 0x52A6/0x52AF/0x52B8/0x52C1 are not per-die:
     they are the 3x3 block art for 1, 2, 3 and 4 pips (0x529D + 9*pips, 7
-    entries up to 0x52D3 = 6 pips), selected by the record's pips nibble.
+    entries up to 0x52D3 = 6 pips; 5 pips = 0x52CA).
   * Its trailing "changes by myself" (48 KB hack: pointer tables moved to
     0x6700/0x6B00, paging stub at 0x68E0, stack at 0xDFF0) are NOT in this ROM:
     0x0E54 still holds ``11 FB 0E`` (ld de,0x0EFB) and 0x157E ``11 5F 0F``
@@ -84,6 +120,10 @@ Usage:
   python3 tools/extract_levels.py --round 4 --write        # rewrite one record
   python3 tools/extract_levels.py --all --write            # rewrite rounds 1-101
   python3 tools/extract_levels.py --round 4 --json         # print one record
+  python3 tools/extract_levels.py --audit audit.json       # machine-readable
+                                                           # per-round table
+  python3 tools/extract_levels.py --table tools/level_rom_table.json  # golden
+                                                           # table for the tests
 
 The ROM defaults to $TEDDYBOY_ROM or /workspace/uploads/Teddy Boy (USA,
 Europe).sms; --rom overrides it.
@@ -103,12 +143,18 @@ MAP_ROWS = 28
 MAP_CELLS = MAP_COLS * MAP_ROWS
 
 # ---- ROM addresses (see the module docstring for the instruction evidence) --
-PTR_TABLE1_BASE = 0x0EFB       # 0x0E54 ``ld de,0x0EFB``
-PTR_TABLE2_BASE = 0x0F5F       # 0x157E ``ld de,0x0F5F``
-BACKDROP_TABLE = 0x0FC4        # 0x0E40 ``ld de,0x0FC4``
+PTR_TABLE1_BASE = 0x0EFB       # 0x0E54 ``ld de,0x0EFB`` (level pointers)
+PTR_TABLE1_LAST = 0x0F60       # word 0x0F5F/0x0F60 = level 50's pointer: the
+                               # table's last entry.  0x0F61 onwards belongs to
+                               # the tile-set pointer table, not to a level.
+PTR_TABLE2_BASE = 0x0F5F       # 0x157E ``ld de,0x0F5F`` (tile-set pointers)
+BACKDROP_TABLE = 0x0FC4        # 0x0E40 ``ld de,0x0FC4`` (CRAM[0] colour)
 LEVEL_WRAP = 0x33              # 0x0E36 ``cp 0x33`` / 0x0E3A ``sub 0x32``
+LEVEL_CYCLE = 50               # 0xC017 round wrap 100->1 (+1 on 0xC018)
 LEVELS_MAX = 101               # rounds 1-101 come from the ROM
 BONUS_LEVEL = 102              # engine-authored bonus round, not in the ROM
+MAP_BUFFER = 0xC800            # RLE destination (0x0B77 ``ld de,0xC800``)
+MAP_END_MARKER = 0xCB80        # 0x0E27 ``ld (0xCB80),a`` with a = 0x45
 
 TILE_BLANK = 0x00
 TILE_BRICK = 0x83
@@ -137,9 +183,16 @@ class Rom:
         return self.data[addr] | (self.data[addr + 1] << 8)
 
 
+# --------------------------------------------------------------- level tables
 def level_index(level):
-    """Table index used by the ROM for a round number (0x0E36/0x0E3A)."""
-    return level if level < LEVEL_WRAP else level - 0x32
+    """Table index for a round: 0xC018 (level index) + the 0x0E36/0x0E3A wrap.
+
+    Rounds 1-50 -> index 1..50 (0xC018 = the round), rounds 51-100 -> 1..50
+    (0xC018 = the level index, +1 per 100->1 round wrap), round 101 -> level
+    index 51, which ``cp 0x33 / sub 0x32`` folds back to 1.  One formula covers
+    all of them - and it never lands on 0x0F61 (the tile-set pointer table).
+    """
+    return ((level - 1) % LEVEL_CYCLE) + 1
 
 
 def level_pointer(rom, level):
@@ -167,37 +220,39 @@ def backdrop_color(rom, level):
     return rom[BACKDROP_TABLE + level_index(level)] & 0x3F
 
 
+# ------------------------------------------------------------------- map RLE
 def decode_map(rom, ptr, cells=MAP_CELLS):
-    """RLE-decode a round's map (ROM 0x0B77-0x0BAF) -> (rows, end_offset).
+    """RLE-decode a round's map (ROM 0x0B77-0x0BAF) -> (rows, terminator, de).
 
-    ``end_offset`` is the address of the 0x00 terminator, i.e. the dice list
-    starts at ``end_offset + 1``.  Cells past the 896-byte map buffer are
-    dropped: the ROM would scribble into 0xCB80+ (the 0x45 end marker and the
-    entity staging area), which the loader overwrites immediately afterwards
-    (0x0BE4), so they never reach the playfield.
+    Returns the 28x32 rows plus the address of the 0x00 terminator (the dice
+    list starts at ``terminator + 1``, ROM 0x0BF6/0x0BF7) and the final DE
+    (cells written/skipped).  Cells past the 896-byte map buffer are dropped:
+    the ROM would scribble into 0xCB80+ (the 0x45 end marker and the entity
+    staging area), which the loader overwrites immediately afterwards (0x0BE4),
+    so they never reach the playfield.
     """
     buf = bytearray(cells)
     de = 0
     hl = ptr
     while hl < len(rom.data):
         op = rom[hl]
-        if op == 0:
+        if op == 0:                             # 0x0B7B ``or a`` / 0x0B7C jr z
             break
-        if not op & 0x80:                       # 0x01-0x7F: skip
+        if not op & 0x80:                       # 0x01-0x7F: skip (0x0B83)
             de += op
             hl += 1
-        elif op & 0x40:                         # 0xC0-0xFF: 0x80 run
+        elif op & 0x40:                         # 0xC0-0xFF: 0x80 run (0x0B8E)
             for _ in range(op & 0x1F):
                 if de < cells:
                     buf[de] = TILE_WALL
                 de += 1
             hl += 1
         elif op & 0x20:                         # 0xA0-0xBF: 0x83 column
-            for k in range(op & 0x1F):
+            for k in range(op & 0x1F):          # stride 0x20 (0x0B9E)
                 idx = de + k * MAP_COLS
                 if idx < cells:
                     buf[idx] = TILE_BRICK
-            de += 1
+            de += 1                             # 0x0BA7 ``inc de``
             hl += 1
         else:                                   # 0x80-0x9F: 0x83 run
             for _ in range(op & 0x1F):
@@ -207,23 +262,32 @@ def decode_map(rom, ptr, cells=MAP_CELLS):
             hl += 1
     rows = [list(buf[r * MAP_COLS:(r + 1) * MAP_COLS])
             for r in range(MAP_ROWS)]
-    return rows, hl
+    return rows, hl, de
 
 
-def decode_entities(rom, ptr):
-    """Dice/sprite list (ROM 0x0BE4/0x0BF6-0x0C36) -> (entities, end_offset).
+def decode_entities(rom, ptr, cells=MAP_CELLS):
+    """Dice/sprite list (ROM 0x0BE4/0x0BF6-0x0C36) -> (entities, count_addr).
 
-    Returns records in stream order - that order is the order the monsters
-    hatch (the ROM walks 0xCB82 upwards in 0x0CBD).
+    The count byte is the FIRST byte after the 0x00 map terminator (0x0BF6
+    ``ex de,hl``, 0x0BF7 ``inc hl``, 0x0BFB ``ld a,(hl)``) and the loader then
+    reads exactly ``count`` triples (0x0BFF ``djnz`` on ``ld b,a``) - no
+    length-based or heuristic end detection.  Raises when the map stream would
+    overflow the 896-cell buffer (no shipped stream does).  Returns records in
+    stream order: that order is the order the monsters hatch (the ROM walks
+    0xCB82 upwards in 0x0CBD).
     """
-    _, end = decode_map(rom, ptr)
-    hl = end + 1                                # skip the 0x00 terminator
-    count = rom[hl]
-    hl += 1
+    _, terminator, de = decode_map(rom, ptr, cells)
+    if de > cells:
+        raise ValueError('map stream at 0x%04X overflows the %d-cell buffer '
+                         '(DE=%d); the ROM would corrupt 0xCB80+'
+                         % (ptr, cells, de))
+    count_addr = terminator + 1
+    count = rom[count_addr]
+    hl = count_addr + 1
     out = []
     for _ in range(count):
         if hl + 2 >= len(rom.data):
-            break
+            raise ValueError('dice list at 0x%04X runs off the ROM' % hl)
         b0, b1, b2 = rom[hl], rom[hl + 1], rom[hl + 2]
         hl += 3
         offset = b1 | (b2 << 8)                 # 0x0CC9-0x0CCF
@@ -233,13 +297,13 @@ def decode_entities(rom, ptr):
             'col': offset % MAP_COLS,
             'row': offset // MAP_COLS,
         })
-    return out, hl
+    return out, count_addr
 
 
 def extract_round(rom, level):
     """One levels.json record (rounds 1-101) straight from the ROM."""
     ptr = level_pointer(rom, level)
-    rows, _ = decode_map(rom, ptr)
+    rows, _, _ = decode_map(rom, ptr)
     entities, _ = decode_entities(rom, ptr)
     return {'index': level,
             'backdrop_color': backdrop_color(rom, level),
@@ -249,6 +313,78 @@ def extract_round(rom, level):
 
 def extract_all(rom, levels=range(1, LEVELS_MAX + 1)):
     return [extract_round(rom, n) for n in levels]
+
+
+# ------------------------------------------------------------------ auditing
+def rom_table(rom, levels=range(1, LEVELS_MAX + 1)):
+    """Compact machine-readable per-round ROM table (the test's golden fixture).
+
+    One entry per round: the pointer math, the backdrop byte, the parsed
+    dice/sprites in stream order ([species, pips, col, row]) and the full 28x32
+    map as 28 hex row-strings.  ``python3 tools/extract_levels.py --table
+    tools/level_rom_table.json`` regenerates it from the ROM; the test asserts
+    both ``assets/levels.json`` and the live extractor against it, so a
+    regression to the old early-count entity parser or a wrong pointer index
+    fails immediately.
+    """
+    out = {
+        'rom_crc32': '2728FAA3',
+        'source': 'Teddy Boy (USA, Europe).sms',
+        'note': 'Machine-readable per-round ROM table (map, entity '
+                'count/order/species/pips, backdrop). Regenerated with '
+                'tools/extract_levels.py --table; asserted by '
+                'tools/test_level_data.py.',
+        'rounds': [],
+    }
+    for rec in audit_table(rom, levels):
+        out['rounds'].append({
+            'index': rec['index'],
+            'level_index': rec['level_index'],
+            'ptr': rec['ptr'],
+            'backdrop': rec['backdrop_color'],
+            'entity_count': rec['dice_count'],
+            'entities': [[e['hi_nibble'], e['type'], e['col'], e['row']]
+                         for e in rec['entities']],
+            'map': [''.join('%02x' % v for v in row) for row in rec['rows']],
+        })
+    return out
+
+
+def audit_table(rom, levels=range(1, LEVELS_MAX + 1)):
+    """Machine-readable per-round ROM facts (used by --audit and the tests).
+
+    One dict per round with the pointer math spelled out: the table index, the
+    map-stream pointer and its table address, the RLE terminator/count
+    addresses, the raw dice-list bytes, the parsed entities, the backdrop table
+    byte and the tile-set list.
+    """
+    out = []
+    for n in levels:
+        idx = level_index(n)
+        ptr = rom.word(PTR_TABLE1_BASE + 2 * idx)
+        rows, terminator, de = decode_map(rom, ptr)
+        entities, count_addr = decode_entities(rom, ptr)
+        count = rom[count_addr]
+        out.append({
+            'index': n,
+            'level_index': idx,
+            'ptr': ptr,
+            'ptr_addr': PTR_TABLE1_BASE + 2 * idx,
+            'terminator': terminator,
+            'count_addr': count_addr,
+            'dice_count': count,
+            'map_cells': de,
+            'dice_bytes': [rom[a] for a in range(count_addr,
+                                                 count_addr + 1 + 3 * count)],
+            'entities': entities,
+            'backdrop_addr': BACKDROP_TABLE + idx,
+            'backdrop_raw': rom[BACKDROP_TABLE + idx],
+            'backdrop_color': rom[BACKDROP_TABLE + idx] & 0x3F,
+            'tileset_ptr': rom.word(PTR_TABLE2_BASE + 2 * idx),
+            'tileset_species': tileset_species(rom, n),
+            'rows': rows,
+        })
+    return out
 
 
 # --------------------------------------------------------------------- tools
@@ -314,12 +450,21 @@ def main(argv=None):
     ap.add_argument('--assets', default=ASSETS, help='levels.json to read/write')
     ap.add_argument('--round', type=int, action='append', default=None,
                     help='round to extract (repeatable; default all 1-101)')
+    ap.add_argument('--all', action='store_true',
+                    help='same as the default: rounds 1-%d' % LEVELS_MAX)
     ap.add_argument('--write', action='store_true',
                     help='write the extracted record(s) into levels.json')
     ap.add_argument('--check', action='store_true',
                     help='compare levels.json with the ROM and report')
     ap.add_argument('--json', action='store_true',
                     help='print the extracted record(s) instead of a summary')
+    ap.add_argument('--audit', metavar='PATH', default=None,
+                    help='write the machine-readable per-round ROM audit '
+                         'table (pointer math, dice list, backdrop, tile set) '
+                         'as JSON')
+    ap.add_argument('--table', metavar='PATH', default=None,
+                    help='write the compact golden ROM table asserted by '
+                         'tools/test_level_data.py (map, entities, backdrop)')
     args = ap.parse_args(argv)
 
     if not os.path.exists(args.rom):
@@ -330,6 +475,20 @@ def main(argv=None):
         if not 1 <= n <= LEVELS_MAX:
             raise SystemExit('round %d out of range 1-%d' % (n, LEVELS_MAX))
     records = extract_all(rom, levels)
+
+    if args.audit:
+        table = audit_table(rom, levels)
+        with open(args.audit, 'w') as f:
+            json.dump(table, f, indent=2)
+        print('wrote the ROM audit table for %d round(s) to %s'
+              % (len(table), args.audit))
+
+    if args.table:
+        table = rom_table(rom, levels)
+        with open(args.table, 'w') as f:
+            json.dump(table, f, indent=1)
+        print('wrote the golden ROM table for %d round(s) to %s'
+              % (len(table['rounds']), args.table))
 
     if args.check:
         data = load_assets(args.assets)
@@ -343,10 +502,11 @@ def main(argv=None):
             ts = tileset_species(rom, r['index'])
             sp = sorted({e['hi_nibble'] for e in r['rom_entities']
                          if e['type'] <= 6})
-            if ts and sp and not set(sp) <= set(ts):
+            if ts and sp and not set(sp) <= set(ts) | {8}:
                 print('  round %d: entity species %s not in tile set %s'
                       % (r['index'], sp, ts))
-        bad = [r for r in rows if r['map_diffs'] or not r['same_entities']]
+        bad = [r for r in rows if r['map_diffs'] or not r['same_entities']
+               or not r['backdrop_ok']]
         return 1 if (bad or missing) else 0
 
     if args.write:

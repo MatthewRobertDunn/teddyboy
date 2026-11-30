@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Round-4 level data tests: ROM-exact map, dice/entity list, blocks, PlayScene.
+"""Level-data tests: ROM-exact maps/dice for all 101 rounds + named cases.
 
 Background (see tools/extract_levels.py for the full ROM evidence):
 
@@ -30,8 +30,33 @@ i.e. hatch pixels X/Y 24/96, 216/56, 216/136, 24/176):
 
 That order is the hatching order (ROM 0x0CBD walks the list upwards).
 
+Two guards make this suite fail on the historical bugs:
+
+* the all-101 ROM table (``tools/level_rom_table.json``, regenerated with
+  ``python3 tools/extract_levels.py --table tools/level_rom_table.json``)
+  pins the map, entity count/order/species/pips and backdrop for every round.
+  A regression to the old *early-count* entity parser (reading the count byte
+  from inside the RLE stream) changes the round-4 entity count 4 -> 40 and
+  fails ``test_all_101_*`` immediately; the live extractor is checked against
+  the same table so reverting ``tools/extract_levels.py`` alone also fails.
+* ``test_pip_face_tiles`` pins ``DIE_FACE_TILES`` for all six pip counts and
+  asserts ``Die.required == pips`` 1:1, so the old seeded ``{5: 3, 6: 4}``
+  aliasing (dice 5/6 rendered as 3/4) fails.
+
+Named round 4/6/47/51/101 cases assert the pointer, level index, backdrop,
+entity count/order/species/pips and tile set explicitly, so the important
+edge rounds stay pinned even if the fixture is ever regenerated:
+
+* round 4  - the repaired round (4 dice, pips 4/6/6/4).
+* round 6  - an early round the old parser also broke (5 dice, incl. pips 6).
+* round 47 - carries species 8 records (the ROM remaps 8 -> 7 at 0x07B0).
+* round 51 - first round of the second 50-map cycle (reuses round 1's map).
+* round 101- last round; must fold to level index 1, NOT the 0x0F61 tile-set
+  table (the old round-101 bug produced an empty/wrong map there).
+
 Usage:  python3 tools/test_level_data.py      (headless, SDL dummy)
 """
+import json
 import os
 import sys
 
@@ -46,13 +71,21 @@ pygame.init()
 
 import game.constants as C  # noqa: E402
 from game import atlas  # noqa: E402
+from game.dice import Die  # noqa: E402
 from game.level import Level  # noqa: E402
 
 import extract_levels as X  # noqa: E402  (tools/ is on sys.path when run)
 
 ROUND = 4
 ROUNDS_TOTAL = 102                    # 101 ROM rounds + the bonus round
+ROM_ROUNDS = 101
 VALID_MAP_BYTES = {0x00, 0x80, 0x81, 0x82, 0x83}
+
+# The committed machine-readable ROM table (map, entity count/order/species/
+# pips, backdrop for all 101 rounds).  Regenerate with
+# ``python3 tools/extract_levels.py --table tools/level_rom_table.json``.
+ROM_TABLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              'level_rom_table.json')
 
 # Golden round-4 record, decoded from the ROM (and byte-identical to the
 # emulator's 0xC800 map at frame 633 before the 0x0C62 decoration pass).
@@ -94,25 +127,31 @@ GOLDEN_ENTITIES = [
     {'type': 4, 'hi_nibble': 6, 'col': 2, 'row': 22},
 ]
 
-# Rounds whose entity list / backdrop still differs from the ROM.  They come
-# from the same broken extraction (the map stream end was mis-detected, so the
-# dice count byte was read from inside the map), and are PRE-EXISTING: this
-# branch only repairs round 4.  ``python3 tools/extract_levels.py --check``
-# lists them and ``--round N --write`` regenerates any of them from the ROM.
-# The tests only require that no NEW round diverges (subset check), so shrinking
-# this set as rounds get fixed never breaks them.
-KNOWN_ENTITY_DIVERGENCE = {6, 12, 13, 16, 17, 18, 21, 34, 36, 47, 48} | \
-    set(range(51, 102))
-
-# Rounds 51-100 also carry a wrong CRAM[0] backdrop: the old extraction read
-# the backdrop table (ROM 0x0FC4) with the raw level number instead of the
-# ROM's wrapped index (0x0E36 cp 0x33 / sub 0x32), so it read past the table.
-KNOWN_BACKDROP_DIVERGENCE = set(range(51, 101))
-
-# Round 101 indexes ROM pointer 0x0EFB+2*51 = 0x0F61, which is round 1's
-# tile-set pointer (0x690A), so the ROM decodes an empty map for it.  The
-# shipped map is the old non-ROM one; not part of this repair.
-KNOWN_MAP_DIVERGENCE = {101}
+# Named rounds: explicit goldens independent of the fixture.  ``entities`` is
+# stream order as [species, pips, col, row] (species == the record's hi nibble,
+# before the engine's 8 -> 7 remap).  ``tileset`` is the 0x0F5F species list.
+NAMED_ROUNDS = {
+    4: {'ptr': 0x6994, 'level_index': 4, 'backdrop': 12,
+        'entities': [[6, 4, 2, 12], [4, 6, 26, 7], [4, 6, 26, 17],
+                     [6, 4, 2, 22]],
+        'tileset': [6, 4]},
+    6: {'ptr': 0x69B8, 'level_index': 6, 'backdrop': 55,
+        'entities': [[2, 6, 16, 6], [5, 6, 1, 18], [6, 4, 4, 2],
+                     [5, 6, 11, 21], [7, 4, 26, 18]],
+        'tileset': [2, 5, 6, 7]},
+    47: {'ptr': 0x7B45, 'level_index': 47, 'backdrop': 1,
+         'entities': [[4, 6, 5, 22], [8, 6, 10, 6], [3, 6, 14, 2],
+                      [8, 6, 18, 6], [4, 6, 23, 22]],
+         'tileset': [4, 7, 3]},
+    51: {'ptr': 0x68DC, 'level_index': 1, 'backdrop': 52,
+         'entities': [[5, 4, 3, 5], [5, 4, 19, 9], [5, 4, 3, 21],
+                      [5, 4, 19, 25]],
+         'tileset': [5]},
+    101: {'ptr': 0x68DC, 'level_index': 1, 'backdrop': 52,
+          'entities': [[5, 4, 3, 5], [5, 4, 19, 9], [5, 4, 3, 21],
+                       [5, 4, 19, 25]],
+          'tileset': [5]},
+}
 
 
 # --------------------------------------------------------------------- helpers
@@ -136,50 +175,156 @@ def golden_rows():
     return [[int(b, 16) for b in line.split()] for line in GOLDEN_ROWS]
 
 
+def rom_table():
+    """The committed machine-readable ROM table, keyed by round."""
+    with open(ROM_TABLE_PATH) as f:
+        data = json.load(f)
+    return {r['index']: r for r in data['rounds']}
+
+
+def table_rows(entry):
+    """Decode a table entry's hex row-strings back into 28x32 int rows."""
+    return [[int(row[c:c + 2], 16) for c in range(0, len(row), 2)]
+            for row in entry['map']]
+
+
+def ents_as_dicts(pairs):
+    return [{'type': pips, 'hi_nibble': species, 'col': col, 'row': row}
+            for (species, pips, col, row) in pairs]
+
+
+def assert_named_round(round_number):
+    """Check one named round against both the fixture and explicit goldens."""
+    want = NAMED_ROUNDS[round_number]
+    entry = rom_table()[round_number]
+    rec = record(round_number)
+
+    # fixture: pointer math, level index, backdrop, entity count/order, map
+    assert entry['ptr'] == want['ptr'], \
+        'round %d fixture ptr 0x%04X != 0x%04X' % (
+            round_number, entry['ptr'], want['ptr'])
+    assert entry['level_index'] == want['level_index'], \
+        'round %d level index %d != %d' % (
+            round_number, entry['level_index'], want['level_index'])
+    assert entry['backdrop'] == want['backdrop']
+    assert entry['entity_count'] == len(want['entities'])
+    assert entry['entities'] == want['entities'], \
+        'round %d fixture entities %s != %s' % (
+            round_number, entry['entities'], want['entities'])
+
+    # levels.json: backdrop, entity count/order/species/pips, map
+    assert rec['backdrop_color'] == want['backdrop'], \
+        'round %d backdrop %d != %d' % (
+            round_number, rec['backdrop_color'], want['backdrop'])
+    assert len(rec['entities']) == len(want['entities']), \
+        'round %d has %d entities, want %d' % (
+            round_number, len(rec['entities']), len(want['entities']))
+    assert rec['entities'] == ents_as_dicts(want['entities']), \
+        'round %d entities %s != %s' % (
+            round_number, rec['entities'], ents_as_dicts(want['entities']))
+    assert rec['rows'] == table_rows(entry), \
+        'round %d map differs from the ROM table' % round_number
+
+    # the pointer/level-index math and the tile set, straight from the ROM
+    rom = rom_or_none()
+    if rom is not None:
+        assert X.level_index(round_number) == want['level_index']
+        assert X.level_pointer(rom, round_number) == want['ptr']
+        assert X.tileset_species(rom, round_number) == want['tileset'], \
+            'round %d tile set %s != %s' % (
+                round_number, X.tileset_species(rom, round_number),
+                want['tileset'])
+
+
 # ----------------------------------------------------------------------- tests
-def test_schema():
-    """levels.json: 102 records, 28x32 maps, byte/entity domains."""
-    data = levels()
-    assert len(data) == ROUNDS_TOTAL, 'expected %d records, got %d' % (
-        ROUNDS_TOTAL, len(data))
-    indices = [r['index'] for r in data]
-    assert indices == list(range(1, ROUNDS_TOTAL + 1)), \
-        'record indices must be 1..%d in order: %s' % (ROUNDS_TOTAL, indices)
-    for rec in data:
-        assert set(rec) == {'index', 'backdrop_color', 'entities', 'rows'}, \
-            'round %d: unexpected keys %s' % (rec['index'], sorted(rec))
-        assert isinstance(rec['backdrop_color'], int), \
-            'round %d: backdrop_color is not an int' % rec['index']
-        if rec['index'] not in KNOWN_BACKDROP_DIVERGENCE:
-            assert 0 <= rec['backdrop_color'] <= 0x3F, \
-                'round %d: backdrop_color %r out of range' % (
-                    rec['index'], rec['backdrop_color'])
-        rows = rec['rows']
-        assert len(rows) == C.MAP_ROWS, 'round %d: %d rows' % (
-            rec['index'], len(rows))
-        for r, row in enumerate(rows):
-            assert len(row) == C.MAP_COLS, 'round %d row %d: %d cells' % (
-                rec['index'], r, len(row))
-            bad = set(row) - VALID_MAP_BYTES
-            assert not bad, 'round %d row %d: invalid map bytes %s' % (
-                rec['index'], r, sorted(bad))
-        # The pre-existing broken rounds (KNOWN_ENTITY_DIVERGENCE) still hold
-        # mis-parsed records, so only check their field types here; every other
-        # round must have entities that address a real map cell.
-        strict = rec['index'] not in KNOWN_ENTITY_DIVERGENCE
-        for i, ent in enumerate(rec['entities']):
-            assert set(ent) == {'type', 'hi_nibble', 'col', 'row'}, \
-                'round %d entity %d: keys %s' % (rec['index'], i, sorted(ent))
-            for key, hi in (('type', 0x0F), ('hi_nibble', 0x0F),
-                            ('col', C.MAP_COLS - 1), ('row', C.MAP_ROWS - 1)):
-                v = ent[key]
-                assert isinstance(v, int), \
-                    'round %d entity %d: %s=%r is not an int' % (
-                        rec['index'], i, key, v)
-                if strict:
-                    assert 0 <= v <= hi, \
-                        'round %d entity %d: %s=%r out of range' % (
-                            rec['index'], i, key, v)
+def test_rom_table_fixture():
+    """The committed all-101 ROM table is complete and well-formed."""
+    data = rom_table()
+    assert len(data) == ROM_ROUNDS, \
+        'ROM table has %d rounds, want %d' % (len(data), ROM_ROUNDS)
+    assert sorted(data) == list(range(1, ROM_ROUNDS + 1)), \
+        'ROM table rounds must be 1..%d' % ROM_ROUNDS
+    for n, entry in data.items():
+        assert set(entry) == {'index', 'level_index', 'ptr', 'backdrop',
+                              'entity_count', 'entities', 'map'}, \
+            'round %d: unexpected table keys %s' % (n, sorted(entry))
+        assert entry['index'] == n
+        assert entry['level_index'] == X.level_index(n), \
+            'round %d: table level_index %d != %d' % (
+                n, entry['level_index'], X.level_index(n))
+        assert len(entry['map']) == C.MAP_ROWS, \
+            'round %d: %d map rows' % (n, len(entry['map']))
+        for row in entry['map']:
+            assert len(row) == 2 * C.MAP_COLS, \
+                'round %d: map row has %d hex chars' % (n, len(row))
+        assert entry['entity_count'] == len(entry['entities']), \
+            'round %d: count %d != %d entities' % (
+                n, entry['entity_count'], len(entry['entities']))
+        for species, pips, col, row in entry['entities']:
+            assert 0 <= pips <= 6 and 0 <= species <= 8, \
+                'round %d: entity species/pips %d/%d out of range' % (
+                    n, species, pips)
+            assert 0 <= col < C.MAP_COLS and 0 <= row < C.MAP_ROWS, \
+                'round %d: entity cell (%d,%d) outside the map' % (
+                    n, col, row)
+
+
+def test_all_101_levels_match_rom_table():
+    """assets/levels.json matches the ROM table for all 101 rounds.
+
+    This is the machine-readable all-round assertion: map cell for cell, the
+    entity count, order, species and pips, and the backdrop.  The old
+    early-count parser produced 40 round-4 entities and a wrong backdrop for
+    rounds 51-100, so reverting it fails here.
+    """
+    table = rom_table()
+    data = {r['index']: r for r in levels()}
+    assert set(range(1, ROM_ROUNDS + 1)) <= set(data), \
+        'levels.json is missing ROM rounds: %s' % (
+            sorted(set(range(1, ROM_ROUNDS + 1)) - set(data)),)
+    bad = []
+    for n in range(1, ROM_ROUNDS + 1):
+        entry = table[n]
+        rec = data[n]
+        if rec['backdrop_color'] != entry['backdrop']:
+            bad.append('round %d backdrop %d != %d' % (
+                n, rec['backdrop_color'], entry['backdrop']))
+            continue
+        if len(rec['entities']) != entry['entity_count']:
+            bad.append('round %d entity count %d != %d' % (
+                n, len(rec['entities']), entry['entity_count']))
+            continue
+        if rec['entities'] != ents_as_dicts(entry['entities']):
+            bad.append('round %d entities differ from the ROM' % n)
+            continue
+        if rec['rows'] != table_rows(entry):
+            diffs = sum(1 for r in range(C.MAP_ROWS) for c in range(C.MAP_COLS)
+                        if rec['rows'][r][c] != table_rows(entry)[r][c])
+            bad.append('round %d map differs in %d cells' % (n, diffs))
+    assert not bad, 'levels.json != ROM table:\n  ' + '\n  '.join(bad[:12])
+
+
+def test_all_101_extractor_matches_rom_table():
+    """The live extractor reproduces the ROM table for all 101 rounds.
+
+    Reverting tools/extract_levels.py to the old early-count entity parser
+    makes ``extract_round`` disagree with the committed table, so this fails
+    even if assets/levels.json were left untouched.
+    """
+    rom = rom_or_none()
+    if rom is None:
+        print('    (ROM not found at %s - extractor check skipped)'
+              % X.DEFAULT_ROM)
+        return
+    table = rom_table()
+    live = {r['index']: r for r in X.rom_table(rom)['rounds']}
+    assert sorted(live) == list(range(1, ROM_ROUNDS + 1))
+    bad = []
+    for n in range(1, ROM_ROUNDS + 1):
+        if live[n] != table[n]:
+            bad.append(n)
+    assert not bad, 'extractor != committed ROM table for rounds: %s' % (
+        bad[:12],)
 
 
 def test_round4_map_golden():
@@ -213,12 +358,127 @@ def test_round4_entities_golden():
                 (e['col'], e['row']), offset)
 
 
+def test_named_round_4():
+    """Round 4: the repaired round (4 dice, pips 4/6/6/4)."""
+    assert_named_round(4)
+    ents = record(4)['entities']
+    assert len(ents) == 4, 'round 4 must have 4 dice, got %d' % len(ents)
+    assert [e['type'] for e in ents] == [4, 6, 6, 4]
+
+
+def test_named_round_6():
+    """Round 6: 5 dice incl. pips-6 records the old parser mis-counted."""
+    assert_named_round(6)
+    ents = record(6)['entities']
+    assert len(ents) == 5
+    assert sorted(e['type'] for e in ents) == [4, 4, 6, 6, 6]
+
+
+def test_named_round_47():
+    """Round 47: two species-8 records the engine remaps to 7."""
+    assert_named_round(47)
+    ents = record(47)['entities']
+    assert [e['hi_nibble'] for e in ents].count(8) == 2, \
+        'round 47 must carry two species-8 records: %s' % (
+            [e['hi_nibble'] for e in ents],)
+
+
+def test_named_round_51():
+    """Round 51: first round of the second 50-map cycle (reuses round 1)."""
+    assert_named_round(51)
+    assert record(51)['rows'] == record(1)['rows'], \
+        'round 51 must reuse round 1 map'
+    assert X.level_index(51) == 1
+
+
+def test_named_round_101():
+    """Round 101: folds to level index 1, not the 0x0F61 tile-set table."""
+    assert_named_round(101)
+    assert X.level_index(101) == 1, \
+        'round 101 must fold to level index 1, got %d' % X.level_index(101)
+    assert record(101)['rows'] == record(1)['rows'], \
+        'round 101 must reuse round 1 map (the old bug decoded 0x0F61)'
+    rom = rom_or_none()
+    if rom is not None:
+        assert X.level_pointer(rom, 101) == 0x68DC, \
+            'round 101 pointer 0x%04X != 0x68DC' % X.level_pointer(rom, 101)
+        # 0x0F61 is the tile-set table's entry 1, NOT a level pointer
+        assert X.level_pointer(rom, 101) != rom.word(0x0F61)
+
+
+def test_pip_face_tiles():
+    """DIE_FACE_TILES has exact ROM art for 1-6 pips; Die.required == pips.
+
+    Fails on the old seeded ``{5: 3, 6: 4}`` aliasing (5/6-pip dice drawn as
+    3/4-pip faces) and on any missing 5/6-pip group.
+    """
+    art = atlas.rom_data()['entity_blocks_0x529D']
+    # every pip count 1-6 has its own 3x3 block-art entry at 0x529D + 9*pips
+    for pips in range(1, 7):
+        assert pips in C.DIE_FACE_TILES, \
+            'DIE_FACE_TILES is missing pips %d' % pips
+        face = tuple(art[pips][4:6] + art[pips][7:])   # f1 f2 f3 f4
+        assert C.DIE_FACE_TILES[pips] == face, \
+            'DIE_FACE_TILES[%d] %s != ROM art %s' % (
+                pips, C.DIE_FACE_TILES[pips], face)
+    # exact ROM face groups called out in the task / evidence
+    assert C.DIE_FACE_TILES[5] == (0x8C, 0x93, 0x94, 0x8F), \
+        'pips5 face %s != 8c 93 94 8f' % (C.DIE_FACE_TILES[5],)
+    assert C.DIE_FACE_TILES[6] == (0x95, 0x96, 0x97, 0x98), \
+        'pips6 face %s != 95 96 97 98' % (C.DIE_FACE_TILES[6],)
+    # the seeded alias is gone: required/pips is 1:1 for 1-6, not 5->3/6->4
+    for pips in range(1, 7):
+        die = Die(0, pips, 1, 0, 0, 0)
+        assert die.required == pips, \
+            'Die(etype=%d).required == %d, want %d (seeded alias?)' % (
+                pips, die.required, pips)
+        assert die.pips == pips
+        assert die.face_tiles() == C.DIE_FACE_TILES[pips], \
+            'Die(etype=%d).face_tiles() %s != %s' % (
+                pips, die.face_tiles(), C.DIE_FACE_TILES[pips])
+        assert die.block_tiles()[4:6] + die.block_tiles()[7:] == \
+            list(C.DIE_FACE_TILES[pips]), \
+            'Die(etype=%d) 3x3 block face cells != %s' % (
+                pips, C.DIE_FACE_TILES[pips])
+    # explicit anti-seed guard: 5/6 must not render as 3/4
+    assert C.DIE_FACE_TILES[5] != C.DIE_FACE_TILES[3]
+    assert C.DIE_FACE_TILES[6] != C.DIE_FACE_TILES[4]
+
+
+def test_early_count_parser_rejected():
+    """The dice count lives after the 0x00 terminator, not inside the RLE.
+
+    On the ROM this pins round 4: terminator 0x69A7, count byte 0x69A8 = 4.
+    The old parser's early location 0x699C is the RLE "skip 40" opcode (0x28),
+    which would yield 40 entities - this test documents why the fixture's
+    4-entity round 4 discriminates against that parser.
+    """
+    rom = rom_or_none()
+    if rom is None:
+        print('    (ROM not found at %s - early-count check skipped)'
+              % X.DEFAULT_ROM)
+        return
+    rows, terminator, de = X.decode_map(rom, X.level_pointer(rom, 4))
+    assert terminator == 0x69A7, 'round 4 terminator 0x%04X != 0x69A7' % (
+        terminator,)
+    assert rom[terminator + 1] == 4, \
+        'round 4 count byte 0x%02X != 4' % rom[terminator + 1]
+    # the old early-count byte (12 before the terminator) is the skip-40 opcode
+    assert rom[0x699C] == 0x28, \
+        'expected the RLE skip-40 opcode at 0x699C, got 0x%02X' % rom[0x699C]
+    # the live decoder reads exactly the real count, in stream order
+    ents, count_addr = X.decode_entities(rom, X.level_pointer(rom, 4))
+    assert count_addr == 0x69A8
+    assert len(ents) == 4, 'round 4 must decode 4 entities, got %d' % len(ents)
+    assert ents == GOLDEN_ENTITIES
+
+
 def test_round4_block_art():
     """The 3x3 dice block bytes match the ROM art table (0x529D + 9*pips)."""
     rom = rom_or_none()
     art = atlas.rom_data()['entity_blocks_0x529D']
     if rom is not None:
-        for pips in (4, 6):
+        for pips in range(1, 7):
             addr = 0x529D + 9 * pips
             want = list(rom.data[addr:addr + 9])
             assert art[pips] == want, \
@@ -226,6 +486,8 @@ def test_round4_block_art():
                     pips, art[pips], addr, want)
     # the face cells of a 4-pip die (ROM 0x52C1: 90 91 92 8F)
     assert art[4][4:6] + art[4][7:] == [0x90, 0x91, 0x92, 0x8F]
+    # the face cells of a 5-pip die (ROM 0x52CA: 8C 93 94 8F)
+    assert art[5][4:6] + art[5][7:] == [0x8C, 0x93, 0x94, 0x8F]
     # the face cells of a 6-pip die (ROM 0x52D3: 95 96 97 98)
     assert art[6][4:6] + art[6][7:] == [0x95, 0x96, 0x97, 0x98]
     assert art[4][:4] == [0x07, 0x08, 0x09, 0x0A]
@@ -307,68 +569,6 @@ def test_round4_playscene():
     app.audio.muted = True
 
 
-def test_rom_cross_check():
-    """levels.json vs the ROM: maps for every round, entities for round 4."""
-    rom = rom_or_none()
-    if rom is None:
-        print('    (ROM not found at %s - ROM cross-check skipped)' % X.DEFAULT_ROM)
-        return
-    rows = X.compare(rom, levels())
-    by_index = {r['index']: r for r in rows}
-
-    map_bad = {r['index'] for r in rows
-               if r['map_diffs'] and r['index'] not in KNOWN_MAP_DIVERGENCE}
-    assert not map_bad, 'rounds whose map differs from the ROM: %s' % (
-        sorted(map_bad),)
-
-    r4 = by_index[ROUND]
-    assert r4['map_diffs'] == 0, 'round 4 map differs in %d cells' % (
-        r4['map_diffs'],)
-    assert r4['same_entities'], 'round 4 entities differ from the ROM'
-    assert r4['backdrop_ok'], 'round 4 backdrop differs from the ROM'
-
-    # the four dice, straight from the ROM stream (not from the golden copy)
-    want = X.extract_round(rom, ROUND)
-    assert want['entities'] == GOLDEN_ENTITIES
-    assert want['rows'] == golden_rows()
-    assert want['backdrop_color'] == 12
-    assert X.level_pointer(rom, ROUND) == 0x6994
-    assert X.tileset_species(rom, ROUND) == [6, 4]
-
-    # ratchet: the pre-existing broken rounds are exactly the known ones
-    bd_bad = {r['index'] for r in rows if not r['backdrop_ok']}
-    assert bd_bad <= KNOWN_BACKDROP_DIVERGENCE, \
-        'new backdrop divergences vs the ROM: %s' % (
-            sorted(bd_bad - KNOWN_BACKDROP_DIVERGENCE),)
-
-    ent_bad = {r['index'] for r in rows if not r['same_entities']}
-    assert ROUND not in ent_bad, 'round 4 must be ROM-exact'
-    new_bad = ent_bad - KNOWN_ENTITY_DIVERGENCE
-    assert not new_bad, 'rounds that regressed vs the ROM: %s' % (
-        sorted(new_bad),)
-
-
-def test_regression_other_rounds():
-    """Rounds 1/2 and representative later rounds stay ROM-exact."""
-    rom = rom_or_none()
-    if rom is None:
-        return
-    for n in (1, 2, 5, 7, 20, 49, 50):
-        want = X.extract_round(rom, n)
-        rec = record(n)
-        assert rec['rows'] == want['rows'], 'round %d map shifted' % n
-        assert rec['entities'] == want['entities'], \
-            'round %d entities shifted: %s != %s' % (
-                n, rec['entities'], want['entities'])
-        assert rec['backdrop_color'] == want['backdrop_color'], \
-            'round %d backdrop shifted' % n
-    # ROM wraparound: rounds >= 51 reuse the 50 maps (0x0E36 cp 0x33/sub 0x32)
-    for n in (54, 57, 71, 83, 96):
-        assert X.level_pointer(rom, n) == X.level_pointer(rom, n - 50)
-        assert record(n)['rows'] == record(n - 50)['rows'], \
-            'round %d must reuse round %d map' % (n, n - 50)
-
-
 def test_level_loader():
     """Level() keeps the ROM bytes: 28 rows, no expansion in ``rows``."""
     lvl = Level(ROUND)
@@ -386,13 +586,119 @@ def test_level_loader():
     assert not lvl.solid(2, 2)
 
 
+def test_rom_cross_check():
+    """levels.json vs the ROM: every round exact (map, entities, backdrop)."""
+    rom = rom_or_none()
+    if rom is None:
+        print('    (ROM not found at %s - ROM cross-check skipped)' % X.DEFAULT_ROM)
+        return
+    rows = X.compare(rom, levels())
+    map_bad = {r['index'] for r in rows if r['map_diffs']}
+    assert not map_bad, 'rounds whose map differs from the ROM: %s' % (
+        sorted(map_bad),)
+    ent_bad = {r['index'] for r in rows if not r['same_entities']}
+    assert not ent_bad, 'rounds whose entities differ from the ROM: %s' % (
+        sorted(ent_bad),)
+    bd_bad = {r['index'] for r in rows if not r['backdrop_ok']}
+    assert not bd_bad, 'rounds whose backdrop differs from the ROM: %s' % (
+        sorted(bd_bad),)
+
+    # the four dice, straight from the ROM stream (not from the golden copy)
+    want = X.extract_round(rom, ROUND)
+    assert want['entities'] == GOLDEN_ENTITIES
+    assert want['rows'] == golden_rows()
+    assert want['backdrop_color'] == 12
+    assert X.level_pointer(rom, ROUND) == 0x6994
+    assert X.tileset_species(rom, ROUND) == [6, 4]
+
+
+def test_regression_other_rounds():
+    """Rounds 1/2 and representative later rounds stay ROM-exact."""
+    rom = rom_or_none()
+    if rom is None:
+        return
+    for n in (1, 2, 5, 7, 20, 49, 50):
+        want = X.extract_round(rom, n)
+        rec = record(n)
+        assert rec['rows'] == want['rows'], 'round %d map shifted' % n
+        assert rec['entities'] == want['entities'], \
+            'round %d entities shifted: %s != %s' % (
+                n, rec['entities'], want['entities'])
+        assert rec['backdrop_color'] == want['backdrop_color'], \
+            'round %d backdrop shifted' % n
+    # ROM wraparound: rounds >= 51 reuse the 50 maps (0xC018 index + 0x0E36)
+    for n in (54, 57, 71, 83, 96):
+        assert X.level_pointer(rom, n) == X.level_pointer(rom, n - 50)
+        assert record(n)['rows'] == record(n - 50)['rows'], \
+            'round %d must reuse round %d map' % (n, n - 50)
+
+
+def test_schema():
+    """levels.json: 102 records, 28x32 maps, byte/entity domains."""
+    data = levels()
+    assert len(data) == ROUNDS_TOTAL, 'expected %d records, got %d' % (
+        ROUNDS_TOTAL, len(data))
+    indices = [r['index'] for r in data]
+    assert indices == list(range(1, ROUNDS_TOTAL + 1)), \
+        'record indices must be 1..%d in order: %s' % (ROUNDS_TOTAL, indices)
+    for rec in data:
+        assert set(rec) == {'index', 'backdrop_color', 'entities', 'rows'}, \
+            'round %d: unexpected keys %s' % (rec['index'], sorted(rec))
+        assert isinstance(rec['backdrop_color'], int), \
+            'round %d: backdrop_color is not an int' % rec['index']
+        assert 0 <= rec['backdrop_color'] <= 0x3F, \
+            'round %d: backdrop_color %r out of range' % (
+                rec['index'], rec['backdrop_color'])
+        rows = rec['rows']
+        assert len(rows) == C.MAP_ROWS, 'round %d: %d rows' % (
+            rec['index'], len(rows))
+        for r, row in enumerate(rows):
+            assert len(row) == C.MAP_COLS, 'round %d row %d: %d cells' % (
+                rec['index'], r, len(row))
+            bad = set(row) - VALID_MAP_BYTES
+            assert not bad, 'round %d row %d: invalid map bytes %s' % (
+                rec['index'], r, sorted(bad))
+        for i, ent in enumerate(rec['entities']):
+            assert set(ent) == {'type', 'hi_nibble', 'col', 'row'}, \
+                'round %d entity %d: keys %s' % (rec['index'], i, sorted(ent))
+            for key, hi in (('type', 0x0F), ('hi_nibble', 0x0F),
+                            ('col', C.MAP_COLS - 1), ('row', C.MAP_ROWS - 1)):
+                v = ent[key]
+                assert isinstance(v, int), \
+                    'round %d entity %d: %s=%r is not an int' % (
+                        rec['index'], i, key, v)
+                assert 0 <= v <= hi, \
+                    'round %d entity %d: %s=%r out of range' % (
+                        rec['index'], i, key, v)
+
+
 def main():
+    test_rom_table_fixture()
+    print('  ok ROM table: 101 rounds, well-formed maps/entities/backdrop')
+    test_all_101_levels_match_rom_table()
+    print('  ok all 101 rounds: levels.json == ROM table (map/entities/backdrop)')
+    test_all_101_extractor_matches_rom_table()
+    print('  ok all 101 rounds: live extractor == committed ROM table')
     test_schema()
     print('  ok schema: 102 records, 28x32 maps, byte/entity domains')
     test_round4_map_golden()
     print('  ok round 4 map: ROM-exact, cell for cell')
     test_round4_entities_golden()
     print('  ok round 4 dice: 4, order/species/pips/cells exact, no duplicates')
+    test_named_round_4()
+    print('  ok named round 4: ptr/backdrop/entities/tileset')
+    test_named_round_6()
+    print('  ok named round 6: 5 dice, pips 6 present')
+    test_named_round_47()
+    print('  ok named round 47: two species-8 records')
+    test_named_round_51()
+    print('  ok named round 51: level index 1, reuses round 1 map')
+    test_named_round_101()
+    print('  ok named round 101: level index 1 (not 0x0F61)')
+    test_pip_face_tiles()
+    print('  ok pip face tiles: 1-6 exact, no seeded {5:3,6:4} alias')
+    test_early_count_parser_rejected()
+    print('  ok early-count parser rejected: count byte after terminator')
     test_round4_block_art()
     print('  ok round 4 3x3 block bytes match ROM 0x529D art')
     test_round4_playscene()
@@ -400,7 +706,7 @@ def main():
     test_level_loader()
     print('  ok Level(4) loader keeps the ROM map/entities')
     test_rom_cross_check()
-    print('  ok ROM cross-check: all maps, round 4 entities, ratchet')
+    print('  ok ROM cross-check: all maps/entities/backdrops exact')
     test_regression_other_rounds()
     print('  ok regression: rounds 1/2/5/7/20/49/50 + 51+ wraparound')
     print('\nAll tests passed.')
