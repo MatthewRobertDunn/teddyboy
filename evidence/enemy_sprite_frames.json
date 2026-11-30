@@ -1,0 +1,1381 @@
+{
+ "_meta": {
+  "purpose": "Representative live-VRAM frames for the enemy species contact sheet. The enemy sprite bank is reloaded per round, so assets/sprite_patterns.json (first-seen variant per VRAM number) cannot supply ROM-accurate art for every species.",
+  "capture_tool": "tools/capture_enemy_sprite_frames.py",
+  "dump_layout": "VRAM 0x4000 | CRAM 32 | VDP regs 16 | RAM 0x2000",
+  "sprite_palette": "CRAM bytes 16..31; one byte per colour, bits 0-1 red / 2-3 green / 4-5 blue, SMS DAC levels 0/85/170/255 quantised like the emulator RGB565 framebuffer",
+  "pattern_order": "SAT slot order from sub_04BBH: object+0x0F rows of two 8x8 sprites, row-major TL,TR,BL,BR,...",
+  "transparent_index": 0,
+  "validation": "decoded block vs the emulator framebuffer crop; every opaque pixel (index != 0) must match exactly",
+  "atlas_note": "pattern_blobs[].atlas_match compares against assets/sprite_patterns.json at the same vram_tile_number; false means the atlas holds a different round's art",
+  "atlas_cross_check": {
+   "match": 5,
+   "differ": 25,
+   "absent": 0,
+   "total": 30
+  }
+ },
+ "species": {
+  "1": {
+   "species": 1,
+   "rows": 2,
+   "patterns": [
+    "0x38",
+    "0x39",
+    "0x3A",
+    "0x3B"
+   ],
+   "pattern_blobs": [
+    {
+     "pattern": "0x38",
+     "hex": "001c001c002a142a22633e4120633c43195e1967052a053f051a051f050a050f",
+     "pixels": [
+      "000aaa00",
+      "00a4a4a0",
+      "0a74447a",
+      "0a7444aa",
+      "0a877aad",
+      "00a8adad",
+      "000aadad",
+      "0000adad"
+     ],
+     "rom_offset": "0x5B7C",
+     "rom_transform": "raw",
+     "atlas_index": 48,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x39",
+     "hex": "0070007000a850a8888cf804088c788430f430cc40a840f840b040f040a040e0",
+     "pixels": [
+      "0aaa0000",
+      "a4a4a000",
+      "74447a00",
+      "a4447a00",
+      "aa778a00",
+      "ada8a000",
+      "adaa0000",
+      "ada00000"
+     ],
+     "rom_offset": "0x5B9C",
+     "rom_transform": "raw",
+     "atlas_index": 49,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x3A",
+     "hex": "051a051f051a051f051a051f050a050f050a050f010e010f0007000700030003",
+     "pixels": [
+      "000aadad",
+      "000aadad",
+      "000aadad",
+      "0000adad",
+      "0000adad",
+      "0000aaad",
+      "00000aaa",
+      "000000aa"
+     ],
+     "rom_offset": "0x5BBC",
+     "rom_transform": "raw",
+     "atlas_index": 50,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x3B",
+     "hex": "40b040f040b040f040b040f040a040e040a040e000e000e000c000c000800080",
+     "pixels": [
+      "adaa0000",
+      "adaa0000",
+      "adaa0000",
+      "ada00000",
+      "ada00000",
+      "aaa00000",
+      "aa000000",
+      "a0000000"
+     ],
+     "rom_offset": "0x5BDC",
+     "rom_transform": "raw",
+     "atlas_index": 51,
+     "atlas_match": false
+    }
+   ],
+   "dump": "/tmp/sp/g_r16/f00900.bin",
+   "dump_frame": 900,
+   "round": 16,
+   "sat_slot": 5,
+   "sat_slot_base": 20,
+   "sprite_x": 56,
+   "sprite_y": 71,
+   "cram_hex": "0f3f003c3820320f3b0b302c08033c2a0f0334383f20010f0b07000c082a3c2a",
+   "sprite_palette_rgb": [
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "crop_png": "evidence/species_frames/sp1_r16_f00900.png",
+   "validation": {
+    "crop_offset": [
+     0,
+     2
+    ],
+    "opaque_pixels": 138,
+    "opaque_mismatches": 0,
+    "panel_pixels": 256,
+    "panel_mismatches": 0
+   },
+   "state": 1,
+   "handler": "0x28BE",
+   "sprite_size_px": "16x16",
+   "set_frames": 1687
+  },
+  "2": {
+   "species": 2,
+   "rows": 2,
+   "patterns": [
+    "0x43",
+    "0x41",
+    "0x47",
+    "0x45"
+   ],
+   "pattern_blobs": [
+    {
+     "pattern": "0x43",
+     "hex": "00070007000c030c0877087f6997099e47bb07bc03ff03fc006f106f28532c7b",
+     "pixels": [
+      "00000aaa",
+      "0000aa44",
+      "0aaadaaa",
+      "a11adaa7",
+      "a1aaad77",
+      "aaaaaa77",
+      "0aa4aaaa",
+      "0adad4aa"
+     ],
+     "rom_offset": "0x589C",
+     "rom_transform": "bitrev",
+     "atlas_index": 60,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x41",
+     "hex": "0080008000e000e0c0f6c036c6b9c01987dba3188ffb8b7438d818e4d0d0d020",
+     "pixels": [
+      "a0000000",
+      "aaa00000",
+      "77aa0aa0",
+      "752aa11a",
+      "724aa177",
+      "7aaa7977",
+      "aa977800",
+      "77870000"
+     ],
+     "rom_offset": "0x587C",
+     "rom_transform": "bitrev",
+     "atlas_index": 58,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x47",
+     "hex": "2b55297e1569117e166a1279077b037c013d013e000f000f0000000000000000",
+     "pixels": [
+      "0adada97",
+      "0aada987",
+      "0aada178",
+      "0aaaa977",
+      "00aaaa87",
+      "0000aaaa",
+      "00000000",
+      "00000000"
+     ],
+     "rom_offset": "0x58DC",
+     "rom_transform": "bitrev",
+     "atlas_index": 64,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x45",
+     "hex": "c0c0c000000000800000000080808000b0b0b04076b636c80e760678000e000e",
+     "pixels": [
+      "77000000",
+      "80000000",
+      "00000000",
+      "70000000",
+      "78770000",
+      "a9778770",
+      "0aaa9770",
+      "0000aaa0"
+     ],
+     "rom_offset": "0x58BC",
+     "rom_transform": "bitrev",
+     "atlas_index": 62,
+     "atlas_match": false
+    }
+   ],
+   "dump": "/tmp/sp/g_r6/f00630.bin",
+   "dump_frame": 630,
+   "round": 6,
+   "sat_slot": 6,
+   "sat_slot_base": 26,
+   "sprite_x": 149,
+   "sprite_y": 60,
+   "cram_hex": "373f003c3820320f3b0b302c08033c2a370334383f20010f0b07000c082a3c2a",
+   "sprite_palette_rgb": [
+    [
+     248,
+     84,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "crop_png": "evidence/species_frames/sp2_r6_f00630.png",
+   "validation": {
+    "crop_offset": [
+     -2,
+     0
+    ],
+    "opaque_pixels": 158,
+    "opaque_mismatches": 0,
+    "panel_pixels": 256,
+    "panel_mismatches": 0
+   },
+   "state": 2,
+   "handler": "0x2367",
+   "sprite_size_px": "16x16",
+   "set_frames": 5879
+  },
+  "3": {
+   "species": 3,
+   "rows": 2,
+   "patterns": [
+    "0x48",
+    "0x4A",
+    "0x4C",
+    "0x4E"
+   ],
+   "pattern_blobs": [
+    {
+     "pattern": "0x48",
+     "hex": "00070007071f071818381f2033733f4037773f401f5f1f601d22043f1d3b1d26",
+     "pixels": [
+      "00000aaa",
+      "000aa777",
+      "00a77444",
+      "0a774477",
+      "0a774777",
+      "0a877777",
+      "00a99da9",
+      "00a77da7"
+     ],
+     "rom_offset": "0x58FC",
+     "rom_transform": "raw",
+     "atlas_index": 65,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x4A",
+     "hex": "00e000e0c0d8c038f0f4f00cf8faf806f8faf806f0e2e01ef01410ecf0f4f00c",
+     "pixels": [
+      "aaa00000",
+      "778aa000",
+      "77778a00",
+      "777778a0",
+      "777778a0",
+      "777988a0",
+      "99978a00",
+      "77778a00"
+     ],
+     "rom_offset": "0x591C",
+     "rom_transform": "raw",
+     "atlas_index": 67,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x4C",
+     "hex": "1f3f1f201f3f1f201e5e1e613e7e3e413f7f3f401f5f1f600f2f0f30001f001f",
+     "pixels": [
+      "00a77777",
+      "00a77777",
+      "0a877778",
+      "0a777778",
+      "0a777777",
+      "0a877777",
+      "00a87777",
+      "000aaaaa"
+     ],
+     "rom_offset": "0x593C",
+     "rom_transform": "raw",
+     "atlas_index": 70,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x4E",
+     "hex": "b0b4b04c1014708c3022e01efcdedc227c3e3cc2f8faf806f0f4f00c00f800f8",
+     "pixels": [
+      "78778a00",
+      "84478a00",
+      "447988a0",
+      "779777a0",
+      "897777a0",
+      "777778a0",
+      "77778a00",
+      "aaaaa000"
+     ],
+     "rom_offset": "0x595C",
+     "rom_transform": "raw",
+     "atlas_index": 72,
+     "atlas_match": false
+    }
+   ],
+   "dump": "/tmp/sp/g_r11/f00780.bin",
+   "dump_frame": 780,
+   "round": 11,
+   "sat_slot": 8,
+   "sat_slot_base": 39,
+   "sprite_x": 224,
+   "sprite_y": 89,
+   "cram_hex": "303f003c3820320f3b0b302c08033c2a300334383f20010f0b07000c082a3c2a",
+   "sprite_palette_rgb": [
+    [
+     0,
+     0,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "crop_png": "evidence/species_frames/sp3_r11_f00780.png",
+   "validation": {
+    "crop_offset": [
+     0,
+     3
+    ],
+    "opaque_pixels": 196,
+    "opaque_mismatches": 0,
+    "panel_pixels": 256,
+    "panel_mismatches": 0
+   },
+   "state": 3,
+   "handler": "0x2198",
+   "sprite_size_px": "16x16",
+   "set_frames": 1756
+  },
+  "4": {
+   "species": 4,
+   "rows": 2,
+   "patterns": [
+    "0x3B",
+    "0x39",
+    "0x3F",
+    "0x3D"
+   ],
+   "pattern_blobs": [
+    {
+     "pattern": "0x3B",
+     "hex": "0000000000000000000000000001000101070007070f000f04140b1c11310e39",
+     "pixels": [
+      "00000000",
+      "00000000",
+      "00000000",
+      "0000000a",
+      "00000aab",
+      "0000abbb",
+      "000acb44",
+      "00abc44b"
+     ],
+     "rom_offset": "0x627C",
+     "rom_transform": "bitrev",
+     "atlas_index": 51,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x39",
+     "hex": "00000000000000000078007878fc00fc4c4eb0ce0406f8860416e8960607f887",
+     "pixels": [
+      "00000000",
+      "00000000",
+      "0aaaa000",
+      "abbbba00",
+      "cb44bba0",
+      "c4444ba0",
+      "c44a4ba0",
+      "c4444bba"
+     ],
+     "rom_offset": "0x625C",
+     "rom_transform": "bitrev",
+     "atlas_index": 49,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x3F",
+     "hex": "3777087f27a758ef37b748ff37b748ff37b748ff37b748ff078778ff0066197f",
+     "pixels": [
+      "0abbcbbb",
+      "acb4cbbb",
+      "acbbcbbb",
+      "acbbcbbb",
+      "acbbcbbb",
+      "acbbcbbb",
+      "accccbbb",
+      "0aaccaac"
+     ],
+     "rom_offset": "0x62BC",
+     "rom_transform": "bitrev",
+     "atlas_index": 56,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x3D",
+     "hex": "4e49b0cf7c7180ff786180ff786180ff786180ff7c6180ff7c7280fe004cb0fc",
+     "pixels": [
+      "cb44b99a",
+      "cbbb998a",
+      "cbb9988a",
+      "cbb9988a",
+      "cbb9988a",
+      "cbb9998a",
+      "cbbb99a0",
+      "caccaa00"
+     ],
+     "rom_offset": "0x629C",
+     "rom_transform": "bitrev",
+     "atlas_index": 53,
+     "atlas_match": false
+    }
+   ],
+   "dump": "/tmp/sp/g_r46/f00690.bin",
+   "dump_frame": 690,
+   "round": 46,
+   "sat_slot": 4,
+   "sat_slot_base": 14,
+   "sprite_x": 108,
+   "sprite_y": 22,
+   "cram_hex": "073f003c3820320f3b0b302c08033c2a070334383f20010f0b07000c082a3c2a",
+   "sprite_palette_rgb": [
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "crop_png": "evidence/species_frames/sp4_r46_f00690.png",
+   "validation": {
+    "crop_offset": [
+     -1,
+     1
+    ],
+    "opaque_pixels": 181,
+    "opaque_mismatches": 0,
+    "panel_pixels": 256,
+    "panel_mismatches": 1
+   },
+   "state": 4,
+   "handler": "0x25A2",
+   "sprite_size_px": "16x16",
+   "set_frames": 1374
+  },
+  "5": {
+   "species": 5,
+   "rows": 3,
+   "patterns": [
+    "0x3B",
+    "0x39",
+    "0x3F",
+    "0x3D",
+    "0x43",
+    "0x41"
+   ],
+   "pattern_blobs": [
+    {
+     "pattern": "0x3B",
+     "hex": "0000000000030003000f000c001f0010003f0020013e0020013e0020013e0020",
+     "pixels": [
+      "00000000",
+      "000000aa",
+      "0000aa22",
+      "000a2222",
+      "00a22222",
+      "00a22221",
+      "00a22221",
+      "00a22221"
+     ],
+     "rom_offset": "0x677C",
+     "rom_transform": "bitrev",
+     "atlas_index": 51,
+     "atlas_match": true
+    },
+    {
+     "pattern": "0x39",
+     "hex": "0000000000e000e000f0001000f80008e03c0004201c10d4100c08ec080430c4",
+     "pixels": [
+      "00000000",
+      "aaa00000",
+      "222a0000",
+      "2222a000",
+      "11322a00",
+      "881e2a00",
+      "8881ea00",
+      "88441a00"
+     ],
+     "rom_offset": "0x675C",
+     "rom_transform": "bitrev",
+     "atlas_index": 49,
+     "atlas_match": true
+    },
+    {
+     "pattern": "0x3F",
+     "hex": "003f0020003f0020001f0010000f000c00070004000f0008000f0008000c000b",
+     "pixels": [
+      "00a22222",
+      "00a22222",
+      "000a2222",
+      "0000aa22",
+      "00000a22",
+      "0000a222",
+      "0000a222",
+      "0000a288"
+     ],
+     "rom_offset": "0x67BC",
+     "rom_transform": "bitrev",
+     "atlas_index": 56,
+     "atlas_match": true
+    },
+    {
+     "pattern": "0x3D",
+     "hex": "88142054708c080c00fc080c10f8000800f080f000e080a000f04050007020b0",
+     "pixels": [
+      "184a1a00",
+      "2111ea00",
+      "2222ea00",
+      "2223a000",
+      "eaaa0000",
+      "e2a00000",
+      "2e2a0000",
+      "82ea0000"
+     ],
+     "rom_offset": "0x679C",
+     "rom_transform": "bitrev",
+     "atlas_index": 53,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x43",
+     "hex": "000c000b020c000b010600050007000402040007020400070204000700070007",
+     "pixels": [
+      "0000a288",
+      "0000a298",
+      "00000a29",
+      "00000a22",
+      "00000a98",
+      "00000a98",
+      "00000a98",
+      "00000aaa"
+     ],
+     "rom_offset": "0x67FC",
+     "rom_transform": "bitrev",
+     "atlas_index": 60,
+     "atlas_match": true
+    },
+    {
+     "pattern": "0x41",
+     "hex": "003000d0003000d0806000a000c00040402000e0402000e0201000f000f000f0",
+     "pixels": [
+      "882a0000",
+      "882a0000",
+      "92a00000",
+      "2a000000",
+      "89a00000",
+      "89a00000",
+      "889a0000",
+      "aaaa0000"
+     ],
+     "rom_offset": "0x67DC",
+     "rom_transform": "bitrev",
+     "atlas_index": 58,
+     "atlas_match": true
+    }
+   ],
+   "dump": "/tmp/sp/g_r27/f00510.bin",
+   "dump_frame": 510,
+   "round": 27,
+   "sat_slot": 4,
+   "sat_slot_base": 14,
+   "sprite_x": 17,
+   "sprite_y": 130,
+   "cram_hex": "383f003c3820320f3b0b302c08033c2a380334383f20010f0b07000c082a3c2a",
+   "sprite_palette_rgb": [
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "crop_png": "evidence/species_frames/sp5_r27_f00510.png",
+   "validation": {
+    "crop_offset": [
+     -1,
+     -4
+    ],
+    "opaque_pixels": 198,
+    "opaque_mismatches": 0,
+    "panel_pixels": 384,
+    "panel_mismatches": 0
+   },
+   "state": 5,
+   "handler": "0x2020",
+   "sprite_size_px": "16x24",
+   "set_frames": 8376
+  },
+  "6": {
+   "species": 6,
+   "rows": 2,
+   "patterns": [
+    "0x38",
+    "0x3A",
+    "0x3C",
+    "0x3E"
+   ],
+   "pattern_blobs": [
+    {
+     "pattern": "0x38",
+     "hex": "0000000000070007070800080110001e003c003f00201c2300401c6300900cf3",
+     "pixels": [
+      "00000000",
+      "00000aaa",
+      "0000a111",
+      "000a8881",
+      "00aaaa88",
+      "00a44488",
+      "0a844488",
+      "a88a4488"
+     ],
+     "rom_offset": "0x577C",
+     "rom_transform": "raw",
+     "atlas_index": 48,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x3A",
+     "hex": "000000000080008080600060e0100010700c008c3c0e00c23a1f04c5321f0ccd",
+     "pixels": [
+      "00000000",
+      "a0000000",
+      "1aa00000",
+      "111a0000",
+      "8111aa00",
+      "881133a0",
+      "88133e3a",
+      "8813ee3a"
+     ],
+     "rom_offset": "0x579C",
+     "rom_transform": "raw",
+     "atlas_index": 50,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x3C",
+     "hex": "00e000ff00f200ff009c00ff7f8000807f8000803f5b1b401f3b1b20001f001f",
+     "pixels": [
+      "aaa88888",
+      "aaaa88a8",
+      "a88aaa88",
+      "a1111111",
+      "a1111111",
+      "0a177177",
+      "00a77177",
+      "000aaaaa"
+     ],
+     "rom_offset": "0x57BC",
+     "rom_transform": "raw",
+     "atlas_index": 52,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x3E",
+     "hex": "321f0ccd7c0e0082fc020002f8040004f8040004f0080008c0b0803000c000c0",
+     "pixels": [
+      "8813ee3a",
+      "811133a0",
+      "111111a0",
+      "11111a00",
+      "11111a00",
+      "1111a000",
+      "71aa0000",
+      "aa000000"
+     ],
+     "rom_offset": "0x57DC",
+     "rom_transform": "raw",
+     "atlas_index": 55,
+     "atlas_match": false
+    }
+   ],
+   "dump": "/tmp/sp/g_r2/f00690.bin",
+   "dump_frame": 690,
+   "round": 2,
+   "sat_slot": 7,
+   "sat_slot_base": 32,
+   "sprite_x": 229,
+   "sprite_y": 72,
+   "cram_hex": "383f003c3820320f3b0b302c08033c2a380334383f20010f0b07000c082a3c2a",
+   "sprite_palette_rgb": [
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "crop_png": "evidence/species_frames/sp6_r2_f00690.png",
+   "validation": {
+    "crop_offset": [
+     1,
+     -3
+    ],
+    "opaque_pixels": 179,
+    "opaque_mismatches": 0,
+    "panel_pixels": 256,
+    "panel_mismatches": 0
+   },
+   "state": 6,
+   "handler": "0x2285",
+   "sprite_size_px": "16x16",
+   "set_frames": 18483
+  },
+  "7": {
+   "species": 7,
+   "rows": 2,
+   "patterns": [
+    "0x43",
+    "0x41",
+    "0x47",
+    "0x45"
+   ],
+   "pattern_blobs": [
+    {
+     "pattern": "0x43",
+     "hex": "000100010003010201060204030c0408030d0508071b0b10071b0b10021f0f10",
+     "pixels": [
+      "0000000a",
+      "000000a6",
+      "00000a61",
+      "0000a611",
+      "0000a617",
+      "000a6177",
+      "000a6177",
+      "000a6676"
+     ],
+     "rom_offset": "0x66FC",
+     "rom_transform": "bitrev",
+     "atlas_index": 60,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x41",
+     "hex": "00cc00ccc0320c32e0011e01e0051a05f2010c01fc828002f8cecc02e8dcd804",
+     "pixels": [
+      "aa00aa00",
+      "11aa44a0",
+      "1114444a",
+      "11144a4a",
+      "1111441a",
+      "711111a0",
+      "771176a0",
+      "77167a00"
+     ],
+     "rom_offset": "0x66DC",
+     "rom_transform": "bitrev",
+     "atlas_index": 58,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x47",
+     "hex": "060f0609040d040b040e040a0c1e0c12081c0814183c18241058106800700070",
+     "pixels": [
+      "0000a77a",
+      "0000a78a",
+      "0000a7a0",
+      "000a77a0",
+      "000a7a00",
+      "00a77a00",
+      "0a87a000",
+      "0aaa0000"
+     ],
+     "rom_offset": "0x673C",
+     "rom_transform": "bitrev",
+     "atlas_index": 64,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x45",
+     "hex": "08fc08f410381028003000300000000000000000000000000000000000000000",
+     "pixels": [
+      "aaaa7a00",
+      "00a7a000",
+      "00aa0000",
+      "00000000",
+      "00000000",
+      "00000000",
+      "00000000",
+      "00000000"
+     ],
+     "rom_offset": "0x671C",
+     "rom_transform": "bitrev",
+     "atlas_index": 62,
+     "atlas_match": false
+    }
+   ],
+   "dump": "/tmp/sp/g_r11/f00540.bin",
+   "dump_frame": 540,
+   "round": 11,
+   "sat_slot": 4,
+   "sat_slot_base": 14,
+   "sprite_x": 9,
+   "sprite_y": 32,
+   "cram_hex": "303f003c3820320f3b0b302c08033c2a300334383f20010f0b07000c082a3c2a",
+   "sprite_palette_rgb": [
+    [
+     0,
+     0,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "crop_png": "evidence/species_frames/sp7_r11_f00540.png",
+   "validation": {
+    "crop_offset": [
+     -1,
+     -3
+    ],
+    "opaque_pixels": 124,
+    "opaque_mismatches": 0,
+    "panel_pixels": 256,
+    "panel_mismatches": 0
+   },
+   "state": 7,
+   "handler": "0x2424",
+   "sprite_size_px": "16x16",
+   "set_frames": 8116
+  }
+ }
+}
