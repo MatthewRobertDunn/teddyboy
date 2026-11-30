@@ -65,12 +65,14 @@ def main():
         'trace.json', 'out/trace.json', 'verification/compare_summary.json',
         'verification/trace.json', 'jump_trace.csv', 'teddyboy_final.zip',
         'capture_000.png', '.DS_Store', 'decode.wav',
+        'assets/sprites/player_27_28_29_30_31_32.png',
     ]
     bad_keep = [r for r in keep if not pkg.should_include(r)]
     bad_drop = [r for r in drop if pkg.should_include(r)]
     check(not bad_keep, 'include rules keep source/assets/docs (%d paths)'
           % len(keep), 'include rules rejected %s' % bad_keep)
-    check(not bad_drop, 'exclude rules drop .git/caches/traces/zips (%d paths)'
+    check(not bad_drop, 'exclude rules drop .git/caches/traces/zips/dead '
+          'assets (%d paths)'
           % len(drop), 'exclude rules let through %s' % bad_drop)
     check(not pkg.should_include('teddyboy_final.zip',
                                  output_rel='teddyboy_final.zip'),
