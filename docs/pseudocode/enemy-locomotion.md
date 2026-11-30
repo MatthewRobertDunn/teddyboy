@@ -1028,10 +1028,13 @@ Frame-by-frame consequence (all `[STATIC]`, motion confirmed on
 
 ## Appendix C — open questions
 
-* Origin of the 27-byte walker sprite script at RAM 0xD328 (not in `rom.bin`, no direct
-  code reference). It is almost certainly produced by the per-round art loader 0x1572
-  (see §13.1 and `enemy-spawn-species.md` §13.3), but the 0x15D4 descriptor packing that
-  would prove it is undecoded — `[UNKNOWN]`.
+* ~~Origin of the 27-byte walker sprite script at RAM 0xD328~~ **RESOLVED**: it is
+  produced by the per-round art loader `0x1572` (descriptor 4, species 5). The
+  `0x15D4` descriptor packing is now decoded — `[3:5]` is the RAM destination,
+  `[5]` the RLE length, `[6:8]` the RLE source — and the `0x15B9` expander writes
+  it (see `enemy-spawn-species.md` §13.3). `tools/extract_enemy_banks.py` decodes
+  it and `tools/test_enemy_banks.py` validates it against native RAM dumps for all
+  50 rounds. `[STATIC]`
 * Exact consequence of `0xC016 = 5` written by `sub_066bh` (0x068D) — the
   state byte's bit 7 is cleared inside state 3; effect not traced. `[UNKNOWN]`
 * Species distribution per round (entity record byte +2) for rounds 2..101 —

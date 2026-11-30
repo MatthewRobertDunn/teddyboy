@@ -759,23 +759,32 @@ The loaded data is 4-plane planar (4 bytes per 8 pixels); the loaders at
 the VRAM image** `[STATIC]` (verified: no VRAM block of the captured frame is a
 verbatim ROM substring).
 
-### 13.3 Per-round art selector — `0x1572` `[PARTIAL]`
+### 13.3 Per-round art selector — `0x1572` `[STATIC]`
 
 ```python
 def load_round_art():                       # 0x1572
-    mem[0xC054] = a                         # pattern/colour offset for the RLE expander
-    vram_addr(0x0700)                       # 0x1577  set once
+    mem[0xC054] = 0x38                       # running delta for the 0x15B9 expander
+    vram_addr(0x0700)                       # 0x1577  set once, auto-increments
     p = word(0x0F5F + mem[0xC052])          # 0x0C052 = 2*round
-    count = ROM[p]; if count == 0: return
-    if count == 1: vram_write(0x0700, ROM[0x5B7C], 0x400)   # 0x158C base set
-    entry = 0x15D4 + 8*(count - 1)          # 0x1596  index = count-1
-    ... descriptor-driven block copy + 0x15B9 run-length expander ...
+    while True:
+        count = ROM[p]; p += 1
+        if count == 0: return
+        if count == 1:                       # 0x158C  base set (32 raw patterns)
+            vram_write(ROM[0x5B7C], 0x400)   # advances the VDP address by 0x400
+            idx = 0
+        else:
+            idx = count - 1
+        d = 0x15D4 + 8*idx                   # 8-byte descriptor
+        src = word(d+0); n = d[2]            # VRAM part: n x (raw + bitrev) chunks
+        dest = word(d+3); rle_len = d[5]; s = word(d+6)   # RAM script part
+        ... 0x15B9 run-length expander writes the sprite script to RAM[dest] ...
 ```
 
 The per-round pointer table is `0x0F5F + 2·round` (= `0x0F61` for round 1) and
 its entries all point into the level-data area (`0x690A`, `0x6DD7`, `0x6DA4`, …);
-only the **count byte** at the target is consumed, and it selects one 8-byte
-descriptor from `0x15D4`. Observed descriptor bytes:
+the byte stream at the target is the **list of species present in the round**
+(count 1 → descriptor 0 → species 1, …, count 7 → descriptor 6 → species 7).
+Descriptor bytes:
 
 ```
 idx 0: 7C 5F 17 00 D2 18 58 16      idx 4: 5C 67 0C 28 D3 18 3E 17
@@ -784,21 +793,24 @@ idx 2: FC 58 14 EA D2 28 2C 16      idx 6: 5C 66 08 15 D3 10 2A 17
 idx 3: 5C 62 20 66 D2 40 C1 16
 ```
 
-The first word of each entry is a ROM source in the art region `0x5700–0x6800`
-(e.g. `0x5F7C`, `0x57FC`, `0x58FC`, `0x625C`, `0x675C`), the third byte is a row
-count (0x17, 0x08, 0x14, 0x20, 0x0C, 0x04, 0x08). The remaining four bytes hold a
-destination and a second length/flag pair whose exact packing is **not yet
-resolved** `[UNKNOWN]` — the render module should finish it. What *is* proven:
-this is the only per-round art selection, it starts by pointing the VDP at `0x0700`
-(`0x1577`), and the expander at `0x15B9` writes with a plain `ld (de),a` and adds `0xC054`
-(a per-round offset) to pattern bytes — so at least part of this loader writes **RAM**, not
-VRAM. That matches the fact that every hatched monster's sprite-script pointer is a RAM
-address (`0xD200` species 1, `0xD2D7` species 2, `0xD2EA` species 3, `0xD266` species 4,
-`0xD328` species 5, `0xD2CC` species 6, `0xD315` species 7, plus `0xD200` for the
-0x12/0x14 helpers), and it is the most likely origin of the 27-byte walker script that
-`enemy-locomotion.md` Appendix C lists as `[UNKNOWN]`. The byte at +4/+5 of each descriptor
-(`00 D2`, `D2 18`, `D2 28`, `D3 18`, …) is the obvious candidate for that RAM destination;
-confirming it is the open item.
+Descriptor layout `[STATIC]`: `[0:2]` = VRAM source in `0x5700–0x6800`,
+`[2]` = chunk count `n` (each chunk = 0x20 raw at `0x38+2k` + 0x20 bit-reversed
+at `0x39+2k`), `[3:5]` = **RAM sprite-script destination** (species 1 →
+`0xD200`, 2 → `0xD2D7`, 3 → `0xD2EA`, 4 → `0xD266`, 5 → `0xD328`, 6 → `0xD2CC`,
+7 → `0xD315`), `[5]` = RLE length, `[6:8]` = RLE source.  The `0x15B9` expander
+copies 3 raw header bytes then `len` delta bytes (`ROM[s] + C054`) per segment,
+a 0 terminator starting a new segment and any other terminator adding to
+`C054`.  Because `C054` accumulates across descriptors, the *same* ROM script
+source expands to different VRAM pattern numbers per round (species 1 walks on
+`0x63..` in round 16 but `0x73..` in round 35; species 6 uses `0x38..` in
+round 2 but `0x98..` in round 24).  The `count == 1` base set is why the
+descriptor chunks after it land 0x20 patterns higher.
+
+`tools/extract_enemy_banks.py` implements this decode and
+`tools/test_enemy_banks.py` validates the VRAM patterns **and** the RAM scripts
+byte-exactly against the native Gearsystem dumps for all 50 rounds.  This also
+resolves `enemy-locomotion.md` Appendix C: the walker script at RAM `0xD328` is
+loaded here, not from a static ROM copy.
 
 ### 13.4 Palette
 
