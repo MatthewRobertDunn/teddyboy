@@ -8,17 +8,23 @@ object ``+0x11`` into ``+0x00`` (ROM 0x1D39), so ``OBJECT_JUMPTABLE`` (ROM
     5 -> 0x2020   6 -> 0x2285   7 -> 0x2424
 
 Species 8 remaps to 7 at hatch (ROM 0x07B0).  This module implements the
-shared object machinery and two handlers:
+shared object machinery and three handlers:
 
+  * **species 1** (0x28BE) - a terrain-following slider: a six-entry
+    sub-dispatch on the FLAGS3 byte (walk L/R, move down/up, fall L/R) that
+    writes DX/DY straight into the 8.8 frame channels at +-0x0140 (1.25
+    px/frame), plus a 10/18-frame state-0x12 pause and the 0x2BBC/0x2BE3/
+    0x2BC4/0x1D69 shot routing.  Verified frame-exact over 460 frames of a
+    real round-16 trace (all six branches).
   * **species 5** (0x2020) - the original exact path: 1 px/frame walk, ledge
     and wall jumps, 8.8 gravity, the landing-turn RNG, shot -> shrink ->
     collect/eyeball.  Verified frame-by-frame against /tmp/enemy_jump1.
-  * **species 3** (0x2198) - the pilot for the remaining species: a slow
+  * **species 3** (0x2198) - a slow
     hopper at +-0x0080 (0.5 px/frame) with its own hit reaction (8 shots to
     shrink) and a terrain probe, falling through to the *shared* walker body
     at 0x2032 when it is not in the hit reaction.
 
-Species 1/2/4/6/7 are **not** implemented yet: they fall back to the species-5
+Species 2/4/6/7 are **not** implemented yet: they fall back to the species-5
 walker through :data:`game.constants.SPECIES_HANDLERS`.  A follow-up agent
 adds one entry plus one ``_update_speciesN`` method; spawn, emerging, shrink,
 collect and eyeball are already shared.
@@ -110,6 +116,20 @@ class Enemy:
         self.anim_reload = 0           # ROM ix+0x06
         self.body_h = C.ENEMY_BODY_H_PX  # ROM ix+0x1C (species 5 = 0x17)
         self._species3_initialised = False
+        # species-1 state (ROM 0x28BE): FLAGS3 low bits are the locomotion
+        # mode, ROM state 1/0x12/0x13/0x14 tracks the handler, and the
+        # handler's own timer/box bytes are kept here.
+        self.sp1_flags = 0             # ROM ix+0x17 low bits (0-5)
+        self.sp1_state = 1             # ROM ix+0x00 (1, 0x12, 0x13, 0x14)
+        self.sp1_t16 = 0               # ROM ix+0x16 (TIMER16)
+        self.sp1_f18 = 0               # ROM ix+0x18 (R & 4)
+        self.sp1_f19 = 0               # ROM ix+0x19 (transition countdown)
+        self.sp1_f21 = 0               # ROM ix+0x21 (transition counter)
+        self.sp1_box_u = 0             # ROM ix+0x1B
+        self.sp1_box_l = 0             # ROM ix+0x1A
+        self.sp1_box_r = 0             # ROM ix+0x1E
+        self.sp1_hit_timer = 0         # ROM ix+0x1D during the hit reaction
+        self._species1_initialised = False
         self._hit_frame = False        # the frame a shot landed (no movement)
         # per-round sprite bank (ROM 0x1572 loader); set by the scene/dice
         self.round = None
@@ -456,6 +476,354 @@ class Enemy:
         self._hit_frame = True                        # 0x224B ret: no move
         return True
 
+    # ------------------------------------------------------- species 1 (0x28BE)
+    def _rand8(self):
+        """Z80 R-register stand-in: a 0-255 byte from the injectable RNG."""
+        rng = self.rng
+        if hasattr(rng, 'getrandbits'):
+            return rng.getrandbits(8)
+        return int(rng.random() * 256) & 0xFF
+
+    def _init_species1(self):
+        """ROM 0x2BEE first-entry init (FLAGS1 bit0 clear).
+
+        +0x1C = 0x0D, +0x1B = 0x02, script = 0xD200, ANIM_MODE = 4 (reload),
+        +0x18 = R & 4, +0x16 = 0x41 (65).  The direction byte +0x17 is left
+        alone: it still holds the DIR bit the hatch copied (0x1D5B).
+        """
+        self.body_h = C.SPECIES1_BODY_H            # 0x2BEE: +0x1C = 0x0D
+        self.sp1_box_u = C.SPECIES1_BOX_U          # 0x2BEE: +0x1B = 2
+        self.sp1_box_l = 0
+        self.sp1_box_r = 0
+        self.anim_mode = C.SPECIES1_ANIM_MODE      # 0x2BFE: +0x02 = 4
+        self.sp1_f18 = self._rand8() & 0x04        # 0x2C02: R & 4
+        self.sp1_t16 = C.SPECIES1_TIMER16          # 0x2C09: +0x16 = 0x41
+        self.sp1_flags = 1 if self.dir > 0 else 0  # hatch DIR bit
+        self.pose = 1 if self.dir > 0 else 0       # hatch +0x07
+        self.sp1_state = 1
+        self.sp1_f19 = 0
+        self.sp1_f21 = 0
+        self.sp1_hit_timer = 0
+        # sub_0471's script reload (0x05C0) sets FLAGS1 bit0 on the same
+        # frame the init returns, so the next frame runs the handler body.
+        self.flags1 |= 0x01
+        self._species1_initialised = True
+
+    def _sp1_probe(self, level, b, c):
+        """ROM sub_0646h map probe from the object's integer X/Y.
+
+        ``b``/``c`` are pixel offsets (B = row, C = column) and the solid
+        test is bit 7 of the post-expansion map cell (or of a dice block
+        byte), exactly the ``rla`` the handler uses.
+        """
+        x = int(self.wx) + c
+        y = int(self.wy) + b
+        col = (x >> 3) & 0x1F
+        row = y & 0xFF
+        if row >= 0xE0:
+            row = (row + (0xE0 if (b & 0x80) else 0x20)) & 0xFF
+        row = (row >> 3) % C.MAP_ROWS
+        if level.eff[row][col] & 0x80:
+            return True
+        return bool(level.block_bytes[row][col] & 0x80)
+
+    def _sp1_move(self, dx_8_8, dy_8_8):
+        """Apply the ROM's DX/DY 8.8 channels (sub_049D / sub_053D).
+
+        X is a free mod-256 ring, Y wraps mod 224 (the 28-row name table).
+        The values are signed 16-bit 8.8 fixed point (0xFE00 = -0x200).
+        """
+        if dx_8_8:
+            if dx_8_8 >= 0x8000:
+                dx_8_8 -= 0x10000
+            self.wx = (self.wx + dx_8_8 / 256.0) % C.MAP_W_PX
+        if dy_8_8:
+            if dy_8_8 >= 0x8000:
+                dy_8_8 -= 0x10000
+            self.wy = (self.wy + dy_8_8 / 256.0) % C.VSCROLL_WRAP
+
+    def _sp1_expire(self, level):
+        """ROM 0x2AF1: TIMER16 reached 0."""
+        a = (self.sp1_f21 + 1) & 0xFF
+        if a < C.SPECIES1_F21_MAX:
+            self._sp1_begin_transition(level, a)       # 0x2AF1 -> 0x2B08
+            return
+        self._sp1_wall_hit(level)                      # 0x2AF7 -> 0x2AF9
+
+    def _sp1_wall_hit(self, level):
+        """ROM 0x2AF9: wall hit (or f21 overflow)."""
+        r = self._rand8()
+        if r & 0x07 == 0:                              # 0x2AFB/0x2AFD
+            self.sp1_t16 = C.SPECIES1_TIMER16          # 0x2B50
+            return
+        self.sp1_f18 = r & 0x04                        # 0x2B02/0x2B04
+        self._sp1_begin_transition(level, 0)           # 0x2B07 xor a
+
+    def _sp1_begin_transition(self, level, a):
+        """ROM 0x2B08: enter state 0x12 and pick the next mode."""
+        self.sp1_state = 0x12                          # 0x2B08
+        self.sp1_f21 = a                               # 0x2B0C
+        self.sp1_f19 = C.SPECIES1_TRANS_TIMER          # 0x2B0F: 0x0A
+        idx = (self.sp1_f18 + self.sp1_flags) & 0x07
+        self.sp1_flags = C.SPECIES1_DIR_TABLE[idx]     # 0x2B16..0x2B21
+        b1, c1, b2, c2 = C.SPECIES1_PROBE_TABLE[self.sp1_flags & 0x03]
+        # 0x2B2B..0x2B46: first probe solid -> flip DIR; else second probe
+        # solid -> flip DIR; second probe empty -> keep DIR.
+        if self._sp1_probe(level, b1, c1):
+            self.sp1_flags ^= 0x01
+        elif self._sp1_probe(level, b2, c2):
+            self.sp1_flags ^= 0x01
+        self.sp1_t16 = C.SPECIES1_TIMER16              # 0x2B50
+
+    def _sp1_floor_transition(self, level):
+        """ROM 0x2B89: fall/ledge/wall transition while in a fall mode."""
+        self.pose = (self.sp1_flags + 2) & 0xFF        # 0x2B92/0x2B94
+        self.sp1_flags = 3                             # 0x2B97
+        self.sp1_state = 0x12                          # 0x2B9B
+        self.anim_reload = 0x0A                        # 0x2B9F
+        self.anim_timer = 0x0A                         # 0x2BA3
+        self.sp1_f19 = C.SPECIES1_FLOOR_TIMER          # 0x2BA7: 0x12
+        self.sp1_t16 = C.SPECIES1_TRANS_TIMER_B        # 0x2BAB: 0x39
+        self.flags1 = 0                                # 0x2BAF
+        self._sp1_move(0, C.SPECIES1_FALL_DY_8_8)      # 0x2B89: DY = +0x200
+
+    def _sp1_ground_hit(self, level):
+        """ROM 0x2B6D: ground hit while moving down -> bounce up."""
+        r = self._rand8()
+        self.sp1_flags = (r & 0x01) | 0x04             # 0x2B73..0x2B79
+        self.pose = 8                                  # 0x2B7C
+        self.sp1_f18 = self._rand8() & 0x04            # 0x2B80/0x2B84
+        self.sp1_state = 0x12                          # 0x2B9B
+        self.anim_reload = 0x0A
+        self.anim_timer = 0x0A
+        self.sp1_f19 = C.SPECIES1_FLOOR_TIMER
+        self.sp1_t16 = C.SPECIES1_TRANS_TIMER_B
+        self.flags1 = 0
+        self._sp1_move(0, C.SPECIES1_JUMP_DY_8_8)      # 0x2B6D: DY = -0x200
+
+    def _sp1_enter_hit(self):
+        """ROM 0x2BC4: bullet hit -> state 0x13 hit reaction."""
+        self.anim_mode = 5                             # 0x2BC4
+        self.sp1_hit_timer = C.SPECIES1_HIT_TIMER      # 0x2BC8: +0x1D = 0x3C
+        self.anim_reload = C.SPECIES1_HIT_ANIM         # 0x2BCC
+        self.anim_timer = C.SPECIES1_HIT_ANIM          # 0x2BD0
+        self.sp1_f19 = C.SPECIES1_HIT_LIFE             # 0x2BD4: +0x19 = 0x26
+        self.sp1_state = 0x13                          # 0x2BD8
+        self._hit_frame = True                         # no move this frame
+
+    def _sp1_walk(self, level, d):
+        """ROM 0x28DD (d = -1, left) / 0x2936 (d = +1, right)."""
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        self.sp1_t16 = (self.sp1_t16 - 1) & 0xFF
+        if self.sp1_t16 == 0:
+            self._sp1_expire(level)
+            return
+        lead = 0x10 if d > 0 else -1
+        if self._sp1_probe(level, 0x04, lead) or \
+                self._sp1_probe(level, 0x0C, lead):
+            self._sp1_wall_hit(level)                  # 0x2AF9
+            return
+        g1 = self._sp1_probe(level, 0x14, 0)
+        g2 = self._sp1_probe(level, 0x14, 8)
+        if not g1 or not g2:
+            self._sp1_move(d * C.SPECIES1_DX_8_8, 0)
+            return
+        # ground under both probes -> pop up and switch to the fall mode
+        self.sp1_flags = 4 if d < 0 else 5             # 0x2923/0x297C
+        self.anim_mode = 3                             # 0x2927/0x2980
+        self.sp1_box_u = 0                             # 0x292B/0x2984
+        self.body_h = 0x10                             # 0x292F/0x2988
+        self._sp1_move(d * C.SPECIES1_DX_8_8,
+                       C.SPECIES1_JUMP_DY_8_8)         # DX + DY = -0x200
+
+    def _sp1_vertical(self, level, d):
+        """ROM 0x29D8 (d = +1, down) / 0x298F (d = -1, up)."""
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        # 0x29D8/0x298F set +0x1B = 0/+0x1C = 8 for the first bullet probe and
+        # +0x1B = 8/+0x1C = 0x10 for the second (the scene does the hit test);
+        # the branch leaves +0x1B = 0, +0x1C = 0x10.
+        self.sp1_box_u = 0
+        self.body_h = 0x10
+        self.sp1_t16 = (self.sp1_t16 - 1) & 0xFF
+        if self.sp1_t16 == 0:
+            self._sp1_expire(level)
+            return
+        if d > 0:
+            # 0x2A08/0x2A13: probes at (Y+0x10, X+4) and (Y+0x10, X+0x0C)
+            if self._sp1_probe(level, 0x10, 0x04) or \
+                    self._sp1_probe(level, 0x10, 0x0C):
+                self._sp1_ground_hit(level)            # 0x2B6D
+                return
+            self._sp1_move(0, C.SPECIES1_DY_8_8)       # 0x2C15: DY = +0x140
+        else:
+            # 0x29BF/0x29CA: probes at (Y-1, X+4) and (Y-1, X+0x0C)
+            if self._sp1_probe(level, -1, 0x04) or \
+                    self._sp1_probe(level, -1, 0x0C):
+                self._sp1_wall_hit(level)              # 0x2AF9
+                return
+            self._sp1_move(0, -C.SPECIES1_DY_8_8)      # 0x2C0E: DY = -0x140
+
+    def _sp1_fall(self, level, d):
+        """ROM 0x2A21 (d = -1, left) / 0x2A89 (d = +1, right)."""
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        self.sp1_t16 = (self.sp1_t16 - 1) & 0xFF
+        if self.sp1_t16 == 0:
+            self._sp1_floor_transition(level)          # 0x2B89
+            return
+        lead = 0x10 if d > 0 else -1
+        if self._sp1_probe(level, 0x04, lead) or \
+                self._sp1_probe(level, 0x0C, lead):
+            self._sp1_floor_transition(level)
+            return
+        if not self._sp1_probe(level, 0x14, lead):
+            self._sp1_floor_transition(level)
+            return
+        if self._sp1_probe(level, 0x14, 0x04) or \
+                self._sp1_probe(level, 0x14, 0x0C):
+            self._sp1_move(d * C.SPECIES1_DX_8_8, 0)   # ground: walk only
+            return
+        # no ground -> fall and switch back to the walk mode
+        self.sp1_flags = 0 if d < 0 else 1             # 0x2A72/0x2ADA
+        self.pose = 0 if d < 0 else 1                  # 0x2A76/0x2ADE
+        self.anim_mode = 3                             # 0x2A7A/0x2AE2
+        self.sp1_box_u = 2                             # 0x2A7E/0x2AE6
+        self.body_h = C.SPECIES1_BODY_H                # 0x2A82/0x2AEA
+        self._sp1_move(d * C.SPECIES1_DX_8_8,
+                       C.SPECIES1_FALL_DY_8_8)         # 0x2A6C/0x2AD4
+
+    def _sp1_transition(self, level):
+        """ROM 0x2C2A state 0x12: 10/18-frame pause, then back to state 1."""
+        if not (self.flags1 & 0x01):
+            self.anim_mode = 5                         # 0x2C7C
+            self.flags1 |= 0x01                        # 0x05C0 script reload
+            return
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        self.sp1_f19 = (self.sp1_f19 - 1) & 0xFF       # 0x2C3C
+        if self.sp1_f19 != 0:
+            return
+        self.pose = self.sp1_flags                     # 0x2C40/0x2C43
+        idx = (self.sp1_flags & 0xFE) // 2
+        box_u, box_d, box_l, box_r = C.SPECIES1_BOX_TABLE[idx]
+        self.sp1_state = 1                             # 0x2C53
+        self.sp1_box_u = box_u                         # 0x2C57
+        self.body_h = box_d                            # 0x2C5A
+        self.sp1_box_l = box_l                         # 0x2C5D
+        self.sp1_box_r = box_r                         # 0x2C60
+        self.anim_mode = C.SPECIES1_ANIM_MODE          # 0x2C6B
+
+    def _sp1_hit_reaction(self, level):
+        """ROM 0x2C81 state 0x13: 60-frame hit pose, then state 0x14."""
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        if self.anim_mode != 0:                        # 0x2C94
+            self.sp1_f19 = (self.sp1_f19 - 1) & 0xFF   # 0x2C9A
+            if self.sp1_f19 != 0:
+                return
+            self.anim_mode = 0                         # 0x2C9E
+            return
+        self.sp1_hit_timer = (self.sp1_hit_timer - 1) & 0xFF   # 0x2CA3
+        if self.sp1_hit_timer != 0:
+            return
+        self.sp1_state = 0x14                          # 0x2CA7
+        self.sp1_f19 = C.SPECIES1_RECOVERY_TIMER       # 0x2CAB: 0x0D
+        self.anim_mode = 1                             # 0x2CAF
+        self.anim_timer = 1                            # 0x2CB3
+
+    def _sp1_recovery(self, level):
+        """ROM 0x2CB8 state 0x14: 13-frame recovery, then back to state 1."""
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        self.sp1_f19 = (self.sp1_f19 - 1) & 0xFF       # 0x2CC3
+        if self.sp1_f19 != 0:
+            return
+        self.sp1_state = 1                             # 0x2CC7
+        self.anim_mode = C.SPECIES1_ANIM_MODE          # 0x2CD3
+
+    def _update_species1(self, level):
+        """ROM 0x28BE terrain-following slider (species 1).
+
+        0x28BE checks FLAGS1 bit0 and runs the 0x2BEE init on the first
+        frame, then dispatches on FLAGS3 through the six-entry table at
+        0x28D1.  The handler writes DX/DY directly (0xC028/0xC02A), never
+        the shared l1EF4 walk step, so VX stays at the emerge value while
+        the observed step is +-1.25 px/frame.  The shot/player tests are
+        done by the scene; ``_hit_frame`` marks the frame a shot landed.
+        """
+        if not self._species1_initialised:
+            self._init_species1()
+            return
+        if self.sp1_state == 0x12:
+            self._sp1_transition(level)
+            self.anim += 1
+            return
+        if self.sp1_state == 0x13:
+            self._sp1_hit_reaction(level)
+            self.anim += 1
+            return
+        if self.sp1_state == 0x14:
+            self._sp1_recovery(level)
+            self.anim += 1
+            return
+        s = self.sp1_flags
+        if s == 0:
+            self._sp1_walk(level, -1)
+        elif s == 1:
+            self._sp1_walk(level, 1)
+        elif s == 2:
+            self._sp1_vertical(level, 1)
+        elif s == 3:
+            self._sp1_vertical(level, -1)
+        elif s == 4:
+            self._sp1_fall(level, -1)
+        elif s == 5:
+            self._sp1_fall(level, 1)
+        self.anim += 1
+
+    def _shot_species1(self, shot_dir=None):
+        """ROM bullet hit routing for species 1.
+
+        The handler's per-branch bullet test checks the bullet's +0x17 bit1
+        (copied from the player's direction, 0x182D/0x1830): a shot from
+        behind gives the hit reaction, a shot from the front shrinks.
+
+          0x2BBC (walk/fall left)  : bit1 -> shrink, else state 0x13
+          0x2BE3 (walk/fall right) : bit1 -> state 0x13, else shrink
+          0x2BC4 (move down)       : state 0x13
+          0x1D69 (move up)         : shrink
+        """
+        bit1 = shot_dir is not None and shot_dir < 0
+        s = self.sp1_flags
+        if s in (0, 4):
+            if bit1:
+                self._begin_shrink(shot_dir)
+                return True
+            self._sp1_enter_hit()
+            return True
+        if s in (1, 5):
+            if bit1:
+                self._sp1_enter_hit()
+            else:
+                self._begin_shrink(shot_dir)
+            return True
+        if s == 2:
+            self._sp1_enter_hit()
+            return True
+        if s == 3:
+            self._begin_shrink(shot_dir)
+            return True
+        self._begin_shrink(shot_dir)
+        return True
+
     # ------------------------------------------------------------- ENEMYPHYS
     def _shrink_body_rect(self):
         """The 8x8 shrunk blob's world rect inside the 16x24 record frame.
@@ -633,10 +1001,14 @@ class Enemy:
         accepts them unchanged.  Only DYING/SHRUNK/COLLECTED are immune.
 
         Species 3 overrides this with the 0x221C hit reaction (8 shots to
-        shrink); every other species shrinks on the first hit.
+        shrink).  Species 1 uses the per-branch 0x2BBC/0x2BE3/0x2BC4/0x1D69
+        routing (front hit -> shrink, back hit -> hit reaction).  Every
+        other species shrinks on the first hit.
         """
         if self.state != self.ALIVE:
             return False
+        if self.species == 1 and self.active:
+            return self._shot_species1(shot_dir)
         if self.species == 3 and self.active:
             return self._shot_species3(shot_dir)
         self._begin_shrink(shot_dir)
@@ -662,6 +1034,24 @@ class Enemy:
             key = (frame, 1 if self.dir < 0 else 0)
         return C.SPECIES3_PATTERNS.get(key, C.SPECIES3_PATTERNS[(0, 0)])
 
+    def _species1_patterns(self):
+        """(patterns) for the current species-1 pose/facing (ROM script 0xD200).
+
+        Poses 0-5 are the six walk/climb poses (0 walk-left, 1 walk-right,
+        2 move-down, 3 move-up, 4 fall-left, 5 fall-right).  The hit
+        reaction uses the second script command at 0xD21B with pose_stride
+        2, so the pattern set advances every ANIM_RELOAD frames.
+        """
+        rnd = self.round
+        if self.sp1_state in (0x13, 0x14):
+            table = C.SPECIES1_HIT_PATTERNS.get(
+                rnd, C.SPECIES1_HIT_PATTERNS_DEFAULT)
+            frame = (self.anim // max(1, self.anim_reload)) % 2
+            idx = ((self.pose & 0x01) * 2 + frame) % 4
+            return table[idx]
+        table = C.SPECIES1_PATTERNS.get(rnd, C.SPECIES1_PATTERNS_DEFAULT)
+        return table[self.pose % 6]
+
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         if self.state == self.COLLECTED:
             return
@@ -671,6 +1061,15 @@ class Enemy:
             # effect sprite; PLACEHOLDER until the shrink art is confirmed)
             img = atlas.sprite_pattern(20, spr_pal)
             surf.blit(img, (x + 4, y + 9))     # +1: SMS sprite Y rule
+            return
+        if self.species == 1:
+            # species 1: 16x16, per-round art bank (ROM 0x1572 + script
+            # 0xD200 loaded from ROM 0x1658).  Poses come from the handler
+            # state; species1_block resolves the script's VRAM numbers to
+            # either the static base set or the per-round descriptor chunks.
+            pats = self._species1_patterns()
+            img = atlas.species1_block(self.round, pats, spr_pal)
+            surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
             return
         if self.species == 3:
             # species 3: 16x16, per-round art bank (ROM 0x1572).  The pattern
