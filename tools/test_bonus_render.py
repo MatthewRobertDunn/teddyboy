@@ -415,6 +415,23 @@ def main():
                                             want))
     check(not bad_art, 'denden 50-53 + snail icon 77/75/7B/79 == ROM VRAM art',
           'sprite art differs from the ROM: %r' % (bad_art[:4],))
+    # snail eyeball bug: ROM sprite pattern 0x0D (/tmp/br11 f01000 SAT slot
+    # 27 at X=107 Y=114 reproduces the live frame exactly)
+    eye = atlas.sprite_pattern(C.BONUS_EYEBALL_PATTERN, spr)
+    want_eye = ('00044400', '00444a40', '0a44444a', 'aa44444a',
+                '41a444aa', '111aaaaa', '1111aaaa', 'aaaaaaa0')
+    bad_eye = []
+    for y, row in enumerate(want_eye):
+        for x, v in enumerate(row):
+            col = eye.get_at((x, y))
+            if v == '0':
+                if col[3] != 0:
+                    bad_eye.append((x, y, 'opaque'))
+            elif tuple(col[:3]) != tuple(spr[int(v, 16)]):
+                bad_eye.append((x, y, col[:3], spr[int(v, 16)]))
+    check(not bad_eye,
+          'snail eyeball bug = ROM sprite pattern 0x0D (8x8, not a BG tile)',
+          'eyeball art differs from the ROM: %r' % (bad_eye[:4],))
     block = atlas.sprite_block(C.BONUS_DENDEN_PATTERNS, spr)
     check(block.get_size() == (16, 16),
           'denden is a 16x16 2x2 sprite block (ROM SAT slots 27-31)',

@@ -418,6 +418,12 @@ BONUS_SPECIAL_TEXT = (
 # 0x0000 + pattern*32, R6 = 0xFB -> sprite base 0).  Verified pixel-exact
 # against the live frame /tmp/br7/f01050.ppm.
 BONUS_DENDEN_PATTERNS = (0x50, 0x51, 0x52, 0x53)
+# SNAIL eyeball bug (item 7): a single 8x8 SPRITE, not a BG tile.  /tmp/br11
+# (snail reveal at f980) puts SAT slot 27 at X=107 Y=114 pattern 0x0D, and
+# that pattern reproduces /tmp/br11/f01000.ppm (107,115) exactly (54/54
+# inked px); f1005 shows the other phase, pattern 0x0C.  The animation
+# cadence is not measured, so the first captured frame (0x0D) is drawn.
+BONUS_EYEBALL_PATTERN = 0x0D
 
 # --------------------------------------------------------- floor-fire / collapse
 # Traced frame-by-frame from the ROM (/tmp/ff_run3, a poke-assisted idle run

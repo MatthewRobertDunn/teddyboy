@@ -515,7 +515,9 @@ class BonusRoundScene(Scene):
         if self.eyeball is not None:
             ex = (self.eyeball[0] - self.cam) % C.MAP_W_PX
             ey = (self.eyeball[1] - self.player.vscroll) % C.VSCROLL_WRAP
-            surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | C.EYEBALL_TILE, spr),
+            # ROM /tmp/br11: the snail's eyeball bug is sprite pattern 0x0D
+            # (phase 0x0C), one 8x8 SAT sprite - not a background tile.
+            surf.blit(atlas.sprite_pattern(C.BONUS_EYEBALL_PATTERN, spr),
                       (ex, ey + 1))
         # player + bullets
         self.player.draw(surf, spr)
