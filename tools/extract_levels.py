@@ -153,6 +153,10 @@ LEVEL_WRAP = 0x33              # 0x0E36 ``cp 0x33`` / 0x0E3A ``sub 0x32``
 LEVEL_CYCLE = 50               # 0xC017 round wrap 100->1 (+1 on 0xC018)
 LEVELS_MAX = 101               # rounds 1-101 come from the ROM
 BONUS_LEVEL = 102              # engine-authored bonus round, not in the ROM
+BONUS_MAP_PTR = 0x3C96         # bonus init 0x38FC ``ld hl,0x3C96`` -> 0x0B77
+BONUS_PALETTE = 0x3986         # bonus BG CRAM block (0x3973 init entry 1);
+                               # byte 0 = CRAM[0] = the bonus backdrop
+BONUS_ENTITY_COUNT = 0x14      # 0x3CCD count byte after the RLE terminator
 MAP_BUFFER = 0xC800            # RLE destination (0x0B77 ``ld de,0xC800``)
 MAP_END_MARKER = 0xCB80        # 0x0E27 ``ld (0xCB80),a`` with a = 0x45
 
@@ -301,7 +305,9 @@ def decode_entities(rom, ptr, cells=MAP_CELLS):
 
 
 def extract_round(rom, level):
-    """One levels.json record (rounds 1-101) straight from the ROM."""
+    """One levels.json record (rounds 1-102) straight from the ROM."""
+    if level == BONUS_LEVEL:
+        return extract_bonus(rom)
     ptr = level_pointer(rom, level)
     rows, _, _ = decode_map(rom, ptr)
     entities, _ = decode_entities(rom, ptr)
@@ -311,7 +317,34 @@ def extract_round(rom, level):
             'rows': rows}
 
 
-def extract_all(rom, levels=range(1, LEVELS_MAX + 1)):
+def extract_bonus(rom):
+    """The BONUS ROUND record (index 102) straight from the ROM.
+
+    The bonus map stream is loaded by its own init (0x388E-0x393F), not by
+    the normal round loader: 0x38FC ``ld hl,0x3C96`` -> ``call 0x0B77`` with
+    the same RLE decoder, and the dice list follows the 0x00 terminator at
+    0x3CCC (count 0x14 = 20 dice at 0x3CCD, ROM 0x3902 ``call 0x0BF6``).
+
+    The stream uses ONLY 0x83 platform runs (0x80-0x9F opcodes) - there is no
+    0x80/0x81/0x82 wall byte anywhere, so the 0x0BB1 marker scan and the
+    breakable-wall bullet path (0x1C1E ``cp 0x83 / ret nc``) never touch this
+    level.  The backdrop is the bonus CRAM[0] = the first byte of the bonus
+    BG palette block at 0x3986 (0x38 = light blue), not a 0x0FC4 table entry.
+    """
+    rows, _, _ = decode_map(rom, BONUS_MAP_PTR)
+    entities, count_addr = decode_entities(rom, BONUS_MAP_PTR)
+    if rom[count_addr] != BONUS_ENTITY_COUNT:
+        raise ValueError('bonus dice count at 0x%04X is %d, expected %d'
+                         % (count_addr, rom[count_addr], BONUS_ENTITY_COUNT))
+    return {'index': BONUS_LEVEL,
+            'backdrop_color': rom[BONUS_PALETTE] & 0x3F,
+            'entities': entities,
+            'rows': rows}
+
+
+def extract_all(rom, levels=None):
+    if levels is None:
+        levels = list(range(1, LEVELS_MAX + 1)) + [BONUS_LEVEL]
     return [extract_round(rom, n) for n in levels]
 
 
@@ -356,10 +389,35 @@ def audit_table(rom, levels=range(1, LEVELS_MAX + 1)):
     One dict per round with the pointer math spelled out: the table index, the
     map-stream pointer and its table address, the RLE terminator/count
     addresses, the raw dice-list bytes, the parsed entities, the backdrop table
-    byte and the tile-set list.
+    byte and the tile-set list.  The bonus round (102) is audited from its own
+    0x388E init addresses instead of the shared pointer table.
     """
     out = []
     for n in levels:
+        if n == BONUS_LEVEL:
+            rows, terminator, de = decode_map(rom, BONUS_MAP_PTR)
+            entities, count_addr = decode_entities(rom, BONUS_MAP_PTR)
+            out.append({
+                'index': n,
+                'level_index': n,
+                'ptr': BONUS_MAP_PTR,
+                'ptr_addr': 0x38FC,             # ``ld hl,0x3C96`` operand
+                'terminator': terminator,
+                'count_addr': count_addr,
+                'dice_count': entities and rom[count_addr] or 0,
+                'map_cells': de,
+                'dice_bytes': [rom[a] for a in range(count_addr,
+                                                     count_addr + 1
+                                                     + 3 * len(entities))],
+                'entities': entities,
+                'backdrop_addr': BONUS_PALETTE,
+                'backdrop_raw': rom[BONUS_PALETTE],
+                'backdrop_color': rom[BONUS_PALETTE] & 0x3F,
+                'tileset_ptr': 0,               # no tile-set list for 102
+                'tileset_species': [],
+                'rows': rows,
+            })
+            continue
         idx = level_index(n)
         ptr = rom.word(PTR_TABLE1_BASE + 2 * idx)
         rows, terminator, de = decode_map(rom, ptr)
@@ -408,13 +466,17 @@ def compare(rom, records):
     out = []
     for rec in records:
         level = rec['index']
-        if level > LEVELS_MAX:
-            continue
-        want = extract_round(rom, level)
+        if level == BONUS_LEVEL:
+            want = extract_bonus(rom)
+        else:
+            if level > LEVELS_MAX:
+                continue
+            want = extract_round(rom, level)
         map_diffs = sum(1 for r in range(MAP_ROWS) for c in range(MAP_COLS)
                         if rec['rows'][r][c] != want['rows'][r][c])
         out.append({'index': level,
-                    'ptr': level_pointer(rom, level),
+                    'ptr': (BONUS_MAP_PTR if level == BONUS_LEVEL
+                            else level_pointer(rom, level)),
                     'map_diffs': map_diffs,
                     'rom_entities': want['entities'],
                     'json_entities': rec['entities'],
@@ -472,8 +534,8 @@ def main(argv=None):
     rom = Rom.load(args.rom)
     levels = args.round or list(range(1, LEVELS_MAX + 1))
     for n in levels:
-        if not 1 <= n <= LEVELS_MAX:
-            raise SystemExit('round %d out of range 1-%d' % (n, LEVELS_MAX))
+        if not 1 <= n <= BONUS_LEVEL:
+            raise SystemExit('round %d out of range 1-%d' % (n, BONUS_LEVEL))
     records = extract_all(rom, levels)
 
     if args.audit:
@@ -499,6 +561,8 @@ def main(argv=None):
         if missing:
             print('missing records: %s' % missing)
         for r in rows:
+            if r['index'] == BONUS_LEVEL:
+                continue                # 102 has no 0x0F5F tile-set list
             ts = tileset_species(rom, r['index'])
             sp = sorted({e['hi_nibble'] for e in r['rom_entities']
                          if e['type'] <= 6})

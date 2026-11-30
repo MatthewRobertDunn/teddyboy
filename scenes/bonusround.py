@@ -143,7 +143,13 @@ class BonusRoundScene(Scene):
         # whole playfield is painted from atlas.BG_BANK_BONUS.
         self.level = Level(C.BONUS_ROUND_LEVEL,
                            bg_bank=atlas.BG_BANK_BONUS)       # BONUSROUND
-        self.pal = atlas.gameplay_palette(self.level.backdrop_color)
+        # BONUSROUND: the ROM loads its own CRAM for the bonus PLAYFIELD - the
+        # 16 BG bytes at ROM 0x3986 (one of the three 0x3973 init blocks;
+        # measured /tmp/br2/f00900 CRAM[0..15] = 38 22 3f 00 04 3c 01 0f 0b 06
+        # 30 0c 08 03 20 2a), with the boot sprite palette and CRAM[16] = 0x35.
+        # The tally/message screens use the separate 'bonus_tally' state
+        # (CRAM[0] = 0x35), so this one must not be reused for them.
+        self.pal = self.app.palette('bonus')                  # BONUSROUND
         self.level_surface = self.level.build_surface(self.pal[0])
         # player: sprite fixed at screen (120, 86), world scrolled so the
         # player stands on the bottom platform (ROM vscroll 0xC023 = 0x68)
@@ -356,22 +362,34 @@ class BonusRoundScene(Scene):
             self.denden = [die.col * C.TILE + 6, die.row * C.TILE]
             self.audio.play_sfx('0x88')
 
+    def _hazard_delta(self, pos):
+        """(dx, dy) between a hazard sprite and the PLAYER, in screen pixels.
+
+        Both are drawn at their map position minus the scroll, so the distance
+        has to be measured sprite-to-sprite: the player is fixed at screen
+        (120, 86) (ROM 0x1787-0x178C) and the world scrolls under it.  The
+        previous test compared the hazard's screen position with the screen
+        ORIGIN, which only ever fired when the hazard sat in the top-left
+        corner - with the wrong full-width-wall map that happened by accident
+        (the player fell off the start platform), which is why it went
+        unnoticed.
+        """
+        dx = (pos[0] - self.cam) - self.player.x
+        dx = abs(((dx + C.MAP_W_PX // 2) % C.MAP_W_PX) - C.MAP_W_PX // 2)
+        dy = (pos[1] - self.player.vscroll) - self.player.y
+        dy = abs(((dy + C.VSCROLL_WRAP // 2) % C.VSCROLL_WRAP)
+                 - C.VSCROLL_WRAP // 2)
+        return dx, dy
+
     def _check_hazards(self):
         """Contact with the denden (or eyeball) kills the player (ROM 0x066B)."""
-        px, py = self.player.x, self.player.y
         if self.denden is not None:
-            dx = (self.denden[0] - self.cam) % C.MAP_W_PX
-            dx = min(dx, C.MAP_W_PX - dx)
-            dy = (self.denden[1] - self.player.vscroll) % C.VSCROLL_WRAP
-            dy = min(dy, C.VSCROLL_WRAP - dy)
+            dx, dy = self._hazard_delta(self.denden)
             if dx < 14 and dy < 22:
                 self._die(denden_contact=True)
         if self.eyeball is not None:
             self.eyeball_frames += 1
-            ex = (self.eyeball[0] - self.cam) % C.MAP_W_PX
-            ex = min(ex, C.MAP_W_PX - ex)
-            ey = (self.eyeball[1] - self.player.vscroll) % C.VSCROLL_WRAP
-            ey = min(ey, C.VSCROLL_WRAP - ey)
+            ex, ey = self._hazard_delta(self.eyeball)
             if ex < 10 and ey < 12:
                 self._die()
             # eyeball flies off and despawns (~215 frames, ROM 0x2CF2 chain)
