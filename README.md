@@ -202,7 +202,8 @@ list of fixed bugs and remaining TODOs, zip acceptance test) are in
     game/              constants, atlas, level, player, enemy, projectile,
                        hud, particles, scoring, audio, attract_demo
     assets/            extracted atlases (bg/sprite patterns, glyphs),
-                       levels.json, rom_data.json, sprites/player_*.png
+                       levels.json, rom_data.json, palettes.json (all sprite
+                       art is composed at runtime from sprite_patterns.json)
     audio/             FIX_NOTES.md - how the shipped audio was produced,
                        root causes of the old wrong sound, verification
     assets/audio/      the shipped sound set (OGG): songs/ + sfx/ +

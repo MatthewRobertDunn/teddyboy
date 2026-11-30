@@ -26,6 +26,12 @@ All tile/sprite surfaces are built from the raw 4bpp rows in the JSON so that
 any palette can be applied at load time; they are cached per palette.  Any
 lookup that falls back to a blank surface (missing file/pattern/tile) is
 logged once through the warnings module (m14).
+
+There are no pre-rendered sprite PNGs: every 16x24 player/enemy block is
+composed at runtime from sprite_patterns.json through :func:`sprite_pattern`
+(walk/idle/enemy art), :func:`death_pattern` (the ROM's white-ghost copies)
+and :func:`sprite_block`.  The old ``assets/sprites/*.png`` crops and their
+loader were dead and corrupt and have been removed.
 """
 import json
 import os
@@ -289,32 +295,6 @@ def glyph(ch, pal):
             s = _surface(g['pixels'], pal, transparent_first=True)
         _glyph_cache[key] = s
     return _glyph_cache[key]
-
-
-_png_cache = {}
-SPRITES_DIR = os.path.join(ASSETS, 'sprites')
-
-
-def extracted(name):
-    """Pixel-perfect sprite block extracted from the emulator frames
-    (assets/sprites/<name>.png, 16x24 RGBA, cached)."""
-    if name not in _png_cache:
-        path = os.path.join(SPRITES_DIR, name + '.png')
-        surf = None
-        try:
-            surf = pygame.image.load(path)          # PNG keeps its alpha
-            try:
-                surf = surf.convert_alpha()         # only valid with a display
-            except Exception:
-                pass
-        except Exception as e:
-            surf = None
-            _warn_once('png:%s' % name, 'sprite PNG %s unreadable (%s)'
-                       % (path, e))
-        if surf is None:
-            surf = pygame.Surface((16, 24), pygame.SRCALPHA)
-        _png_cache[name] = surf
-    return _png_cache[name]
 
 
 def text(surf, s, x, y, pal, spacing=8):
