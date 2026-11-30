@@ -508,12 +508,16 @@ class BonusRoundScene(Scene):
         if self.denden is not None:
             dx = (self.denden[0] - self.cam) % C.MAP_W_PX
             dy = (self.denden[1] - self.player.vscroll) % C.VSCROLL_WRAP
-            img = atlas.sprite_block((0x50, 0x51, 0x50, 0x51, 0x50, 0x51), spr)
+            # ROM SAT slots 27-31: 16x16 (2x2 patterns 50 51 / 52 53) at the
+            # same X/Y, sprite base 0 (R6 = 0xFB).  /tmp/br7/f01048-f01080.
+            img = atlas.sprite_block(C.BONUS_DENDEN_PATTERNS, spr)
             surf.blit(img, (dx, dy + 1))
         if self.eyeball is not None:
             ex = (self.eyeball[0] - self.cam) % C.MAP_W_PX
             ey = (self.eyeball[1] - self.player.vscroll) % C.VSCROLL_WRAP
-            surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | C.EYEBALL_TILE, spr),
+            # ROM /tmp/br11: the snail's eyeball bug is sprite pattern 0x0D
+            # (phase 0x0C), one 8x8 SAT sprite - not a background tile.
+            surf.blit(atlas.sprite_pattern(C.BONUS_EYEBALL_PATTERN, spr),
                       (ex, ey + 1))
         # player + bullets
         self.player.draw(surf, spr)
@@ -523,28 +527,82 @@ class BonusRoundScene(Scene):
         self.hud.draw_time(surf, spr)
 
     def _draw_message_screen(self, surf):
-        """The tally / snail message screen (ROM 0x37D3, state 6 tally)."""
-        bg, spr = self.app.palette('round_intro')
-        surf.fill((0, 0, 0))
+        """The tally / SPECIAL BONUS screens (ROM 0x37D3, state 6 tally).
+
+        Every coordinate below is the ROM nametable position (col*8, row*8)
+        measured in the emulator frames /tmp/br8/f01200-f01300 (normal tally,
+        chain [1,1,2,3,4,5,6,2,2,3,1,6] -> BONUS 31800) and /tmp/br7/f01496
+        (SPECIAL BONUS after a denden death), plus /tmp/tp/f01321 (PERFECT
+        BONUS).  Both screens use the 'bonus_tally' CRAM state measured from
+        the same frames: backdrop CRAM[0] = 0x35 (blue), white text CRAM[2] =
+        0x3f, and the ROM parks the TIME bar + player sprites at SAT Y = 0xE0
+        (off screen), so no sprites are drawn here either.
+        """
+        bg, spr = self.app.palette('bonus_tally')
+        surf.fill(bg[0])
+        self._draw_bonus_hud(surf, bg)
         if self.mode == 'message':
-            # "CONGRATULATIONS! SPECIAL BONUS 120PTS. BUT DON'T TOUCH THE DENDEN!"
-            atlas.text(surf, 'CONGRATULATIONS!', 48, 48, bg)
-            atlas.text(surf, 'SPECIAL BONUS 120PTS.', 40, 72, bg)
-            atlas.text(surf, "BUT DON'T TOUCH THE DENDEN!", 16, 96, bg)
+            self._draw_special_bonus(surf, bg, spr)
             return
-        # tally: 6 item icons + per-item values + BONUS <total>
-        atlas.text(surf, 'BONUS GAME', 88, 24, bg)
-        y = 56
+        # tally: 2 columns x 3 rows of 16x16 icons + right-aligned per-item
+        # values, then the BONUS / PERFECT BONUS total.  Item e goes to column
+        # e%2 and row e//2 (ROM: item 1,3,5 down the left, 2,4,6 down the
+        # right), NOT left column first.
         for e in range(6):
+            col, row = e % 2, e // 2
+            x_icon = C.BONUS_TALLY_ICON_X[col]
+            y_icon = C.BONUS_TALLY_ICON_Y[row]
             icon = C.BONUS_ITEM_ICONS.get(e + 1)   # BONUSROUND
             if icon:
-                cells = [(0, 0), (1, 0), (0, 1), (1, 1)]
                 for i, t in enumerate(icon):
                     surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | t, bg),
-                              (64 + (i % 2) * 8, y + (i // 2) * 8))
-            atlas.text(surf, C.BONUS_ITEM_NAMES[e + 1], 88, y, bg)  # BONUSROUND
-            atlas.text(surf, '%06d' % self.per_item[e], 176, y, bg)
-            y += 24
-        atlas.text(surf, 'BONUS %06d' % self.total, 72, y + 8, bg)
+                              (x_icon + (i % 2) * 8, y_icon + (i // 2) * 8))
+            atlas.text_right(surf, '%d' % self.per_item[e],
+                             C.BONUS_TALLY_SCORE_RIGHT[col], y_icon + 8, bg,
+                             color=C.BONUS_TALLY_INK)
         if self.perfect:
-            atlas.text(surf, 'PERFECT BONUS', 72, y + 28, bg)
+            atlas.text(surf, 'PERFECT BONUS', C.BONUS_PERFECT_LABEL_X,
+                       C.BONUS_TOTAL_Y, bg, color=C.BONUS_TALLY_INK)
+            atlas.text_right(surf, '%d' % self.total,
+                             C.BONUS_PERFECT_TOTAL_RIGHT, C.BONUS_TOTAL_Y, bg,
+                             color=C.BONUS_TALLY_INK)
+        else:
+            atlas.text(surf, 'BONUS', C.BONUS_TALLY_LABEL_X, C.BONUS_TOTAL_Y,
+                       bg, color=C.BONUS_TALLY_INK)
+            atlas.text_right(surf, '%d' % self.total,
+                             C.BONUS_TALLY_TOTAL_RIGHT, C.BONUS_TOTAL_Y, bg,
+                             color=C.BONUS_TALLY_INK)
+
+    def _draw_bonus_hud(self, surf, bg):
+        """TOP / 1UP + scores, exactly as the ROM tally/message screens.
+
+        The bonus screens are the only ones that print the HUD with the BG
+        font: "TOP" at (16,8) with the score right-aligned at x=80 on the row
+        below (y=24), "1UP" at (16,48) with its score at y=64.  The score is
+        the post-tally value (the ROM rolls it up during the screen; the
+        remake shows the final value immediately).
+        """
+        score = '%d' % self.state.score
+        for label, y in (('TOP', C.BONUS_HUD_TOP_Y),
+                         ('1UP', C.BONUS_HUD_1UP_Y)):
+            atlas.text(surf, label, C.BONUS_HUD_LABEL_X, y, bg,
+                       color=C.BONUS_TALLY_INK)
+            atlas.text_right(surf, score, C.BONUS_HUD_SCORE_RIGHT, y + 16, bg,
+                             color=C.BONUS_TALLY_INK)
+
+    def _draw_special_bonus(self, surf, bg, spr):
+        """The 0x37D3 SPECIAL BONUS (denden death) screen, /tmp/br7/f01496.
+
+        snail icon at (16,112), CONGRATULATIONS! at (64,96),
+        "SPECIAL BONUS" at (40,120) and the 120PTS. value at (184,120),
+        "BUT DON"T TOUCH THE DENDEN!" at (24,160).  The ROM text uses a
+        double quote for the apostrophe (ROM string 0x34B0).
+
+        The snail icon is a 2x2 SPRITE block (nametable words 0x0877/0x0875/
+        0x087B/0x0879: tile_info bit0 clear -> 8-bit tile index into the
+        sprite pattern table at VRAM 0x77*32, bit3 set -> sprite palette).
+        """
+        surf.blit(atlas.sprite_block(C.BONUS_SPECIAL_ICON, spr),
+                  (C.BONUS_SPECIAL_ICON_X, C.BONUS_SPECIAL_ICON_Y))
+        for x, y, s in C.BONUS_SPECIAL_TEXT:
+            atlas.text(surf, s, x, y, bg, color=C.BONUS_TALLY_INK)

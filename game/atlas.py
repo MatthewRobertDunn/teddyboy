@@ -277,16 +277,31 @@ def death_pattern(pattern, spr_pal):
     return _spr_death_cache[key]
 
 
-def glyph(ch, pal):
-    """8x8 font glyph (tile = 256 + ord(c))."""
-    key = (ch, tuple(pal))
+def glyph(ch, pal, color=None):
+    """8x8 font glyph (tile = 256 + ord(c)).
+
+    ``color`` (optional) recolours the glyph: every inked pixel (the atlas art
+    uses CRAM index 4, the title-screen font) is drawn with ``pal[color]``.
+    The ROM rewrites the font pattern tiles per screen so that the same glyph
+    shape is inked in CRAM index 1 (round intro), 2 (bonus tally / message) or
+    4 (title); the shape is identical (verified glyph-by-glyph against
+    /tmp/br8/f01300.bin), so recolouring reproduces those screens exactly.
+    """
+    key = (ch, tuple(pal), color)
     if key not in _glyph_cache:
         g = _json('glyphs.json')['glyphs'].get(ch)
         if g is None:
             _warn_once('glyph:%r' % ch, 'no glyph for %r' % ch)
             s = pygame.Surface((TILE, TILE), pygame.SRCALPHA)
-        else:
+        elif color is None:
             s = _surface(g['pixels'], pal, transparent_first=True)
+        else:
+            s = pygame.Surface((TILE, TILE), pygame.SRCALPHA)
+            ink = pal[color]
+            for y, row in enumerate(g['pixels']):
+                for x, v in enumerate(row):
+                    if v != '0':
+                        s.set_at((x, y), ink)
         _glyph_cache[key] = s
     return _glyph_cache[key]
 
@@ -317,23 +332,34 @@ def extracted(name):
     return _png_cache[name]
 
 
-def text(surf, s, x, y, pal, spacing=8):
+def text(surf, s, x, y, pal, spacing=8, color=None):
     """Blit a string of glyphs (SMS font, tile = 256+ord)."""
     for i, ch in enumerate(s):
-        surf.blit(glyph(ch, pal), (x + i * spacing, y))
+        surf.blit(glyph(ch, pal, color), (x + i * spacing, y))
+
+
+def text_right(surf, s, x_right, y, pal, spacing=8, color=None):
+    """Blit ``s`` so its last glyph ends at ``x_right`` (ROM right-aligned BCD
+    print: the tally HUD/per-item/total values are printed into a field whose
+    right edge is fixed - verified /tmp/br8/f01300, /tmp/br10/f01899)."""
+    text(surf, s, x_right - len(s) * spacing, y, pal, spacing=spacing,
+         color=color)
 
 
 # ------------------------------------------------------------ composed blocks
 def sprite_block(patterns, spr_pal, flip=False):
-    """2 columns x 3 rows of 8x8 sprite patterns -> 16x24 RGBA Surface.
+    """2-column block of 8x8 sprite patterns as measured in the SAT.
 
     ``patterns`` = (top-left, top-right, mid-left, mid-right, low-left,
-    low-right) as measured in the sprite attribute table.
+    low-right) for the usual 16x24 figure; 4 patterns give a 16x16 figure
+    (the live denden / the SPECIAL BONUS snail icon are 2x2 in the ROM SAT).
+    The surface height follows the pattern count: 24 px for 6, 16 px for 4.
     """
     key = (patterns, tuple(spr_pal), flip)
     c = _spr_cache.setdefault(('block',), {})
     if key not in c:
-        s = pygame.Surface((16, 24), pygame.SRCALPHA)
+        h = 8 * ((len(patterns) + 1) // 2)
+        s = pygame.Surface((16, h), pygame.SRCALPHA)
         for i, p in enumerate(patterns):
             t = sprite_pattern(p, spr_pal)
             if flip:
