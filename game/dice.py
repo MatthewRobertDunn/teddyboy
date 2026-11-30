@@ -306,21 +306,35 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
         if st == self.EB_S18:
             if self.eb_s18_init:
                 # ROM 0x2ECB (first type-0x18 frame, `bit 0,(ix+1); jp z`):
-                # snap onto the bar sprite - Y = 0xB0 (176), X = bar_byte + 8
-                # (measured f2231->f2232: Y 173->176, X 148 = 0x8C+8) - and
-                # seed the bite phase/timer.  No countdown on this frame.
+                # snap onto the bar sprite - Y = 0xB0 (176) and
+                # X = *(0xC044) + 8 (`ld hl,(0c044h); ld a,(hl); add a,008h;
+                # ld (ix+009h),a`), where 0xC044 points at the X byte of the
+                # CURRENTLY VISIBLE rightmost bar cell (0x145F leaves it on the
+                # last cell, 0x149B decrements it and steps it back one cell
+                # when the cell is eaten).  So the target is the LIVE right
+                # edge - TIMER_X + bar_px - sampled on THIS frame, not the
+                # fly-away arrival X and not a spawn-time/full-bar value.
+                # Measured: k10 f2231/2232 X 148 = 140+8; k4 f2274 X 144 =
+                # 136+8 (it moves 1 px BACK from the f2273 arrival 145); k8
+                # f2511 X 140 = 132+8 (back from 141).  No countdown on this
+                # frame.
                 self.eb_s18_init = False
                 self.wy = C.EYEBALL_BAR_Y
+                edge = self.manager.bar_end_x() if self.manager else None
+                if edge is not None:
+                    self.wx = edge % C.MAP_W_PX     # screen X, not world X
                 self._init_eyeball_bite()
                 return
             # ROM 0x2E82: +0x1D counts down from 0x0A; when it hits 0 the
             # handler decrements the bite phase +0x16 and, if that is still
-            # non-zero, reloads +0x1D = 0x0A and calls 0x149B - the SHARED
-            # TIME-bar routine - which drops the visible bar by one pixel.
-            # When +0x16 reaches 0 the eyeball despawns (0x2EBB: C047--,
-            # C041++).  The object's X is pinned to the bar sprite and only
-            # drifts 1 px left per bite (measured k10 X 148->147->146 at
-            # f2242/f2252); Y stays clamped at the bar's Y=176.
+            # non-zero, reloads +0x1D = 0x0A, sets the one-shot velocity
+            # C028 = 0xFF00 (X -= 1) and calls 0x149B - the SHARED TIME-bar
+            # routine - which drops the visible bar by one pixel.  The bite
+            # moves the edge left by exactly 1, so the -1 px drift keeps the
+            # eyeball ON the moving edge (measured k4 X 144->143->142 with the
+            # bar 136->135->134 at f2284/f2294; k8 X 140->139->138 with the bar
+            # 132->131->130 at f2521/f2531).  When +0x16 reaches 0 the eyeball
+            # despawns (0x2EBB: C047--, C041++).  Y stays clamped at 176.
             # Measured: two live eyeballs drop the bar 140->136 over
             # f2242-2253 while the normal drain (1 px / 128 f) contributes
             # nothing in that window.
@@ -689,6 +703,22 @@ class DiceManager:
         self.timer_bites += 1
         if self.hud is not None:
             self.hud.bite()
+
+    def bar_end_x(self):
+        """Current TIME-bar right edge, in SCREEN pixels (ROM *(0xC044) + 8).
+
+        The type-0x18 init (0x2ECB) reads the bar pointer 0xC044 on the frame
+        the state is entered and adds 8, so the eyeball lands on whatever the
+        bar's visible right edge is at THAT moment - after the normal
+        1 px/128 f drain and after any earlier eyeball bites.  A fixed
+        endpoint (full bar / spawn-time / the fly-away arrival X) is wrong:
+        shoot3 k4 snaps 145 -> 144 (edge 136) and k8 141 -> 140 (edge 132).
+
+        ``self.hud`` is the live bar (PlayScene always attaches it); without a
+        HUD the bar stands at its 0x145F init width of 7 full cells."""
+        if self.hud is not None:
+            return self.hud.bar_right
+        return C.TIMER_X + C.TIMER_CELLS * C.TILE
 
     def despawn_eyeball(self, monster):
         """Eyeball despawn (ROM 0x2EBB): C047--, and the scheduler budget
