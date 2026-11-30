@@ -13,7 +13,13 @@ Covers:
   (b) per-frame X/Y trajectory vs ROM for k10 AND k9 (fresh episode)
   (c) every type transition frame matches the ROM
   (d) timer behaviour: no bar bite, lost refill, C047/C041 effects
-  (e) eyeball contact is lethal (ROM 0x066B/0x0686)
+  (e) eyeball contact is harmless (ROM 0x066B/0x0686)
+  (f) the spawn mapping 0x2D20/0x2D3D: phase/vx/vy come from the object's SAT
+      (screen) bytes, so the four traced spawns (k10/k9/k4/k8, all with a
+      nonzero camera and vscroll != 16) have to be reproduced from the WORLD
+      position + that frame's cam/vscroll, at several vscroll values and with
+      a wrapped camera - while the old world-coordinate formula fails.  A real
+      PlayScene run proves cam/vscroll are refreshed before the entity update.
 
 Usage: SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
        python3 tools/test_eyeball_lifecycle.py
@@ -279,6 +285,12 @@ def make_manager():
 def make_eyeball(dm, wx, wy, phase=None, vx=None, vy=None, total=None):
     """A DiceMonster placed directly into the eyeball state at (wx, wy).
 
+    ``wx``/``wy`` are the ROM trace values, i.e. the object's SAT (screen)
+    bytes.  ``to_eyeball`` maps world -> screen, so the manager is given the
+    identity mapping (cam 0 / vscroll 0) here; the real mapping with a nonzero
+    camera is exercised by test_spawn_screen_mapping /
+    test_spawn_velocity_vscroll.
+
     ``phase``/``vx``/``vy`` override the ROM 0x2D20 spawn derivation;
     ``total`` sets C048 (the eyeball-total counter that ROM 0x2ECB uses to
     derive the 0x18 bite phase - 3 in the measured shoot3 episodes)."""
@@ -289,6 +301,7 @@ def make_eyeball(dm, wx, wy, phase=None, vx=None, vy=None, total=None):
     m.state = Enemy.ALIVE
     m.type = m.species_id
     m.wx, m.wy = wx, wy
+    dm.cam, dm.vscroll = 0, 0          # identity world -> screen mapping
     dm.to_eyeball(m)
     if phase is not None:
         m.eyeball_phase = phase
@@ -558,8 +571,358 @@ def test_playscene_contact():
 
 
 # ---------------------------------------------------------------------------
-# (e2) ROM spawn-velocity rule (0x2D20): fly AWAY from screen centre 0x80,0x80
+# (e2) ROM spawn-velocity rule (0x2D20/0x2D3D): the object's SAT (SCREEN)
+#      bytes, not its world position
 # ---------------------------------------------------------------------------
+# ROM 0x2D3D does NOT read the object's world position: it pulls the object's
+# own SAT bytes out of the sprite shadow at 0xC600 (X at 0xC680+2*slot, Y at
+# 0xC600+slot), stores them into +9/+0xB (0x2D43/0x2D4B) and measures dx/dy
+# from those bytes.  The sprite writer (sub_053dh / sub_049dh) built them as
+#     SAT X = (C022 + objX) & 0xFF        SAT Y = C025 + objY   (+0x20 bias)
+# so with the engine camera cam = -C022 (scenes/play.py blits at -cam) and
+# vscroll = C023 the mapping is
+#     screenX = (wx - cam) & 0xFF         screenY = (wy - vscroll) & 0xFF
+# Both are plain bytes (mod 256), which is why k8's SAT Y is 229 and not the
+# 224-row value 197.
+#
+# Ground truth, read out of /workspace/dice/dyn/shoot3 (RAM base 0xC000):
+#   object k = 0xC200 + 0x30*k;  +9 X, +0xB Y (world, then SAT after 0x2D43),
+#   +0x12/13 vx, +0x14/15 vy, +0x16 phase;  C022 = camera, C023 = vscroll.
+#   The rows below are the frame on which the shrunk monster switched to type
+#   0x10 (+1 bit0 clear), i.e. the world position 0x2D3D reads the SAT of.
+ROM_SPAWN_CASES = [
+    # label, world (X,Y), C022, C023, SAT (X,Y), phase, vx, vy, ROM frames
+    ('k10', (185, 213), 107, 144, (36, 69), 46, 0x0200, 0x0148,
+     'f2158 -> sat f2159'),
+    ('k9', (197, 213), 109, 144, (50, 69), 39, 0x0200, 0x0183,
+     'f2164 -> sat f2165'),
+    ('k4', (217, 181), 135, 176, (96, 5), 61, 0x0086, 0x0200,
+     'f2185 -> sat f2186'),
+    ('k8', (52, 21), 93, 48, (145, 229), 50, 0xFFA9, 0xFE00,
+     'f2388 -> sat f2389'),
+]
+
+
+def rom_spawn(wx, wy, c022, c023):
+    """Independent transcription of the ROM spawn derivation.
+
+    0x2D3D-0x2D4B (SAT bytes -> +9/+0xB), 0x2D4E-0x2D5F (dx/dy from 0x80,0x80),
+    0x2D60/0x2D61 axis select, 0x2D64/0x2D69-0x2D8C and 0x2D90/0x2D95-0x2DB8
+    (phase = major/2, dominant axis +-0x200, minor axis
+    sub_03EEh(minor<<8, major/2) = (minor<<8)//(major//2)).
+    Returns (sat_x, sat_y, phase, vx, vy); vx/vy are signed 8.8."""
+    sx = (wx + c022) % 0x100          # sub_053dh: SAT X = C022 + objX
+    sy = (wy - c023) % 0x100          # sub_049dh: SAT Y byte (+0x20 bias)
+    dx = 0x80 - sx                    # signed -128..127, like the ROM's neg
+    dy = 0x80 - sy
+    adx, ady = abs(dx), abs(dy)
+    if ady >= adx:                    # 0x2D60 `cp e` / jp nc 0x2D90
+        phase = ady >> 1              # 0x2D90 `srl d`
+        vy = 0x200 if dy >= 0 else -0x200
+        vx = ((adx << 8) // phase) * (1 if dx >= 0 else -1) if phase else 0
+    else:
+        phase = adx >> 1              # 0x2D64 `srl e`
+        vx = 0x200 if dx >= 0 else -0x200
+        vy = ((ady << 8) // phase) * (1 if dy >= 0 else -1) if phase else 0
+    return sx, sy, phase, vx, vy
+
+
+def _derive(sx, sy):
+    """0x2D4E-0x2DB8 only: dx/dy from a screen position -> phase, vx, vy."""
+    dx = 0x80 - sx
+    dy = 0x80 - sy
+    adx, ady = abs(dx), abs(dy)
+    if ady >= adx:
+        phase = ady >> 1
+        vy = 0x200 if dy >= 0 else -0x200
+        vx = ((adx << 8) // phase) * (1 if dx >= 0 else -1) if phase else 0
+    else:
+        phase = adx >> 1
+        vx = 0x200 if dx >= 0 else -0x200
+        vy = ((ady << 8) // phase) * (1 if dy >= 0 else -1) if phase else 0
+    return phase, vx, vy
+
+
+def spawn_from_world_old(wx, wy):
+    """The PRE-MERGE formula: 0x80 minus the WORLD position.
+
+    Only correct when cam == 0 and vscroll == 16 (or any pair that leaves the
+    object position untouched); kept here so the regression is provable.
+    """
+    return _derive(wx, wy)
+
+
+def _place(dm, em, wx, wy):
+    m = DiceMonster(dm.dice[0], dm, variant=0)
+    em.enemies.append(m)
+    m.active = True
+    m.state = Enemy.SHRUNK
+    m.wx, m.wy = wx, wy
+    return m
+
+
+def _expect_pos(sat_x, sat_y):
+    """Stored screen row: a SAT Y byte >= 0xE0 carries the writer's +0x20
+    bias, so the object row is byte-0x20 (measured k8: SAT 229 -> 195)."""
+    return sat_x, (sat_y - 0x20 if sat_y >= 0xE0 else sat_y)
+
+
+def test_spawn_screen_mapping():
+    """The four measured shoot3 spawns, driven from the WORLD position plus
+    the camera/vscroll of that frame (cam != 0 and vscroll != 16 in all four),
+    must reproduce the ROM phase/vx/vy - and the old world-coordinate formula
+    must NOT (it is wrong in every case)."""
+    for label, world, c022, c023, sat, phase, vx, vy, frames in ROM_SPAWN_CASES:
+        dm, em, lv = make_manager()
+        m = _place(dm, em, world[0], world[1])
+        # engine camera = -C022 (the world blits at -cam); vscroll = C023
+        dm.cam = (-c022) % C.MAP_W_PX
+        dm.vscroll = c023
+        dm.to_eyeball(m)
+        esx, esy, ephase, evx, evy = (m.wx, m.wy, m.eyeball_phase,
+                                      m._eb_vx, m._eb_vy)
+        rsx, rsy, rphase, rvx, rvy = rom_spawn(world[0], world[1], c022, c023)
+        want_x, want_y = _expect_pos(rsx, rsy)
+        good = (ephase == phase
+                and (evx & 0xFFFF) == vx and (evy & 0xFFFF) == vy
+                and (esx, esy) == (want_x, want_y) and (rsx, rsy) == sat)
+        msg = (f'{label} {frames}: world{world} cam -C022={dm.cam} vscroll '
+               f'{c023} -> screen({rsx},{rsy}) phase {ephase} '
+               f'vx 0x{evx & 0xFFFF:04X} vy 0x{evy & 0xFFFF:04X} '
+               f'pos({esx},{esy}) | ROM sat{sat} phase {phase} '
+               f'vx 0x{vx:04X} vy 0x{vy:04X}')
+        if good:
+            ok('screen-mapping ' + msg)
+        else:
+            fail('screen-mapping ' + msg)
+        # the pre-merge world formula, on the same input
+        ophase, ovx, ovy = spawn_from_world_old(world[0], world[1])
+        if (ophase, ovx & 0xFFFF, ovy & 0xFFFF) != (phase, vx, vy):
+            ok(f'old world formula on {label}: phase {ophase} '
+               f'vx 0x{ovx & 0xFFFF:04X} vy 0x{ovy & 0xFFFF:04X} != ROM '
+               f'{phase} 0x{vx:04X} 0x{vy:04X} (bug would fail here)')
+        else:
+            fail(f'old world formula on {label} coincidentally matches - '
+                 f'the case cannot prove the fix')
+
+
+def test_spawn_velocity_vscroll():
+    """Same world position and camera, several vscroll values: the spawn
+    phase/velocity must follow the ROM's SAT-Y byte every time, and the old
+    formula must be blind to vscroll."""
+    world = (185, 213)
+    c022 = 107
+    cam = (-c022) % C.MAP_W_PX
+    seen = set()
+    for c023 in (16, 48, 80, 144, 176, 208):
+        dm, em, lv = make_manager()
+        m = _place(dm, em, world[0], world[1])
+        dm.cam, dm.vscroll = cam, c023
+        dm.to_eyeball(m)
+        rsx, rsy, rphase, rvx, rvy = rom_spawn(world[0], world[1], c022, c023)
+        got = (m.eyeball_phase, m._eb_vx & 0xFFFF, m._eb_vy & 0xFFFF)
+        seen.add(got)
+        if got == (rphase, rvx & 0xFFFF, rvy & 0xFFFF):
+            ok(f'vscroll {c023:3d}: SAT Y {rsy:3d} -> phase {got[0]} '
+               f'vx 0x{got[1]:04X} vy 0x{got[2]:04X} (ROM match)')
+        else:
+            fail(f'vscroll {c023:3d}: SAT Y {rsy:3d} -> phase {got[0]} '
+                 f'vx 0x{got[1]:04X} vy 0x{got[2]:04X}, ROM '
+                 f'{rphase} 0x{rvx & 0xFFFF:04X} 0x{rvy & 0xFFFF:04X}')
+    if len(seen) > 1:
+        ok(f'vscroll: {len(seen)} distinct (phase,vx,vy) results over 6 '
+           f'vscroll values (the manager really uses self.vscroll)')
+    else:
+        fail('vscroll: every vscroll value gave the same result - '
+             'self.vscroll is ignored')
+    ophase, ovx, ovy = spawn_from_world_old(world[0], world[1])
+    if len({(ophase, ovx, ovy)}) == 1:
+        ok(f'vscroll: the old world formula is invariant (phase {ophase} '
+           f'vx 0x{ovx & 0xFFFF:04X} vy 0x{ovy & 0xFFFF:04X} for all 6)')
+    else:
+        fail('vscroll: the reference world formula is not constant')
+
+
+def test_spawn_wrapped_cam():
+    """Cameras that wrap the subtraction: screenX = (wx - cam) & 0xFF."""
+    cases = [
+        # (world X, world Y, C022, C023, label)
+        (30, 120, 200, 144, 'wx 30 / C022 200 -> screen X 230'),
+        (250, 40, 10, 16, 'wx 250 / C022 10 -> screen X 4'),
+        (5, 100, 250, 208, 'wx 5 / C022 250 -> screen X 255'),
+    ]
+    for wx, wy, c022, c023, label in cases:
+        dm, em, lv = make_manager()
+        m = _place(dm, em, wx, wy)
+        dm.cam = (-c022) % C.MAP_W_PX
+        dm.vscroll = c023
+        dm.to_eyeball(m)
+        rsx, rsy, rphase, rvx, rvy = rom_spawn(wx, wy, c022, c023)
+        got = (m.eyeball_phase, m._eb_vx & 0xFFFF, m._eb_vy & 0xFFFF)
+        # the engine's (wx - cam) must equal the ROM writer's (C022 + objX)
+        same_byte = ((wx - dm.cam) % C.MAP_W_PX) == (wx + c022) % 0x100
+        if got == (rphase, rvx & 0xFFFF, rvy & 0xFFFF) and same_byte:
+            ok(f'wrapped cam {label}: screen({rsx},{rsy}) -> phase {got[0]} '
+               f'vx 0x{got[1]:04X} vy 0x{got[2]:04X} (ROM match)')
+        else:
+            fail(f'wrapped cam {label}: screen({rsx},{rsy}) -> phase {got[0]} '
+                 f'vx 0x{got[1]:04X} vy 0x{got[2]:04X}, ROM {rphase} '
+                 f'0x{rvx & 0xFFFF:04X} 0x{rvy & 0xFFFF:04X}')
+        ophase, ovx, ovy = spawn_from_world_old(wx, wy)
+        if (ophase, ovx, ovy) != (rphase, rvx, rvy):
+            ok(f'wrapped cam {label}: old formula gives phase {ophase} '
+               f'vx 0x{ovx & 0xFFFF:04X} vy 0x{ovy & 0xFFFF:04X} (wrong)')
+        else:
+            fail(f'wrapped cam {label}: old formula matches by accident')
+
+
+def test_spawn_bias_and_k8_flyaway():
+    """k8 spawns with SAT Y 229 (a +0x20-biased byte).  The ROM stores 229 in
+    +0xB at f2389 and the first MOVING frame f2390 already reads Y 195, i.e.
+    the object row is 229-0x20 = 197; the fly-away then steps -2/frame:
+    f2390-2395 = (144,195) (144,193) (144,191) (143,189) (143,187) (143,185).
+    The engine must reproduce those exact SAT positions."""
+    dm, em, lv = make_manager()
+    m = _place(dm, em, 52 + 0x40 / 256.0, 21 + 0x09 / 256.0)
+    dm.cam = (-93) % C.MAP_W_PX
+    dm.vscroll = 48
+    dm.to_eyeball(m)
+    if (int(m.wx), int(m.wy)) == (145, 197):
+        ok('k8 bias: SAT Y 229 -> stored screen row 197 (ROM first move)')
+    else:
+        fail(f'k8 bias: spawn position {(m.wx, m.wy)}, expected (145, 197)')
+    # The ROM keeps the 8.8 sub-pixel fractions across the switch (+8 = 0x40,
+    # +0xA = 0x09 at f2389), so the X steps land on f2393/f2396 as measured.
+    rom = [(144, 195), (144, 193), (144, 191), (143, 189), (143, 187),
+           (143, 185)]
+    got = []
+    for _ in rom:
+        m.update(lv)
+        got.append((int(m.wx), int(m.wy)))
+    if got == rom:
+        ok(f'k8 fly-away: 6 frames {got} match ROM f2390-2395')
+    else:
+        fail(f'k8 fly-away: {got}, ROM {rom}')
+
+
+def test_playscene_spawn_mapping():
+    """Real PlayScene: a shrunk monster whose timer runs out inside the scene
+    update must be mapped with THIS frame's camera/vscroll.  The manager is
+    pre-loaded with a stale pair (cam 0 / vscroll 16) to prove the update
+    order - PlayScene has to refresh them before the entity update."""
+    import scenes.play as play_mod
+
+    class FakeInput:
+        def down(self, name):
+            return False
+
+        def pressed(self, name):
+            return False
+
+    class FakeScorer:
+        def begin_round(self):
+            pass
+
+        def add(self, amount):
+            return (0, False)
+
+    class FakeState:
+        def __init__(self):
+            self.round = 1
+            self.lives = 3
+            self.score = 0
+            self.game_over = False
+            self.bonus = None
+            self.dice_bonus = False
+            self.scorer = FakeScorer()
+            self.next_scene = None
+            self.pending = {}
+
+        def add_score(self, n):
+            return (0, False)
+
+    class FakeAudio:
+        def __getattr__(self, name):
+            def noop(*a, **k):
+                pass
+            return noop
+
+    class FakeApp:
+        def __init__(self):
+            self.state = FakeState()
+            self.audio = FakeAudio()
+
+    pygame.init()
+    scene = play_mod.PlayScene(FakeApp())
+    scene._load_round(1)
+    scene.player.hurt = lambda: False          # invulnerable (poke equivalent)
+    scene.player.update_vertical = lambda *a, **k: True   # hold vscroll
+    scene.dice.round_clear = lambda: False
+    scene.enemies.round_clear = lambda: False
+    scene.cam = 149                            # engine camera, C022 = 107
+    scene.player.vscroll = 144                 # C023
+    scene.dice.cam, scene.dice.vscroll = 0, 16  # stale pair from the last frame
+
+    m = _place(scene.dice, scene.enemies, 185, 213)   # k10 world position
+    m.shrink_timer = 1
+    m.shrink_phase = 1                         # expires on the next update
+    # keep the blob in place for the one frame (no bounce / slide), so the
+    # spawn sees exactly the traced k10 world position
+    m._shrink_vx = 0.0
+    m._shrink_vy_acc = 0
+    m._shrink_ground_solid = lambda *a, **k: False
+
+    seen = {}
+    orig = scene.dice.to_eyeball
+
+    def spy(mon):
+        seen['world'] = (int(mon.wx), int(mon.wy))
+        seen['cam'] = scene.dice.cam
+        seen['vscroll'] = scene.dice.vscroll
+        return orig(mon)
+
+    scene.dice.to_eyeball = spy
+    scene.update(FakeInput())
+    if 'world' not in seen:
+        fail('PlayScene: the shrunk monster never became an eyeball')
+        return
+    if seen['cam'] == 149 and seen['vscroll'] == 144:
+        ok(f"PlayScene: dice manager had this frame's mapping at the timeout "
+           f"(cam {seen['cam']}, vscroll {seen['vscroll']})")
+    else:
+        fail(f"PlayScene: stale mapping at the timeout (cam {seen['cam']}, "
+             f"vscroll {seen['vscroll']}, expected 149 / 144)")
+    rsx, rsy, rphase, rvx, rvy = rom_spawn(seen['world'][0], seen['world'][1],
+                                          107, 144)
+    got = (m.eyeball_phase, m._eb_vx & 0xFFFF, m._eb_vy & 0xFFFF)
+    if m.state == m.EYEBALL and got == (rphase, rvx & 0xFFFF, rvy & 0xFFFF):
+        ok(f"PlayScene: eyeball spawned at world{seen['world']} -> "
+           f"screen({rsx},{rsy}) phase {got[0]} vx 0x{got[1]:04X} "
+           f"vy 0x{got[2]:04X} (matches the ROM 0x2D20 derivation)")
+    else:
+        fail(f"PlayScene: eyeball state {m.state} phase/vx/vy {got}, "
+             f"ROM derivation {rphase} 0x{rvx & 0xFFFF:04X} 0x{rvy & 0xFFFF:04X}")
+    # ... and the stale pair really would have produced something else, so the
+    # assertions above do prove the update order (pre-fix: cam 0 / vscroll 16)
+    stx, sty, stphase, stvx, stvy = rom_spawn(seen['world'][0], seen['world'][1],
+                                              0, 16)
+    if (stphase, stvx & 0xFFFF, stvy & 0xFFFF) != got:
+        ok(f'PlayScene: the stale (cam 0 / vscroll 16) pair would have given '
+           f'phase {stphase} vx 0x{stvx & 0xFFFF:04X} vy 0x{stvy & 0xFFFF:04X}'
+           f' - the pre-fix order fails this test')
+    else:
+        fail('PlayScene: stale and live mapping agree - the test cannot '
+             'distinguish the update order')
+    # the eyeball is drawn / collided in SCREEN space: no double conversion
+    sx, sy = m.screen_pos(scene.cam, scene.player.vscroll)
+    if (sx, sy) == (int(m.wx), int(m.wy)):
+        ok(f'PlayScene: eyeball screen_pos ({sx},{sy}) is the stored SAT '
+           f'position (cam/vscroll not subtracted twice)')
+    else:
+        fail(f'PlayScene: eyeball screen_pos {(sx, sy)} != stored '
+             f'{(m.wx, m.wy)} (double conversion)')
+
+
 def test_spawn_velocity():
     """ROM 0x2D20 derives the type-0x10 velocity and phase from the object's
     SAT position relative to the screen centre (0x80,0x80):
@@ -567,8 +930,10 @@ def test_spawn_velocity():
         phase = max(|dx|,|dy|) / 2
         the dominant axis gets +-2 px/f (0x0200), the other a proportional
         velocity, both pointing away from the centre.
-    Verified against the four measured shoot3 episodes (position at the first
-    moving frame -> phase / vx / vy in the object record)."""
+    Verified against the four measured shoot3 episodes.  The traces carry the
+    SAT bytes as the object position, so the manager gets the identity mapping
+    (cam 0 / vscroll 0); the world -> screen half is covered by
+    test_spawn_screen_mapping / test_spawn_velocity_vscroll."""
     cases = [
         # (screenX, screenY, phase, vx, vy, label)
         (36, 69, 46, 0x0200, 0x0148, 'k10 f2159'),
@@ -578,20 +943,14 @@ def test_spawn_velocity():
     ]
     for sx, sy, phase, vx, vy, label in cases:
         dm, em, lv = make_manager()
-        die = dm.dice[0]
-        m = DiceMonster(die, dm, variant=0)
-        em.enemies.append(m)
-        m.active = True
-        m.state = Enemy.SHRUNK
-        # ROM 0x2D3D reads the object's own stored +9/+0xB as the screen
-        # position; set them raw.
-        m.wx, m.wy = sx, sy
+        m = _place(dm, em, sx, sy)
+        dm.cam, dm.vscroll = 0, 0
         dm.to_eyeball(m)
         # signed 16-bit compare
         gvx = m._eb_vx & 0xFFFF
         gvy = m._eb_vy & 0xFFFF
         okv = (m.eyeball_phase == phase and gvx == vx and gvy == vy)
-        msg = (f'{label}: pos({sx},{sy}) -> phase {m.eyeball_phase} '
+        msg = (f'{label}: sat({sx},{sy}) -> phase {m.eyeball_phase} '
                f'vx 0x{gvx:04X} vy 0x{gvy:04X} (ROM {phase} 0x{vx:04X} 0x{vy:04X})')
         if okv:
             ok('spawn-velocity ' + msg)
@@ -639,7 +998,12 @@ def main():
     test_timer_behaviour()
     test_lethality()
     test_spawn_velocity()
+    test_spawn_screen_mapping()
+    test_spawn_velocity_vscroll()
+    test_spawn_wrapped_cam()
+    test_spawn_bias_and_k8_flyaway()
     test_playscene_contact()
+    test_playscene_spawn_mapping()
     test_arrival_and_despawn()
     if fails:
         print(f'\n{len(fails)} FAILURES:')

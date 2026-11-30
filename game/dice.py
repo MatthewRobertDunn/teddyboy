@@ -53,6 +53,21 @@ import game.constants as C
 from game import atlas
 from game.enemy import Enemy
 
+# ---- eyeball spawn mapping (ROM 0x2D20 / 0x2D3D) ---------------------------
+# 0x2D3D does NOT read the object's world position: it loads the object's own
+# SAT bytes out of the sprite shadow at 0xC600 (`ld h,0c6h / ld c,(hl)` for X,
+# `res 7,l / srl l / ld b,(hl)` for Y), writes them back into +9/+0xB
+# (0x2D43/0x2D4B) and derives dx/dy from those bytes.  The sprite writer that
+# fills the shadow stores plain bytes (ROM sub_053dh/sub_049dh):
+#     SAT X = (C022 + objX) & 0xFF      SAT Y = C025 + objY   (+0x20 bias)
+# so the screen position is a BYTE pair, not a 224-row name-table pair:
+#     screenX = (wx - cam) & 0xFF       screenY = (wy - vscroll) & 0xFF
+# with the engine camera cam = -C022 (scenes/play.py) and vscroll = C023.
+SAT_WRAP = 0x100            # SAT X/Y are bytes: they wrap at 256, not at 224
+SAT_Y_BIAS = 0x20           # sub_049dh adds 0x20 to a SAT Y >= 0xC0 so rows
+                            # 192..223 stay visible on the 224-line screen:
+                            # a SAT Y byte >= 0xE0 therefore means "row +0x20"
+
 
 class Die:
     """One die record (ROM 0xCB82 + 16*index, 16 bytes).
@@ -345,7 +360,7 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
         ny = self.wy + dy
         if ny >= clamp_y:
             ny = clamp_y
-        self.wy = ny % C.VSCROLL_WRAP
+        self.wy = ny % SAT_WRAP
 
     def _eb_step(self, vx_8_8, vy_8_8, clamp_y=None):
         """Advance the eyeball by one frame of 8.8 velocity.
@@ -353,7 +368,12 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
         The ROM adds the velocity to the object's position accumulator each
         frame and moves by the integer (high byte) part; the low byte carries.
         This reproduces the measured X/Y cadence (e.g. vy=0x0148 -> +1,+1,+2).
-        ``clamp_y`` pins the descent at the TIME bar (state 0x18)."""
+        ``clamp_y`` pins the descent at the TIME bar (state 0x18).
+
+        Both axes are SAT bytes, so both wrap at 256 (SAT_WRAP), not at the
+        224-row name-table height: a negative 8.8 velocity carries as a byte
+        (vy = 0xFE00 gives dy = 0xFE, i.e. -2 through the wrap) and k8's
+        screen Y runs 229 -> 195 -> 193 ... inside one 256-byte field."""
         self._eb_vx_acc = (self._eb_vx_acc + vx_8_8) & 0xFFFF
         self._eb_vy_acc = (self._eb_vy_acc + vy_8_8) & 0xFFFF
         dx = self._eb_vx_acc >> 8
@@ -364,7 +384,7 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
         ny = self.wy + dy
         if clamp_y is not None and ny >= clamp_y:
             ny = clamp_y
-        self.wy = ny % C.VSCROLL_WRAP
+        self.wy = ny % SAT_WRAP
 
     # --------------------------------------------------------------- queries
     def can_collect(self):
@@ -381,6 +401,22 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
         direct eyeball/player SAT overlaps at f2196-2231 (dx 0..10, dy 1..22)
         and C016 stays 0x82 (playing) throughout - the player never dies."""
         return self.active and self.state == Enemy.ALIVE
+
+    # -------------------------------------------------------------- geometry
+    def screen_pos(self, cam, vscroll=C.VSCROLL_Y):
+        """Screen position for drawing / contact.
+
+        The eyeball bug lives in SCREEN space: ROM 0x2D43/0x2D4B overwrite the
+        object's +9/+0xB with the SAT bytes and the fly-away handlers add the
+        8.8 velocity to those bytes (the sprite writer at sub_053dh then adds
+        C022 back).  So during the EYEBALL state wx/wy already ARE the screen
+        bytes - subtracting cam/vscroll here would double-convert.
+
+        The % 224 on Y is not a conversion: it is sub_049dh's +0x20 bias for
+        rows 192..223 (a stored row >= 224 is drawn at row-0x20)."""
+        if self.state == self.EYEBALL:
+            return (int(self.wx) % C.MAP_W_PX, int(self.wy) % C.VSCROLL_WRAP)
+        return super().screen_pos(cam, vscroll)
 
     # ------------------------------------------------------------------ draw
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
@@ -584,18 +620,29 @@ class DiceManager:
           the dominant axis gets 2 px/f (0x0200), the other gets a velocity
           proportional to its share, both pointing AWAY from the centre.
         Measured: k10 phase 46 vx 0x0200 vy 0x0148; k9 phase 39 vy 0x0183;
-        k4 phase 61 vx 0x0086; k8 phase 50 vx 0xFFA9 vy 0xFE00."""
+        k4 phase 61 vx 0x0086; k8 phase 50 vx 0xFFA9 vy 0xFE00.
+
+        ``monster.wx/wy`` are WORLD coordinates here (object +9/+0xB before the
+        switch), so the screen position has to be mapped first: 0x2D3D reads
+        the object's SAT bytes, which the sprite writer built from the frame's
+        camera/vscroll (see SAT_WRAP above).  PlayScene refreshes
+        ``self.cam``/``self.vscroll`` BEFORE the entity update for this."""
         monster.state = DiceMonster.EYEBALL
         monster.eyeball_state = DiceMonster.EB_S10
         monster.eyeball_frames = 0
         monster.eyeball_frame_in_state = 0
         self.eyeballs_alive += 1                     # ROM 0xC047
         self.eyeballs_total += 1                     # ROM 0xC048
-        # ROM 0x2D3D reads the object's OWN stored +9/+0xB as the screen
-        # position (the eyeball has just been re-anchored to the sprite slot)
-        # and measures the delta to the screen centre 0x80,0x80.
-        dx = 0x80 - int(monster.wx)
-        dy = 0x80 - int(monster.wy)
+        # ROM 0x2D3D/0x2D42: SAT X = (C022 + objX) & 0xFF, SAT Y = the same
+        # byte add on C023.  The engine camera is cam = -C022 (the world blits
+        # at -cam), so the object's SCREEN bytes are
+        #     screenX = (wx - cam) & 0xFF   screenY = (wy - vscroll) & 0xFF
+        # Using the raw world position here (the pre-merge bug) only happened
+        # to work for a camera at 0 / vscroll 16.
+        sx = (int(monster.wx) - int(self.cam)) % SAT_WRAP
+        sy = (int(monster.wy) - int(self.vscroll)) % SAT_WRAP
+        dx = 0x80 - sx
+        dy = 0x80 - sy
         adx, ady = abs(dx), abs(dy)
         major = max(adx, ady)
         minor = min(adx, ady)
@@ -611,8 +658,22 @@ class DiceManager:
         else:
             monster._eb_vy = C.EYEBALL_S10_VX * (1 if dy >= 0 else -1)
             monster._eb_vx = minor_vel * (1 if dx >= 0 else -1)
-        monster._eb_vx_acc = 0
-        monster._eb_vy_acc = 0
+        # ROM 0x2D20 only rewrites the integer bytes +9/+0xB - the 8.8
+        # sub-pixel fractions at +8/+0xA survive the switch and keep carrying
+        # in the fly-away (measured k8: +8 = 0x40 at f2389, and the X step
+        # lands on f2393/f2396, not f2392/f2395).  Carry them over.
+        monster._eb_vx_acc = int(round(
+            (monster.wx - int(monster.wx)) * 256)) & 0xFF
+        monster._eb_vy_acc = int(round(
+            (monster.wy - int(monster.wy)) * 256)) & 0xFF
+        # ROM 0x2D43/0x2D4B store the SAT bytes back into +9/+0xB: from here on
+        # the object position IS the screen position (see screen_pos), so the
+        # fly-away runs in screen space and the sprite writer adds cam back.
+        # A SAT Y byte >= 0xE0 carries sub_049dh's +0x20 wrap bias; the object
+        # row it stands for is byte-0x20 (measured k8: SAT Y 229 at f2389 ->
+        # object Y 195 on the first moving frame f2390).
+        monster.wx = sx
+        monster.wy = sy - SAT_Y_BIAS if sy >= SAT_WRAP - SAT_Y_BIAS else sy
         die = monster.die
         die.collected += 1
         if die.collected >= die.required:
