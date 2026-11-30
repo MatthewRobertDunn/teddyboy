@@ -551,3 +551,49 @@ the hit lands on the wall tile directly. Dice/entity-block bytes
   list the folder, and `tools/test_assets.py` guards that every runtime-loaded
   atlas file exists, no code references the removed directory/loader and the
   packaged manifest stays free of it.
+
+### 9. Per-screen background pattern banks (title logo vs bonus item icons)
+
+The bonus-rendering merge exposed a real ROM behaviour the asset pack had
+collapsed: the emulator reloads part of the background pattern table per
+screen.  VRAM `0x2000+352*8` — nametable tiles **352-375** — holds the right
+part of the TEDDY BOY title logo on the title screen and the six 2x2 item
+icons on the bonus round (`assets/bg_patterns.json` had been overwritten with
+the bonus art, so the merged title rendered the icons for a 2685 px logo
+diff; master's file had the logo, which broke the bonus icons for the same
+tile numbers).
+
+`assets/bg_patterns.json` (boot set, logo 352-380) and
+`assets/bg_patterns_bonus.json` (bonus reload of 352-375) are now two
+`atlas` **banks** (`BG_BANK_DEFAULT` / `BG_BANK_BONUS`); every drawing caller
+names the bank of its screen — title logo / gameplay playfield + HUD / dice
+blocks / floor fire = default, bonus-round playfield + item icons / tally /
+SPECIAL / PERFECT = bonus — and surfaces are cached per
+`(bank, tile, palette)`.  Tiles the bonus bank does not override fall back to
+the default bank (the ROM only rewrites that block).  Audited
+`atlas.bg_tile` callers: `scenes/title.py` (logo), `scenes/play.py`
+(floor-fire tiles), `scenes/bonusround.py` (`_blit` + tally icons),
+`game/level.py` (`build_surface`/`paint_cell`/`draw_block` via
+`Level(index, bg_bank=…)`) and `game/dice.py` (die blocks via
+`DiceManager(…, bg_bank=…)`); `scenes/intro.py`, `gameover.py`, `pause.py`
+and `bonus.py` draw only font glyphs/sprites, which are bank-independent.
+
+Verification (`tools/test_bg_banks.py`, 31 checks, all passing):
+
+* title logo (17x4 tiles at 56,32) vs the ROM frame — **0 px differ**
+  (`tools/reference/title_rom.png`, from `d_title/f00100.ppm`; the earlier
+  `f00080` frame is mid-draw, only 11 of 32 logo rows on screen).  The whole
+  screen matches apart from the documented HUD-score/copyright rows, i.e.
+  master's title rendering is restored exactly (129 px outside the logo).
+* bonus tally vs the ROM frame — still **0/49152 px**; all six item icons at
+  their ROM slots pixel-exact; the 24 icon tiles still match the ROM VRAM
+  (`tools/test_bonus_render.py` md5 unchanged); SPECIAL/PERFECT unchanged.
+* bank isolation asserted directly: the 24 shared tile numbers render
+  differently in the two banks, tiles outside 352-375 resolve identically,
+  the cache is keyed per bank, an unknown bank raises `ValueError`, the
+  bonus playfield icon is the bonus-bank art, and no round nametable
+  references 352-375 (so the gameplay playfield is byte-identical under
+  either bank).
+* the old single-mapping atlas would fail both ways: forcing the boot set on
+  the bonus tally breaks 907 px (confined to the six 16x16 icon slots), and
+  forcing the bonus set on the title breaks 2685 px of the logo.

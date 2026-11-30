@@ -18,9 +18,18 @@ the VRAM bases, that would swap the art:
                                   dice 388-402, platform bricks 384-387)
    assets/bg_patterns_0x3000.json more background art (same tile numbers,
                                   VRAM 0x3000.. = tiles 384-447)
+   assets/bg_patterns_bonus.json  the bonus-round RELOAD of tiles 352-375
+                                  (item icons instead of the title logo)
    assets/sprite_patterns.json    sprite patterns 0..97 (VRAM 0x0000..;
                                   player 21-44, enemies 56-79, timer bar
                                   5-11, bullet 2)
+
+The ROM does not keep one background pattern table for the whole game: it
+rewrites tiles 352-375 when the bonus round starts (title logo -> item icons).
+Those two pattern sets are kept as separate BANKS - see BG_BANK_DEFAULT /
+BG_BANK_BONUS and :func:`bg_tile` - and every drawing caller names the bank of
+the screen it paints, so the logo and the icons can never leak into each
+other's screens.
 
 All tile/sprite surfaces are built from the raw 4bpp rows in the JSON so that
 any palette can be applied at load time; they are cached per palette.  Any
@@ -154,7 +163,7 @@ def _surface(rows, pal, transparent_first=False):
 _bg_cache = {}
 _spr_cache = {}
 _glyph_cache = {}
-_bg_index = None          # vram tile number -> (json name, index)
+_bg_index = {}            # bank -> {vram tile number: (json name, index)}
 _spr_index = None         # vram pattern number -> atlas index
 
 # sprite_patterns.json is *almost* vram-ordered (atlas index k usually holds
@@ -189,16 +198,46 @@ def _build_spr_index():
     _spr_index.update(_SPR_DUPLICATE_FIX)
 
 
-def _build_bg_index():
-    """Map nametable tile numbers (256..511) onto the two BG atlas files.
+# ------------------------------------------------------------------- banks
+# The ROM RELOADS part of the background pattern table per screen: VRAM
+# 0x2000+352*8 (nametable tiles 352-375) holds the TEDDY BOY title logo on the
+# title screen and the six bonus item icons on the bonus round / tally /
+# SPECIAL BONUS screens (measured: d_title/f00100.bin vs the bonus frames).
+# One global tile->art mapping therefore cannot be right for both, so the
+# atlas keeps one PATTERN BANK per pattern set and every caller names the bank
+# its screen shows:
+#
+#   BG_BANK_DEFAULT  the pattern set the ROM loads at boot and keeps for the
+#                    title, round intro, gameplay, HUD, game over and every
+#                    other screen: the title logo lives at 352-380 here.
+#   BG_BANK_BONUS    the bonus-round reload: the 24 item-icon tiles
+#                    (0x160-0x177 = 352-375) replace the logo tiles.  Only
+#                    the tiles the ROM actually rewrites are listed; every
+#                    other tile falls back to BG_BANK_DEFAULT (the ROM only
+#                    reloads that block, the rest of the table is untouched).
+#
+# Surfaces are cached per (bank, tile, palette) so a screen never pays twice.
+BG_BANK_DEFAULT = 'default'
+BG_BANK_BONUS = 'bonus'
+BG_BANKS = (BG_BANK_DEFAULT, BG_BANK_BONUS)
 
-    bg_patterns.json holds VRAM 0x2000.. (tiles 256-383) and
-    bg_patterns_0x3000.json holds VRAM 0x3000.. (tiles 384-447: platform
-    bricks 384-387, dice faces 388-402, spares).
+# bank -> atlas files that make up that bank (later file wins on a collision)
+_BG_BANK_FILES = {
+    BG_BANK_DEFAULT: ('bg_patterns.json', 'bg_patterns_0x3000.json'),
+    BG_BANK_BONUS: ('bg_patterns_bonus.json',),
+}
+
+
+def _build_bg_index(bank=BG_BANK_DEFAULT):
+    """Map nametable tile numbers (256..511) onto that bank's atlas files.
+
+    bg_patterns.json holds VRAM 0x2000.. (tiles 256-383: font 256-303, logo
+    352-380, decorations) and bg_patterns_0x3000.json holds VRAM 0x3000..
+    (tiles 384-447: platform bricks 384-387, dice faces 388-402, spares).
+    bg_patterns_bonus.json holds the bonus-round reload of 352-375.
     """
-    global _bg_index
-    _bg_index = {}
-    for fname in ('bg_patterns.json', 'bg_patterns_0x3000.json'):
+    index = {}
+    for fname in _BG_BANK_FILES[bank]:
         d = _json(fname)
         for idx, t in d['tiles'].items():
             vn = t.get('vram_tile_number')
@@ -206,17 +245,38 @@ def _build_bg_index():
                 vn = 256 + int(idx) if fname == 'bg_patterns.json' \
                     else 384 + int(idx)
             # the 0x3000 atlas wins for tiles >= 384 (dice/platform art)
-            if vn not in _bg_index or fname.endswith('0x3000.json'):
-                _bg_index[vn] = (fname, int(idx))
+            if vn not in index or fname.endswith('0x3000.json'):
+                index[vn] = (fname, int(idx))
+    _bg_index[bank] = index
+    return index
 
 
-def bg_tile(tile_number, bg_pal):
-    """Background art for a nametable tile number (256..511)."""
-    key = (tile_number, tuple(bg_pal))
+def bg_bank_tiles(bank=BG_BANK_DEFAULT):
+    """{nametable tile: (json name, index)} for a bank (built on demand)."""
+    if bank not in BG_BANKS:
+        raise ValueError('unknown background bank %r (expected one of %r)'
+                         % (bank, BG_BANKS))
+    if bank not in _bg_index:
+        _build_bg_index(bank)
+    return _bg_index[bank]
+
+
+def bg_tile(tile_number, bg_pal, bank=BG_BANK_DEFAULT):
+    """Background art for a nametable tile number (256..511) in ``bank``.
+
+    ``bank`` selects the ROM pattern set of the screen being drawn: leave it
+    at BG_BANK_DEFAULT for the title (logo at 352-380), the round intro, the
+    gameplay playfield/HUD, the game over screen and anything else, and pass
+    BG_BANK_BONUS from the bonus round (playfield + tally/SPECIAL/PERFECT) so
+    the item icons at 352-375 are the bonus art instead of the title logo.
+    Tiles the bonus bank does not override fall back to the default bank.
+    """
+    key = (bank, tile_number, tuple(bg_pal))
     if key not in _bg_cache:
-        if _bg_index is None:
-            _build_bg_index()
-        hit = _bg_index.get(tile_number)
+        tiles = bg_bank_tiles(bank)
+        hit = tiles.get(tile_number)
+        if hit is None and bank != BG_BANK_DEFAULT:
+            hit = bg_bank_tiles(BG_BANK_DEFAULT).get(tile_number)
         if hit is None:                     # unknown tile -> backdrop colour
             _warn_once('bg:%d' % tile_number,
                        'no art for nametable tile %d' % tile_number)
@@ -283,37 +343,63 @@ def death_pattern(pattern, spr_pal):
     return _spr_death_cache[key]
 
 
-def glyph(ch, pal):
-    """8x8 font glyph (tile = 256 + ord(c))."""
-    key = (ch, tuple(pal))
+def glyph(ch, pal, color=None):
+    """8x8 font glyph (tile = 256 + ord(c)).
+
+    ``color`` (optional) recolours the glyph: every inked pixel (the atlas art
+    uses CRAM index 4, the title-screen font) is drawn with ``pal[color]``.
+    The ROM rewrites the font pattern tiles per screen so that the same glyph
+    shape is inked in CRAM index 1 (round intro), 2 (bonus tally / message) or
+    4 (title); the shape is identical (verified glyph-by-glyph against
+    /tmp/br8/f01300.bin), so recolouring reproduces those screens exactly.
+    """
+    key = (ch, tuple(pal), color)
     if key not in _glyph_cache:
         g = _json('glyphs.json')['glyphs'].get(ch)
         if g is None:
             _warn_once('glyph:%r' % ch, 'no glyph for %r' % ch)
             s = pygame.Surface((TILE, TILE), pygame.SRCALPHA)
-        else:
+        elif color is None:
             s = _surface(g['pixels'], pal, transparent_first=True)
+        else:
+            s = pygame.Surface((TILE, TILE), pygame.SRCALPHA)
+            ink = pal[color]
+            for y, row in enumerate(g['pixels']):
+                for x, v in enumerate(row):
+                    if v != '0':
+                        s.set_at((x, y), ink)
         _glyph_cache[key] = s
     return _glyph_cache[key]
 
 
-def text(surf, s, x, y, pal, spacing=8):
+def text(surf, s, x, y, pal, spacing=8, color=None):
     """Blit a string of glyphs (SMS font, tile = 256+ord)."""
     for i, ch in enumerate(s):
-        surf.blit(glyph(ch, pal), (x + i * spacing, y))
+        surf.blit(glyph(ch, pal, color), (x + i * spacing, y))
+
+
+def text_right(surf, s, x_right, y, pal, spacing=8, color=None):
+    """Blit ``s`` so its last glyph ends at ``x_right`` (ROM right-aligned BCD
+    print: the tally HUD/per-item/total values are printed into a field whose
+    right edge is fixed - verified /tmp/br8/f01300, /tmp/br10/f01899)."""
+    text(surf, s, x_right - len(s) * spacing, y, pal, spacing=spacing,
+         color=color)
 
 
 # ------------------------------------------------------------ composed blocks
 def sprite_block(patterns, spr_pal, flip=False):
-    """2 columns x 3 rows of 8x8 sprite patterns -> 16x24 RGBA Surface.
+    """2-column block of 8x8 sprite patterns as measured in the SAT.
 
     ``patterns`` = (top-left, top-right, mid-left, mid-right, low-left,
-    low-right) as measured in the sprite attribute table.
+    low-right) for the usual 16x24 figure; 4 patterns give a 16x16 figure
+    (the live denden / the SPECIAL BONUS snail icon are 2x2 in the ROM SAT).
+    The surface height follows the pattern count: 24 px for 6, 16 px for 4.
     """
     key = (patterns, tuple(spr_pal), flip)
     c = _spr_cache.setdefault(('block',), {})
     if key not in c:
-        s = pygame.Surface((16, 24), pygame.SRCALPHA)
+        h = 8 * ((len(patterns) + 1) // 2)
+        s = pygame.Surface((16, h), pygame.SRCALPHA)
         for i, p in enumerate(patterns):
             t = sprite_pattern(p, spr_pal)
             if flip:

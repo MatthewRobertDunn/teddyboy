@@ -469,10 +469,14 @@ class DiceManager:
     """Owns the die records, the shared hatch scheduler, the timer unit and
     the round-clear predicate (ROM 0x071D/0x079C/0x1E84/0x2EBB)."""
 
-    def __init__(self, level, surface, bg_pal, enemies):
+    def __init__(self, level, surface, bg_pal, enemies,
+                 bg_bank=atlas.BG_BANK_DEFAULT):
         self.level = level
         self.surface = surface
         self.bg_pal = bg_pal
+        # atlas background-pattern bank the dice blocks are stamped from: the
+        # gameplay rounds use the default bank (the ROM's boot pattern set)
+        self.bg_bank = bg_bank
         self.enemies = enemies           # the shared EnemyManager list
         self.dice = []
         self.events = []                 # (frame, event) log for verification
@@ -522,7 +526,8 @@ class DiceManager:
             if rr >= C.VSCROLL_WRAP // C.TILE:
                 break
             self.surface.blit(
-                atlas.bg_tile(C.NAMETABLE_TILE_BASE | tile_byte, self.bg_pal),
+                atlas.bg_tile(C.NAMETABLE_TILE_BASE | tile_byte, self.bg_pal,
+                              bank=self.bg_bank),
                 (col * C.TILE, rr * C.TILE))
 
     def _stamp_block(self, die, pips=None):

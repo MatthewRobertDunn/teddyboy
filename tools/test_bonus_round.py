@@ -27,9 +27,10 @@ engine regressions are caught.  (A previous version of this test expected an
 occurrence-capped formula and shot all 20 dice past the 12-prize end flag;
 both were wrong - the ROM pairs adjacent reveals and stops at 12 prizes.)
 
-Known pre-existing (on master too): the live denden sprite (SAT patterns
-0x50/0x51) has no extracted atlas art, so drawing it warns once per pattern
-and renders blank - cosmetic only, the gameplay checks are unaffected.
+Known pre-existing (on master too): the live denden sprite art is extracted in
+assets/sprite_patterns.json (patterns 0x50-0x53, 16x16 2x2 block, verified
+pixel-exact against the ROM SAT in /tmp/br7/f01048-f01080 and the live frame
+f01050.ppm) - see tools/test_bonus_render.py for the rendering checks.
 
 Usage:  SDL_VIDEODRIVER=dummy python3 tools/test_bonus_round.py
 """

@@ -437,6 +437,56 @@ BONUS_EXTRA_GROUPS = ((3, 21, 11, 17), (1, 6, 8, 14, 19))  # BONUSROUND: 0x3D7F/
 BONUS_TALLY_FRAMES = 240                 # BONUSROUND: frames for the tally screen
 BONUS_MESSAGE_FRAMES = 180               # BONUSROUND: frames for the snail msg screen
 
+# ------------------------------------------------------- BONUS SCREENS (0x37D3)
+# Pixel coordinates measured from the ROM nametable dumps (col*8, row*8):
+#   /tmp/br8/f01200-f01300  normal tally, chain [1,1,2,3,4,5,6,2,2,3,1,6]
+#                           -> per-item 800/2000/2000/2000/5000/20000, BONUS 31800
+#   /tmp/br10/f01898-f01899 tally with all-zero values (proves right alignment)
+#   /tmp/tp/f01321          PERFECT BONUS screen (pair chain, 1,000,000)
+#   /tmp/br7/f01351-f01496  SPECIAL BONUS (denden death, 120PTS.)
+# Both screens use the 'bonus_tally' CRAM state measured from those frames
+# (backdrop 0x35, white ink index 2) and hide the TIME bar / player sprites
+# (ROM SAT Y = 0xE0), so the tally draws no sprites at all.
+BONUS_TALLY_INK = 2                      # CRAM index of the white font on 0x37D3
+BONUS_HUD_LABEL_X = 16                   # "TOP"/"1UP" at nametable column 2
+BONUS_HUD_TOP_Y = 8                      # row 1 (value row 3 = y+16)
+BONUS_HUD_1UP_Y = 48                     # row 6 (value row 8 = y+16)
+BONUS_HUD_SCORE_RIGHT = 80               # scores right-aligned at column 9
+BONUS_TALLY_ICON_X = (16, 144)           # columns 2 / 18 (16x16 icons)
+BONUS_TALLY_ICON_Y = (88, 112, 136)      # rows 11 / 14 / 17
+BONUS_TALLY_SCORE_RIGHT = (112, 240)     # value right edge, columns 14 / 30
+BONUS_TALLY_LABEL_X = 72                 # "BONUS" at column 9
+BONUS_TALLY_TOTAL_RIGHT = 176            # total right-aligned at column 21
+BONUS_PERFECT_LABEL_X = 40               # "PERFECT BONUS" at column 5
+BONUS_PERFECT_TOTAL_RIGHT = 208          # total right-aligned at column 25
+BONUS_TOTAL_Y = 176                      # row 22
+# SPECIAL BONUS screen: snail icon at (16,112) and the three text lines.
+# The icon is drawn by the ROM as SPRITE patterns 77 75 / 7B 79: the nametable
+# words there are 0x0877/0x0875/0x087B/0x0879, i.e. tile_info bit0 CLEAR (so
+# the tile index stays 8-bit: VRAM 0x77*32 = 0xEE0, the sprite pattern table)
+# and bit3 SET (sprite palette).  Verified pixel-exact against /tmp/br7/f01496.
+# "PTS." is ROM tile 0x25 (the glyph atlas' '%').
+BONUS_SPECIAL_ICON = (0x77, 0x75, 0x7B, 0x79)
+BONUS_SPECIAL_ICON_X = 16
+BONUS_SPECIAL_ICON_Y = 112
+BONUS_SPECIAL_TEXT = (
+    (64, 96, 'CONGRATULATIONS!'),
+    (40, 120, 'SPECIAL BONUS'),
+    (184, 120, '120PTS%'),   # ROM tile 0x25 ('%' glyph = the PTS. dot)
+    (24, 160, 'BUT DON"T TOUCH THE DENDEN!'),   # ROM 0x34B0: quote, not apostrophe
+)
+# DENDEN live sprite: SAT slots 27-31 in /tmp/br7/f01048-f01080 are a 2x2
+# 16x16 block at X=200/208, Y=91/99 -> sprite patterns 50 51 / 52 53 (VRAM
+# 0x0000 + pattern*32, R6 = 0xFB -> sprite base 0).  Verified pixel-exact
+# against the live frame /tmp/br7/f01050.ppm.
+BONUS_DENDEN_PATTERNS = (0x50, 0x51, 0x52, 0x53)
+# SNAIL eyeball bug (item 7): a single 8x8 SPRITE, not a BG tile.  /tmp/br11
+# (snail reveal at f980) puts SAT slot 27 at X=107 Y=114 pattern 0x0D, and
+# that pattern reproduces /tmp/br11/f01000.ppm (107,115) exactly (54/54
+# inked px); f1005 shows the other phase, pattern 0x0C.  The animation
+# cadence is not measured, so the first captured frame (0x0D) is drawn.
+BONUS_EYEBALL_PATTERN = 0x0D
+
 # --------------------------------------------------------- floor-fire / collapse
 # Traced frame-by-frame from the ROM (/tmp/ff_run3, a poke-assisted idle run
 # that survives the round-1 enemies).  Three states, all driven by the player

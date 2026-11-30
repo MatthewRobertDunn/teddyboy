@@ -50,7 +50,9 @@ def main():
     # ---- 1. inclusion rules (pure functions) -----------------------------
     keep = [
         'main.py', 'game/player.py', 'assets/levels.json',
+        'assets/bg_patterns.json', 'assets/bg_patterns_bonus.json',
         'assets/audio/songs/music_game.ogg', 'tools/package.py',
+        'tools/reference/title_rom.png',
         'tools/replay.py', 'README.md', 'DESIGN.md', 'VERIFICATION.md',
         'audio/FIX_NOTES.md', '.gitignore', 'Makefile', 'run.sh',
         'verification/play_vs_emulator.png',
