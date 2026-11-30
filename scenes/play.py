@@ -75,6 +75,12 @@ class PlayScene(Scene):
         self.bullets = BulletManager()
         self.hud = Hud(self.state)
         self.hud.timer_frames = C.TIMER_START_UNITS * 256
+        # EYEBALL timer bite (ROM 0x149B called from the type-0x18 handler
+        # 0x2E82): the dice manager needs the HUD to remove a bar pixel, and
+        # the camera/vscroll to derive the spawn fly-away velocity (0x2D20).
+        self.dice.hud = self.hud
+        self.dice.cam = self.cam
+        self.dice.vscroll = self.player.vscroll
         self.cam = 0
         self.mode = 'play'
         self.timer = 0
@@ -336,6 +342,11 @@ class PlayScene(Scene):
 
         # 7. enemies + the shared DICE hatch scheduler (ROM 0x071D/0x079C)
         self.enemies.update(self.level)
+        # the dice manager needs the live screen mapping for the eyeball spawn
+        # velocity (ROM 0x2D20 reads the object's SAT position) and for the
+        # TIME-bar bite (ROM 0x149B).
+        self.dice.cam = self.cam
+        self.dice.vscroll = self.player.vscroll
         self.dice.update()
 
         # 8. player vs enemies

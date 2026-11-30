@@ -276,8 +276,12 @@ def make_manager():
     return dm, em, lv
 
 
-def make_eyeball(dm, wx, wy, phase=None, vx=None, vy=None):
-    """A DiceMonster placed directly into the eyeball state at (wx, wy)."""
+def make_eyeball(dm, wx, wy, phase=None, vx=None, vy=None, total=None):
+    """A DiceMonster placed directly into the eyeball state at (wx, wy).
+
+    ``phase``/``vx``/``vy`` override the ROM 0x2D20 spawn derivation;
+    ``total`` sets C048 (the eyeball-total counter that ROM 0x2ECB uses to
+    derive the 0x18 bite phase - 3 in the measured shoot3 episodes)."""
     die = dm.dice[0]
     m = DiceMonster(die, dm, variant=0)
     dm.enemies.enemies.append(m)
@@ -292,6 +296,8 @@ def make_eyeball(dm, wx, wy, phase=None, vx=None, vy=None):
         m._eb_vx = vx
     if vy is not None:
         m._eb_vy = vy
+    if total is not None:
+        dm.eyeballs_total = total
     return m
 
 
@@ -305,7 +311,7 @@ def test_state_chain_transitions(rom, label, phase, vx, vy):
     # the eyeball from the shrunk monster's last position to a fresh spot on
     # the first moving frame and sets the velocity/phase there.
     first = rom[1]
-    m = make_eyeball(dm, first[2], first[3], phase=phase, vx=vx, vy=vy)
+    m = make_eyeball(dm, first[2], first[3], phase=phase, vx=vx, vy=vy, total=3)
     transitions = []        # (step_index, state_byte); step 1 = first update
     prev_state = m.eyeball_state
     for i in range(1, len(rom) - 1):
@@ -338,7 +344,7 @@ def test_trajectory(rom, label, phase, vx, vy, tol_x=3, tol_y=3):
     """Engine X/Y must track the ROM trajectory within tolerance."""
     dm, em, lv = make_manager()
     first = rom[1]
-    m = make_eyeball(dm, first[2], first[3], phase=phase, vx=vx, vy=vy)
+    m = make_eyeball(dm, first[2], first[3], phase=phase, vx=vx, vy=vy, total=3)
     mismatches = []
     for i in range(1, len(rom) - 1):
         m.update(lv)
@@ -361,88 +367,120 @@ def test_trajectory(rom, label, phase, vx, vy, tol_x=3, tol_y=3):
 # (d) Timer behaviour: no direct bar bite, lost refill, C047/C041 effects
 # ---------------------------------------------------------------------------
 def test_timer_behaviour():
+    """ROM 0x2E82 (type 0x18) calls the SHARED bar routine 0x149B every 10
+    frames -> the eyeball BITES the visible TIME bar (1 px / 10 f per
+    eyeball).  Measured shoot3: two live eyeballs take the bar from X=140 to
+    X=136 over f2242-2253, while the normal drain (1 px / 128 f) contributes
+    nothing in that window."""
     dm, em, lv = make_manager()
     from game.hud import Hud
     state = type('S', (), {'score': 0, 'round': 1, 'lives': 3})()
     hud = Hud(state)
+    dm.hud = hud
     bar0 = hud.bar_px
-    m = make_eyeball(dm, 100, 100)
-    for _ in range(120):
+    m = make_eyeball(dm, 36, 69, phase=46, vx=0x0200, vy=0x0148, total=3)
+    bites = 0
+    for f in range(1, C.EYEBALL_LIFE_FRAMES + 10):
         hud.tick()
         m.update(lv)
         dm.update()
         if m.state == Enemy.COLLECTED:
             break
-    # 120 frames < 128, so the bar must not have lost a pixel
-    if hud.bar_px == bar0:
-        ok(f'timer: bar unchanged over 120 eyeball frames (bar_px={hud.bar_px})')
+    lost = bar0 - hud.bar_px
+    # 104 frames: normal drain = 0 px (needs 128), so all loss is eyeball bites
+    if lost >= 2:
+        ok(f'timer: eyeball BIT the TIME bar {lost} px over {f} frames '
+           f'(normal drain would be 0)')
     else:
-        fail(f'timer: bar changed during eyeball flight: {bar0} -> {hud.bar_px}')
+        fail(f'timer: eyeball did not bite the bar (lost {lost} px)')
+    if dm.timer_bites == lost:
+        ok(f'timer: {dm.timer_bites} bar bites == {lost} px lost')
+    else:
+        fail(f'timer: bite count {dm.timer_bites} != px lost {lost}')
+
+    # A control run with no eyeball must NOT lose a bar pixel in 104 frames
+    dm2, em2, lv2 = make_manager()
+    hud2 = Hud(state)
+    dm2.hud = hud2
+    for _ in range(C.EYEBALL_LIFE_FRAMES):
+        hud2.tick()
+    if hud2.bar_px == bar0:
+        ok(f'timer: control (no eyeball) bar unchanged over '
+           f'{C.EYEBALL_LIFE_FRAMES} frames')
+    else:
+        fail(f'timer: control bar changed without eyeballs: '
+             f'{bar0} -> {hud2.bar_px}')
 
     # C047/C041 effects: eyeball spawn increments alive count, despawn
     # decrements it and grants +1 budget (ROM 0x2EBB)
-    dm2, em2, lv2 = make_manager()
-    alive0 = dm2.eyeballs_alive
-    budget0 = dm2.budget
-    m2 = make_eyeball(dm2, 100, 100)
-    if dm2.eyeballs_alive == alive0 + 1:
-        ok(f'C047: eyeball spawn -> alive {alive0}->{dm2.eyeballs_alive}')
+    dm3, em3, lv3 = make_manager()
+    alive0 = dm3.eyeballs_alive
+    budget0 = dm3.budget
+    m3 = make_eyeball(dm3, 36, 69, phase=46, vx=0x0200, vy=0x0148, total=3)
+    if dm3.eyeballs_alive == alive0 + 1:
+        ok(f'C047: eyeball spawn -> alive {alive0}->{dm3.eyeballs_alive}')
     else:
-        fail(f'C047: expected alive+1, got {alive0}->{dm2.eyeballs_alive}')
+        fail(f'C047: expected alive+1, got {alive0}->{dm3.eyeballs_alive}')
     for _ in range(C.EYEBALL_LIFE_FRAMES + 10):
-        m2.update(lv2)
-        if m2.state == Enemy.COLLECTED:
+        m3.update(lv3)
+        if m3.state == Enemy.COLLECTED:
             break
-    if dm2.eyeballs_alive == alive0:
-        ok(f'C047: eyeball despawn -> alive back to {dm2.eyeballs_alive}')
+    if dm3.eyeballs_alive == alive0:
+        ok(f'C047: eyeball despawn -> alive back to {dm3.eyeballs_alive}')
     else:
-        fail(f'C047: expected alive back to {alive0}, got {dm2.eyeballs_alive}')
-    if dm2.budget == budget0 + 1:
-        ok(f'C041: despawn grants +1 budget ({budget0}->{dm2.budget})')
+        fail(f'C047: expected alive back to {alive0}, got {dm3.eyeballs_alive}')
+    if dm3.budget == budget0 + 1:
+        ok(f'C041: despawn grants +1 budget ({budget0}->{dm3.budget})')
     else:
-        fail(f'C041: expected budget+1, got {budget0}->{dm2.budget}')
+        fail(f'C041: expected budget+1, got {budget0}->{dm3.budget}')
 
     # Lost refill: to_eyeball must NOT reset the timer unit (ROM 0x1EC4 does
     # not touch C030, unlike collect 0x1E84 which resets it to 0x32)
-    dm3, em3, lv3 = make_manager()
-    dm3.timer_unit = 10
-    m3 = make_eyeball(dm3, 100, 100)
-    if dm3.timer_unit == 10:
+    dm4, em4, lv4 = make_manager()
+    dm4.timer_unit = 10
+    make_eyeball(dm4, 36, 69, phase=46, vx=0x0200, vy=0x0148, total=3)
+    if dm4.timer_unit == 10:
         ok('timer: to_eyeball does NOT refill C030 (lost-refill penalty preserved)')
     else:
-        fail(f'timer: to_eyeball wrongly refilled C030: 10 -> {dm3.timer_unit}')
+        fail(f'timer: to_eyeball wrongly refilled C030: 10 -> {dm4.timer_unit}')
 
     # Collect DOES refill (ROM 0x1E8D-0x1E93)
-    dm4, em4, lv4 = make_manager()
-    die = dm4.dice[0]
-    m4 = DiceMonster(die, dm4, variant=0)
-    em4.enemies.append(m4)
-    m4.active = True
-    m4.state = Enemy.SHRUNK
-    dm4.timer_unit = 10
-    dm4.collect(m4)
-    if dm4.timer_unit == C.TIMER_UNIT_INIT:
+    dm5, em5, lv5 = make_manager()
+    die = dm5.dice[0]
+    m5 = DiceMonster(die, dm5, variant=0)
+    em5.enemies.append(m5)
+    m5.active = True
+    m5.state = Enemy.SHRUNK
+    dm5.timer_unit = 10
+    dm5.collect(m5)
+    if dm5.timer_unit == C.TIMER_UNIT_INIT:
         ok(f'timer: collect refills C030 to 0x{C.TIMER_UNIT_INIT:02X} (ROM 0x1E84)')
     else:
-        fail(f'timer: collect did not refill C030: 10 -> {dm4.timer_unit}')
+        fail(f'timer: collect did not refill C030: 10 -> {dm5.timer_unit}')
 
 
 # ---------------------------------------------------------------------------
 # (e) Lethality: eyeball contact kills (ROM 0x0686-0x069C)
 # ---------------------------------------------------------------------------
 def test_lethality():
+    """DECISIVE: eyeballs are HARMLESS.
+
+    ROM 0x066B (the player-contact test) is called only from the species
+    handlers (0x2020/0x2198/0x2285/0x2367/0x2424/0x25A2/0x2847/0x28BE) and
+    the bonus 0x3F01.  The eyeball chain handlers 0x2CF2 (0x10), 0x2DC1
+    (0x16), 0x2EFA (0x1B), 0x2E30 (0x17) and 0x2E82 (0x18) never call it.
+    Measured in shoot3: the eyeball sprite directly overlaps the player at
+    f2196-2231 (dx 0..10, dy 1..22) and C016 stays 0x82 (playing) - the
+    player never dies."""
     dm, em, lv = make_manager()
     m = make_eyeball(dm, 100, 100)
-    # ROM 0x0686: ld a,(ix+0); cp 0x0F; jr z -> collect; else C016=5 (death)
-    # Type 0x10 != 0x0F, so the eyeball is lethal in EVERY chain state.
-    for expected_state in (DiceMonster.EB_S10, DiceMonster.EB_S16,
-                            DiceMonster.EB_S1B, DiceMonster.EB_S17,
-                            DiceMonster.EB_S18):
-        m.eyeball_state = expected_state
-        if m.is_lethal():
-            ok(f'lethality: eyeball lethal in state 0x{expected_state:02X}')
+    for st in (DiceMonster.EB_S10, DiceMonster.EB_S16, DiceMonster.EB_S1B,
+               DiceMonster.EB_S17, DiceMonster.EB_S18):
+        m.eyeball_state = st
+        if not m.is_lethal():
+            ok(f'lethality: eyeball HARMLESS in state 0x{st:02X}')
         else:
-            fail(f'lethality: eyeball NOT lethal in state 0x{expected_state:02X}')
+            fail(f'lethality: eyeball wrongly lethal in state 0x{st:02X}')
     # Shrunk (0x0F) is collectible, not lethal
     m2 = DiceMonster(dm.dice[0], dm, variant=1)
     em.enemies.append(m2)
@@ -452,6 +490,113 @@ def test_lethality():
         ok('lethality: shrunk monster is collectible, not lethal (ROM 0x0F)')
     else:
         fail('lethality: shrunk monster should be collectible, not lethal')
+    # A full-sized ALIVE monster IS lethal (ROM 0x0686 -> C016=5)
+    m3 = DiceMonster(dm.dice[0], dm, variant=2)
+    em.enemies.append(m3)
+    m3.active = True
+    m3.state = Enemy.ALIVE
+    if m3.is_lethal():
+        ok('lethality: full-sized monster IS lethal (ROM 0x0686)')
+    else:
+        fail('lethality: full-sized monster should be lethal')
+
+
+# ---------------------------------------------------------------------------
+# (e3) PlayScene contact path: eyeball overlaps the player -> no death
+# ---------------------------------------------------------------------------
+def test_playscene_contact():
+    """Run the exact PlayScene step-8 collision block (scenes/play.py) with an
+    eyeball overlapping the player.  It must fall through to 'pass' (no
+    death), while a full-sized monster at the same spot 'dies' and a shrunk
+    one 'collects'."""
+    dm, em, lv = make_manager()
+
+    class FakeDice:
+        def collect(self, e):
+            return False
+    dice = FakeDice()
+
+    def collide(e, px=120, py=86):
+        ex, ey = e.screen_pos(0, C.VSCROLL_Y)
+        if not (abs(ex - px) < 14 and abs(ey - py) < 22):
+            return 'no-contact'
+        if dice.collect(e):
+            return 'collect'
+        if e.can_collect():
+            return 'collect'
+        elif e.is_lethal():
+            return 'die'
+        return 'pass'
+
+    eye = DiceMonster(dm.dice[0], dm, variant=0)
+    eye.active = True
+    eye.state = Enemy.ALIVE
+    eye.wx, eye.wy = 120, 86 + C.VSCROLL_Y
+    dm.to_eyeball(eye)
+    full = DiceMonster(dm.dice[0], dm, variant=1)
+    full.active = True
+    full.state = Enemy.ALIVE
+    full.wx, full.wy = 120, 86 + C.VSCROLL_Y
+    shrunk = DiceMonster(dm.dice[0], dm, variant=2)
+    shrunk.active = True
+    shrunk.state = Enemy.SHRUNK
+    shrunk.wx, shrunk.wy = 120, 86 + C.VSCROLL_Y
+
+    r_eye, r_full, r_shrunk = collide(eye), collide(full), collide(shrunk)
+    if r_eye == 'pass':
+        ok('contact: eyeball overlapping the player -> PASS (no death)')
+    else:
+        fail(f'contact: eyeball overlap gave {r_eye}, expected pass')
+    if r_full == 'die':
+        ok('contact: full-sized monster overlapping -> DIE')
+    else:
+        fail(f'contact: full-sized overlap gave {r_full}, expected die')
+    if r_shrunk == 'collect':
+        ok('contact: shrunk monster overlapping -> COLLECT')
+    else:
+        fail(f'contact: shrunk overlap gave {r_shrunk}, expected collect')
+
+
+# ---------------------------------------------------------------------------
+# (e2) ROM spawn-velocity rule (0x2D20): fly AWAY from screen centre 0x80,0x80
+# ---------------------------------------------------------------------------
+def test_spawn_velocity():
+    """ROM 0x2D20 derives the type-0x10 velocity and phase from the object's
+    SAT position relative to the screen centre (0x80,0x80):
+        dx = 0x80 - screenX, dy = 0x80 - screenY
+        phase = max(|dx|,|dy|) / 2
+        the dominant axis gets +-2 px/f (0x0200), the other a proportional
+        velocity, both pointing away from the centre.
+    Verified against the four measured shoot3 episodes (position at the first
+    moving frame -> phase / vx / vy in the object record)."""
+    cases = [
+        # (screenX, screenY, phase, vx, vy, label)
+        (36, 69, 46, 0x0200, 0x0148, 'k10 f2159'),
+        (50, 69, 39, 0x0200, 0x0183, 'k9  f2165'),
+        (96, 5, 61, 0x0086, 0x0200, 'k4  f2186'),
+        (145, 229, 50, 0xFFA9, 0xFE00, 'k8  f2389'),
+    ]
+    for sx, sy, phase, vx, vy, label in cases:
+        dm, em, lv = make_manager()
+        die = dm.dice[0]
+        m = DiceMonster(die, dm, variant=0)
+        em.enemies.append(m)
+        m.active = True
+        m.state = Enemy.SHRUNK
+        # ROM 0x2D3D reads the object's own stored +9/+0xB as the screen
+        # position; set them raw.
+        m.wx, m.wy = sx, sy
+        dm.to_eyeball(m)
+        # signed 16-bit compare
+        gvx = m._eb_vx & 0xFFFF
+        gvy = m._eb_vy & 0xFFFF
+        okv = (m.eyeball_phase == phase and gvx == vx and gvy == vy)
+        msg = (f'{label}: pos({sx},{sy}) -> phase {m.eyeball_phase} '
+               f'vx 0x{gvx:04X} vy 0x{gvy:04X} (ROM {phase} 0x{vx:04X} 0x{vy:04X})')
+        if okv:
+            ok('spawn-velocity ' + msg)
+        else:
+            fail('spawn-velocity ' + msg)
 
 
 # ---------------------------------------------------------------------------
@@ -459,7 +604,7 @@ def test_lethality():
 # ---------------------------------------------------------------------------
 def test_arrival_and_despawn():
     dm, em, lv = make_manager()
-    m = make_eyeball(dm, 36, 69)     # k10 first moving position
+    m = make_eyeball(dm, 36, 69, total=3)   # k10 first moving position (C048=3)
     reached_bar = None
     despawn_f = None
     for f in range(1, C.EYEBALL_LIFE_FRAMES + 10):
@@ -493,6 +638,8 @@ def main():
     test_trajectory(EYEBALL_ROM_K9, 'k9 (fresh)', 39, 0x0200, 0x0183)
     test_timer_behaviour()
     test_lethality()
+    test_spawn_velocity()
+    test_playscene_contact()
     test_arrival_and_despawn()
     if fails:
         print(f'\n{len(fails)} FAILURES:')

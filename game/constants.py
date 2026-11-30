@@ -149,35 +149,45 @@ EYEBALL_SPRITE_PATTERN = 0x0C             # 8x8 eyeball bug sprite (SAT pattern,
                                            # (VRAM 0x180, sprite-pattern base 0x0000).
                                            # Pattern 0x0C is a circular eyeball
                                            # with a pupil - NOT a BG tile.
-                                           # NOTE: the manual says eyeballs "take
-                                           # bites out of the timer" but no code
-                                           # path decrements the bar faster; the
-                                           # real penalty is the lost per-collect
-                                           # timer refill (ROM 0x1E84 vs 0x1EC4).
+                                           # The manual's "takes bites out of
+                                           # the timer" is REAL: the type-0x18
+                                           # handler (0x2E82) calls the shared
+                                           # bar routine 0x149B every 10 frames
+                                           # while the eyeball sits on the bar
+                                           # (see EYEBALL_S18_BITE_FRAMES).
+                                           # Contact, however, is HARMLESS - the
+                                           # eyeball handlers never call 0x066B.
 SHRINK_LIFE_FIRST_FRAMES = 120           # ROM 0x1D init 0x78 (handler 0x1DC6)
 SHRINK_LIFE_PHASE_FRAMES = 240           # ROM 0x1D reload 0xF0
 SHRINK_LIFE_PHASES = 4                   # ROM 0x16 init 4  => 120+3*240 = 840f
 SHRUNK_SPEED_8_8 = 0x200                 # ROM 0x1D69 velocity +-0x200 = +-2 px/f
 
 # ------------------------------------------------- eyeball fly-away state chain
-# ROM 0x2CF2 (type 0x10 init) -> 0x2E30 (0x16) -> 0x2C2A/0x2DC1 (0x1B/0x17/0x18)
-# -> 0x2EBB (despawn).  Measured frame-exact in shoot3 k10 f2159-2262:
+# ROM handlers: type 0x10 -> 0x2CF2, 0x16 -> 0x2DC1, 0x1B -> 0x2EFA,
+# 0x17 -> 0x2E30, 0x18 -> 0x2E82, despawn -> 0x2EBB.  Measured frame-exact in
+# shoot3 k10 f2159-2262:
 #   type 0x10  46 f  vx=0x0200 vy=0x0148  X+2, Y pattern +1/+1/+2 (zig-zag down)
 #   type 0x16   1 f  no movement (transition frame)
 #   type 0x1B   1 f  dx=+2 dy=+1 (transition with movement)
 #   type 0x17  24 f  vx=0x00D3 vy=0x0200  X+1 mostly, Y+2 (steeper descent)
-#   type 0x18  31 f  vx=0x00D3 vy=0x0200  reaches Y=176 (timer bar),
-#           then slides left along the bar until despawn at f2262.
+#   type 0x18  up to 30 f  vx=0x00D3 vy=0x0200  reaches Y=176 (TIME bar),
+#           then BITES the bar: 0x2E82 calls the shared bar routine 0x149B
+#           every 10 frames (its +0x1D reload 0x0A), phase +0x16 starts at
+#           (min(C048,8)+1)/2+1 = 3 for 3 live eyeballs, decrements per bite,
+#           despawns at 0.  Measured: 2 eyeballs -> bar X 140->136 over
+#           f2242-2253 (4 px in 12 f) vs the normal 1 px / 128 f drain.
 # Total 104 frames (f2159 -> f2262).  The phase counter at object +0x16
 # counts down within each state; the state byte at +0x00 drives the chain.
 EYEBALL_LIFE_FRAMES = 104                # MEASURED 2159 -> 2262 (0x2CF2 chain)
 
 # State-chain durations (frames within each type, measured shoot3 k10)
-EYEBALL_S10_FRAMES = 46                  # type 0x10: initial fly-down
+EYEBALL_S10_FRAMES = 46                  # type 0x10: initial fly-away
 EYEBALL_S16_FRAMES = 1                   # type 0x16: transition (no move)
 EYEBALL_S1B_FRAMES = 1                   # type 0x1B: transition (one move)
 EYEBALL_S17_FRAMES = 24                  # type 0x17: steeper descent
-EYEBALL_S18_FRAMES = 31                  # type 0x18: arrive at bar, slide left
+EYEBALL_S18_FRAMES = 31                  # type 0x18: arrive at bar, bite, despawn
+EYEBALL_S18_BITE_FRAMES = 10             # ROM 0x2E98: +0x1D reload 0x0A -> one
+                                         # TIME-bar bite every 10 frames
 
 # State-chain velocities (8.8 fixed-point, ROM object +0x12/0x13 vx, +0x14/0x15 vy)
 EYEBALL_S10_VX = 0x0200                  # 2.0 px/f
