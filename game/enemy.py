@@ -8,7 +8,7 @@ object ``+0x11`` into ``+0x00`` (ROM 0x1D39), so ``OBJECT_JUMPTABLE`` (ROM
     5 -> 0x2020   6 -> 0x2285   7 -> 0x2424
 
 Species 8 remaps to 7 at hatch (ROM 0x07B0).  This module implements the
-shared object machinery and two handlers:
+shared object machinery and three handlers:
 
   * **species 5** (0x2020) - the original exact path: 1 px/frame walk, ledge
     and wall jumps, 8.8 gravity, the landing-turn RNG, shot -> shrink ->
@@ -17,8 +17,12 @@ shared object machinery and two handlers:
     hopper at +-0x0080 (0.5 px/frame) with its own hit reaction (8 shots to
     shrink) and a terrain probe, falling through to the *shared* walker body
     at 0x2032 when it is not in the hit reaction.
+  * **species 6** (0x2285) - a continuous arc/bounce mover: +-0x0140
+    (1.25 px/frame) horizontal, 16x16 body, a 0xFD00 (-3 px/f) hop that
+    becomes 0xFB00 (-5 px/f) after 6 stuck frames, 8.8 gravity, a mid-air
+    direction flip, and the 0xD000 group-spawn delay band (1/5/9/13).
 
-Species 1/2/4/6/7 are **not** implemented yet: they fall back to the species-5
+Species 1/2/4/7 are **not** implemented yet: they fall back to the species-5
 walker through :data:`game.constants.SPECIES_HANDLERS`.  A follow-up agent
 adds one entry plus one ``_update_speciesN`` method; spawn, emerging, shrink,
 collect and eyeball are already shared.
@@ -52,6 +56,16 @@ class Enemy:
     # Species dispatch (ROM OBJECT_JUMPTABLE 0x1945).  A value is a method
     # name; a missing species falls back to the species-5 walker.
     SPECIES_HANDLERS = C.SPECIES_HANDLERS
+
+    # Shared species-6 group-spawn delay band (ROM RAM 0xD000, 4 bytes per
+    # record, cleared by the round-load RAM clear at 0x0E0B).  Class-level so
+    # every enemy of a round sees the same band, exactly like the ROM.
+    DELAY_BAND = [0] * 256
+
+    @classmethod
+    def reset_delay_band(cls):
+        """Clear the 0xD000 band (round load / new round)."""
+        cls.DELAY_BAND = [0] * 256
 
     def __init__(self, etype, col, row, variant=0, rng=None, species=None):
         # etype = entity type (0-6 valid dice classes, 7-15 invalid).  species
@@ -110,7 +124,15 @@ class Enemy:
         self.anim_reload = 0           # ROM ix+0x06
         self.body_h = C.ENEMY_BODY_H_PX  # ROM ix+0x1C (species 5 = 0x17)
         self._species3_initialised = False
+        self._species6_initialised = False
         self._hit_frame = False        # the frame a shot landed (no movement)
+        # species-6 group-spawn delay band (ROM 0xD000, 4 bytes per record).
+        # Shared across all enemies of a round, like the ROM's global RAM
+        # array; EnemyManager resets it at round load (0x0E0B clears 0xC020..
+        # 0xD03F).
+        self._hop_counter = 0          # ROM ix+0x16 TIMER_A
+        self._spawn_rec = 0            # ROM ix+0x1F (record index)
+        self._spawn_batch = 1          # ROM ix+0x20 (batch size)
         # per-round sprite bank (ROM 0x1572 loader); set by the scene/dice
         self.round = None
 
@@ -456,6 +478,139 @@ class Enemy:
         self._hit_frame = True                        # 0x224B ret: no move
         return True
 
+    # ------------------------------------------------------- species 6 (0x2285)
+    def _init_species6(self):
+        """ROM 0x233F first-entry init (FLAGS1 bit0 clear).
+
+        +0x1C = 0x10, script 0xD2CC, ANIM_MODE = 7 (one-shot reload),
+        VX = +-0x0140 (8.8 big-endian: +0x12 pixel byte, +0x13 fraction
+        byte) at 0x2355/0x2359 (dir=1) or 0x235E/0x2362 (dir=0).
+        """
+        self.body_h = C.SPECIES6_BODY_H             # 0x233F: +0x1C = 0x10
+        self._vx_8_8 = C.SPECIES6_VX_8_8            # 0x2355/0x235E: +-0x0140
+        self.anim_timer = 0
+        self.anim_reload = 0
+        self.timer_b = 1                            # ROM 0x079C spawner: TIMER_B = 1
+        self.flags1 |= 0x01                         # 0x05C0 shape-reload "initialised"
+        self._species6_initialised = True
+
+    def _update_species6(self, level):
+        """ROM 0x2285 continuous arc/bounce mover.
+
+        Flow (all addresses static):
+          0x2285  FLAGS1 bit0 clear -> init (0x233F) and return
+          0x2288  rra; jp nc,0x233F  (bit0 = initialised latch)
+          0x228C  bit5 (rotated = original bit6 wall-hit) set -> skip timer
+          0x2290  dec TIMER_B; ret nz if not zero; set bit6 when 0
+          0x2298  bullet hit test (0x069D); hit -> 0x2326 group band + shrink
+          0x22A0  player hit test (0x066B)
+          0x22A3  delay-band read at 0xD000+rec*4+batch-1; non-zero -> 0x231A
+          0x231A  dec band; if still non-zero -> walk (0x22B5); if 0 -> set bit6
+          0x22B5  call l1ef4h (shared walk step: gravity, probes, commit dx/dy)
+          0x22B8  ld b,(ix+017); bit7 airborne?
+          0x22BD  airborne -> 0x22F4 (wall bounce check)
+          0x22C0  grounded: compare Y with takeoff Y, set up hop vy, set bit7
+          0x22F4  bit6 wall-hit? -> flip dir, negate vx, set pose, anim mode 3
+        """
+        if not self._species6_initialised:
+            self._init_species6()
+            return
+        # 0x228C: test bit6 of FLAGS1 (wall-hit/grounded from the rotated A)
+        # via bit5 of the rra-rotated value.  When set, skip the timer.
+        if not (self.flags1 & 0x40):     # bit6 = wall-hit/grounded latch
+            # 0x2290: dec TIMER_B (ix+0x1D)
+            self.timer_b = (self.timer_b - 1) & 0xFF
+            if self.timer_b != 0:
+                return                     # 0x2293 ret nz: no movement this frame
+            self.flags1 |= 0x40            # 0x2294 set bit6 (grounded)
+        # 0x2298: bullet hit test
+        # The scene already ran the shot test; on the frame a shot landed the
+        # ROM's 0x2326 returns without moving (via shrink).
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        # 0x22A0: player hit test (engine: scene)
+        # 0x22A3: delay-band read
+        idx = (self._spawn_rec * 4) + self._spawn_batch - 1
+        band = Enemy.DELAY_BAND[idx]
+        if band != 0:
+            # 0x231A: decrement the band
+            band -= 1
+            Enemy.DELAY_BAND[idx] = band
+            if band == 0:
+                # band reached 0: set bit6, grounded handling (skip walk)
+                self.flags1 |= 0x40        # 0x2321 set bit6
+                self._species6_hop()
+                return
+            # 0x231C: band still non-zero -> walk step, then the usual
+            # airborne/grounded split below.
+        # 0x22B5: shared walk step (l1ef4h: gravity, probes, commit dx/dy)
+        self._update_flight(level)
+        self.anim += 1
+        # 0x22B8: check airborne
+        if self.airborne:
+            # 0x22F4: wall bounce check (0x22F8 xor 1, 0x22FA and 0xBF)
+            if self._wall_hit:
+                self._turn()                  # flips dir and clears bit6
+                self.pose = 0 if self.dir > 0 else 1  # 0x22FF/0x2301
+                self.flags1 |= 0x04           # 0x2304: anim mode 3 (one-shot)
+            return
+        # 0x22C0: grounded -> set up hop
+        self._species6_hop()
+
+    def _shot_species6(self, shot_dir=None):
+        """ROM 0x2326 group-spawn delay-band init + shrink.
+
+        When a bullet hits a species-6 monster, the delay band at 0xD000 is
+        initialised with values 1, 5, 9, 13 (for batch copies 0..batch-1) and
+        the monster shrinks (0x233C -> 0x1D69).  The band staggers the remaining
+        group members: each reads its byte, decrements it, and only starts the
+        hop behaviour when the byte reaches 0.
+        """
+        # 0x2326: initialise the delay band
+        idx = (self._spawn_rec * 4) + self._spawn_batch - 1
+        a = C.SPECIES6_DELAY_INIT              # 0x2334: a = 1
+        for i in range(self._spawn_batch):
+            Enemy.DELAY_BAND[idx - i] = a     # 0x2336: store, 0x2337: dec hl
+            a += C.SPECIES6_DELAY_STEP         # 0x2338: a += 4
+        # 0x233C: jump to shrink
+        self._begin_shrink(shot_dir)
+        return True
+
+    def _species6_hop(self):
+        """ROM 0x22C0..0x22F3: grounded hop setup for species 6.
+
+        Compares the current Y with the takeoff Y (ix+0x19).  If Y is
+        unchanged the stuck counter (ix+0x16) increments; at >= 6 it resets
+        to 3 and the hop vy becomes 0xFB00 (-5.0 px/f), otherwise 0xFD00
+        (-3.0 px/f).  If Y changed the counter resets to 0 and vy = 0xFD00.
+        Then bit7 (airborne) is set, bit2 is cleared, and the wall-hit flag
+        (bit6, from l1ef4h) is checked for a direction flip.
+        """
+        y0 = int(self.wy)
+        if y0 == self._ground_y:
+            # Y unchanged: increment stuck counter
+            self._hop_counter += 1
+            if self._hop_counter >= C.SPECIES6_STUCK_FRAMES:
+                self._hop_counter = 3     # 0x22D5: reset to 3
+                vy = C.SPECIES6_HOP_VY_STUCK_8_8  # 0x22D9: 0xFB00
+            else:
+                vy = C.SPECIES6_HOP_VY_8_8      # 0x22E2: 0xFD00
+        else:
+            # Y changed: reset counter
+            self._hop_counter = 0             # 0x22DE
+            vy = C.SPECIES6_HOP_VY_8_8        # 0x22E2: 0xFD00
+        self._ground_y = y0                   # 0x22C6: store takeoff Y
+        # 0x22E5: store vy, set bit7 (airborne), clear bit2
+        self._vy_acc = vy
+        self.airborne = True                   # 0x22EC: or 0x80
+        self.flags1 &= ~0x04                   # 0x22EE: and 0xFD (clear bit2)
+        # 0x22F4: check wall hit (from l1ef4h)
+        if self._wall_hit:
+            self._turn()
+            self.pose = 0 if self.dir > 0 else 1
+            self.flags1 |= 0x04
+
     # ------------------------------------------------------------- ENEMYPHYS
     def _shrink_body_rect(self):
         """The 8x8 shrunk blob's world rect inside the 16x24 record frame.
@@ -639,6 +794,8 @@ class Enemy:
             return False
         if self.species == 3 and self.active:
             return self._shot_species3(shot_dir)
+        if self.species == 6 and self.active:
+            return self._shot_species6(shot_dir)
         self._begin_shrink(shot_dir)
         return True
 
@@ -662,6 +819,17 @@ class Enemy:
             key = (frame, 1 if self.dir < 0 else 0)
         return C.SPECIES3_PATTERNS.get(key, C.SPECIES3_PATTERNS[(0, 0)])
 
+    def _species6_patterns(self):
+        """(patterns) for the current species-6 pose/facing (evidence sets).
+
+        Species 6 has a single walk pose (no walking animation); the pose byte
+        (ix+0x07) is 0 or 1 based on the direction bit, exactly like the ROM's
+        pattern writer at 0x05EB.
+        """
+        facing = 1 if self.dir < 0 else 0
+        key = (0, facing)
+        return C.SPECIES6_PATTERNS.get(key, C.SPECIES6_PATTERNS[(0, 0)])
+
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         if self.state == self.COLLECTED:
             return
@@ -677,6 +845,14 @@ class Enemy:
             # sets are the four 8x8 tiles of the 2x2 block; the bank resolves
             # them to this round's reloaded art.
             pats = self._species3_patterns()
+            img = atlas.enemy_block(self.round, pats, spr_pal)
+            surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
+            return
+        if self.species == 6:
+            # species 6: 16x16, per-round art bank (ROM 0x1572).  The pattern
+            # sets are the four 8x8 tiles of the 2x2 block; pose 0/1 selects
+            # the facing direction.
+            pats = self._species6_patterns()
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
             return
@@ -711,6 +887,9 @@ class EnemyManager:
         self.groups = []          # list of dicts {required, collected, done}
         self.rng = rng            # landing-turn RNG (None -> the random module)
         self.round = getattr(level, 'index', None)
+        # ROM 0x0E0B round-load RAM clear wipes 0xC020..0xD03F, which includes
+        # the species-6/7 group-spawn delay band at 0xD000.
+        Enemy.reset_delay_band()
         # The level entity list only holds dice blocks (types 0-6).  Those are
         # owned by DiceManager, which stamps the 3x3 block and runs the hatch
         # scheduler; the hatched monsters are appended to this list.  There is

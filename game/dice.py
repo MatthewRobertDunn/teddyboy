@@ -198,6 +198,8 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
             return False
         if self.species == 3:
             return self._shot_species3(shot_dir)
+        if self.species == 6:
+            return self._shot_species6(shot_dir)
         self._begin_shrink(shot_dir)
         return True
 

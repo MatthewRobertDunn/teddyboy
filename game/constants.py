@@ -330,12 +330,13 @@ ENEMY_LAND_TURN_ODDS = 4                      # l2064h `ld a,r; and 3`: 1 in 4
 # Post-emerge dispatch follows ROM OBJECT_JUMPTABLE (0x1945): a hatched
 # walker's object state IS its species (0x1D39 copies +0x11 into +0x00), so
 # state 1..7 selects handlers 0x28BE/0x2367/0x2198/0x25A2/0x2020/0x2285/0x2424.
-# Species 8 remaps to 7 at hatch (ROM 0x07B0).  Only species 3 and 5 are
-# implemented; 1/2/4/6/7 fall back to the species-5 walker until their
+# Species 8 remaps to 7 at hatch (ROM 0x07B0).  Species 3, 5 and 6 are
+# implemented; 1/2/4/7 fall back to the species-5 walker until their
 # per-species agents land (the dispatch table is the extension point).
 SPECIES_HANDLERS = {
     3: 'species3',          # ROM 0x2198 slow hopper (implemented)
     5: 'species5',          # ROM 0x2020 walker (implemented, exact)
+    6: 'species6',          # ROM 0x2285 continuous arc/bounce mover (implemented)
 }
 SPECIES_FALLBACK = 5        # unimplemented species use the species-5 walker
 SPECIES_MIN, SPECIES_MAX = 1, 7
@@ -374,6 +375,26 @@ SPECIES3_PATTERNS = {
 # Species 5 keeps its existing 16x24 art (round-1 variant) on its exact path.
 SPECIES5_PATTERNS_A = (0x3B, 0x39, 0x3F, 0x3D, 0x43, 0x41)
 SPECIES5_PATTERNS_B = (0x44, 0x46, 0x48, 0x4A, 0x4C, 0x4E)
+
+# ------------------------------------------------------- species 6 (0x2285)
+# Continuous arc/bounce mover.  Init 0x233F: +0x1C = 0x10, script 0xD2CC,
+# ANIM_MODE = 7 (one-shot reload), VX = +-0x0140 (1.25 px/f, 8.8 big-endian
+# at 0x2355/0x2359 or 0x235E/0x2362).
+SPECIES6_VX_8_8 = 0x0140          # ROM 0x2355/0x2359: +-0x0140 = +-1.25 px/f
+SPECIES6_BODY_H = 0x10            # ROM 0x233F: +0x1C = 0x10 (collision height)
+SPECIES6_SCRIPT = 0xD2CC          # ROM 0x2343/0x2347: sprite script pointer
+SPECIES6_ANIM_MODE_INIT = 7       # ROM 0x234B: ANIM_MODE = 7 (one-shot reload)
+SPECIES6_HOP_VY_8_8 = -0x0300       # ROM 0x22E2: hop vy = 0xFD00 = -3.0 px/f
+SPECIES6_HOP_VY_STUCK_8_8 = -0x0500  # ROM 0x22D9: hop vy after 6 frames stuck = -5.0 px/f
+SPECIES6_STUCK_FRAMES = 6          # ROM 0x22D1: TIMER_A threshold before big hop
+SPECIES6_DELAY_INIT = 1            # ROM 0x2334: first delay band value
+SPECIES6_DELAY_STEP = 4            # ROM 0x2338: delay band increment
+# Sprite pattern sets (VRAM numbers) from evidence/enemy_species_traces.json
+# species 6 sprite_sets: walk pose x facing (the two most frequent sets).
+SPECIES6_PATTERNS = {
+    (0, 0): (0x38, 0x3A, 0x3C, 0x3E),   # walk, facing right
+    (0, 1): (0x3B, 0x39, 0x3F, 0x3D),   # walk, facing left
+}
 
 # ------------------------------------------------------------- ENEMYPHYS
 # Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1D94 shrink init,
