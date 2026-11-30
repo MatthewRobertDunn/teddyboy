@@ -1,153 +1,241 @@
-# Teddy Boy SMS — Enemy Species & Movement Catalog
+# Teddy Boy SMS — Enemy Species & Entity-Type Catalog
 
-**ROM:** `Teddy Boy (USA, Europe).sms` (CRC32 2728FAA3, 32 KB)
-**Base commit:** `d1d4ec6` on branch `research-enemy-species`
+**ROM:** `Teddy Boy (USA, Europe).sms` (CRC32 2728FAA3, 32 KB) — **never modified**
+**Branch:** `research-enemy-species` (based on `d1d4ec6`)
 **Method:** static disassembly (`/workspace/analysis/disasm/teddyboy.asm`),
-emulator frame dumps (`/workspace/front2`, traces `/tmp/enemy_jump1`,
-`/tmp/species_traces`), level data (`assets/levels.json`).
+Gearsystem-based headless emulator with RAM pokes, level data decoded from the
+ROM entity streams, and frame dumps analysed by
+`tools/enemy_species_scan.py`.
 
-> Naming policy: the ROM contains **no name strings** for enemies. All names
-> below are descriptive (prefixed `species_N`); no official names are invented.
+> Naming policy: the ROM contains **no name strings** for enemies. All names are
+> descriptive (`species_N`); no official names are invented.
 
 ---
 
-## 1. Two-layer type system (important)
+## 0. What this document corrects
 
-The ROM distinguishes **entity types** (level placement) from **enemy species**
-(object behaviour). Do not confuse them.
+Four claims in the previous revision of this file were wrong and are fixed here:
 
-| Layer | Field | Range | Meaning |
+| Old claim | Verified fact |
+|---|---|
+| "Round 1 exercises species 1; species 1–3 were captured in `/tmp/enemy_jump1`" | Round 1 contains **only species 5**. `enemy_jump1`'s enemies are species 5 (`object+0x11 = 0x05`), and the pattern set quoted there (3B 39 / 3F 3D / 43 41) is species **5**'s 2×3 body, not species 1's. |
+| "All hatched walkers (species 1–7) share the state-5 handler `l2020h`" | Only **species 5** runs `l2020h`. `OBJECT_JUMPTABLE` (ROM 0x1945) gives each species its own handler because a hatched walker's state *is* its species (0x1D39: `object+0x00 = object+0x11`). |
+| "`/tmp/enemy_trace3` has no active enemy objects" | That trace has objects 4–10 active from frame 466: state `0x11` (emerging) → state 5 (walker), species 5; 994 frames with at least one live object. |
+| "Entity types 7–15 appear from round 4 onward" | The level entity byte is `(species<<4) \| type`. Types 7–15 **never occur**: `assets/levels.json` over-parsed past the entity-count byte and turned trailing level bytes into fake entities. See §2. |
+
+---
+
+## 1. Three layers that must not be confused
+
+| Layer | Where | Range | Meaning |
 |---|---|---|---|
-| Entity type | `levels.json` `entities[].type` (low nibble of ROM entity byte) | 0–15 | What is placed in the map: dice-block classes 0–6, special entities 7–15 |
-| Enemy species | die record `0xCB82+16k+2`, copied to object `+0x11` at hatch (`sub_079ch`, 0x079C) | 1–7 (8→7 remap at 0x07B0) | Which monster hatches and how it moves |
+| Entity type | low nibble of the level entity byte, `record+0` at `0xCB82+0x10k` | 0–6 | dice-block class, indexes `ENTITY_TYPE_TABLE` (ROM 0x0CEE, 7 entries) |
+| Enemy species | high nibble of the same byte → `record+2` → object `+0x11` at hatch | 1–8 (8 remaps to 7 at ROM 0x07B0) | which monster hatches out of the die |
+| Object state | object `+0x00`, dispatched through `OBJECT_JUMPTABLE` (ROM 0x1945) | 0–0x3F | *what the object is doing now* |
 
-Previous work proved the *object bytes* of a species-5/type-0x01 object are **not**
-the engine `etype`; this catalog keeps the layers separate.
+Object states `0x0F` (shrunk), `0x10` (eyeball), `0x11` (emerging) are **not**
+entity types and **not** species. A hatched walker's state equals its species
+(1…7), so "species" and "state" coincide only after hatching.
 
----
+Level entity record format (decoded from the RLE streams, verified byte-exactly
+against emulator RAM):
 
-## 2. Entity classes spawnable from `assets/levels.json` (102 rounds)
+```
+count (1 byte)
+count × { entity byte = (species<<4)|type, pos_lo, pos_hi }   ; pos = row*32 + col
+```
 
-16 distinct entity types appear. Types **0–6** are dice blocks (3×3 nametable
-blocks, handlers in `ENTITY_TYPE_TABLE` at ROM 0x0CEE, 7 entries). Types **7–15**
-appear from round 4 onward and are **not** in that 7-entry table — they are
-direct/special entities whose ROM handlers were not fully traced (see §6).
-
-| Entity type | Class | Spawns | Rounds | Example spawn (round, col, row, hi) |
-|---|---|---|---|---|
-| 0 | dice block | 285 | 36 | (4, 5, 304, 0) |
-| 1 | dice block | 584 | 56 | (3, 19, 10, 5) |
-| 2 | dice block | 460 | 53 | (4, 3, 29, 8) |
-| 3 | dice block | 348 | 49 | (3, 2, 24, 2) |
-| 4 | dice block | 496 | 81 | (1, 3, 5, 5) |
-| 5 | dice block | 253 | 48 | (4, 3, 325, 0) |
-| 6 | dice block | 279 | 71 | (2, 21, 17, 5) |
-| 7 | special | 149 | 34 | (4, 3, 1037, 1) |
-| 8 | special | 158 | 33 | (6, 5, 22, 5) |
-| 9 | special | 97 | 25 | (4, 3, 148, 1) |
-| 10 | special | 114 | 35 | (4, 2, 16, 5) |
-| 11 | special | 54 | 26 | (4, 2, 928, 10) |
-| 12 | special | 89 | 30 | (13, 3, 108, 0) |
-| 13 | special | 64 | 24 | (6, 5, 116, 2) |
-| 14 | special | 75 | 23 | (4, 10, 172, 2) |
-| 15 | special | 449 | 27 | (4, 1, 220, 1) |
-
-`hi_nibble` = required pip count of the die block (high nibble of the entity
-byte; see ROM 0x0BF6–0x0C2D decoding into die record +7).
+Round 1: `04 | 54 A3 00 | 54 33 01 | 54 A3 02 | 54 33 03` → four **type 4 /
+species 5** dice at (3,5) (19,9) (3,21) (19,25) — identical to the records the
+emulator holds at `0xCB82` and to the blocks drawn in the playfield.
 
 ---
 
-## 3. Enemy species (hatched monsters, object field `+0x11`)
+## 2. Entity types 0–15: resolution
 
-Hatch path (ROM `sub_079ch` @ 0x079C): die record species → object `+0x11`;
-object state set to `0x11` (emerging wobble, 16 frames, 8×8 blob, SAT pattern
-0x14), then promotes to its species and enters the shared state-5 walker.
+`sub_0CBD` (ENTITY_SPAWN) walks the spawn list and does
+`hl = ENTITY_TYPE_TABLE + 2*type`, then `call sub_0D1F` with the 9-byte 3×3 tile
+block at that pointer.
 
-| Species | Descriptive name | Sprite patterns (2×3 = 16×24 px) | Observed |
+| Type | Class | Handler | Spawnable |
 |---|---|---|---|
-| 1 | `species_1` | 0x3B 0x39 / 0x3F 0x3D / 0x43 0x41 | ✅ /tmp/enemy_jump1 f00688–f02500 |
-| 2 | `species_2` | 0x38 0x3A / 0x3C 0x3E / 0x40 0x42 | ✅ /tmp/enemy_jump1 f01500 |
-| 3 | `species_3` | 0x47 0x45 / 0x4B 0x49 / 0x4F 0x4D | ✅ /tmp/enemy_jump1 f02000 |
-| 4 | `species_4` | not yet captured | ❌ UNKNOWN |
-| 5 | `species_5` | not yet captured | ❌ UNKNOWN |
-| 6 | `species_6` | not yet captured | ❌ UNKNOWN |
-| 7 | `species_7` | not yet captured (species 8 remaps to 7) | ❌ UNKNOWN |
+| 0 | dice block (blank 3×3 block, `l0CFC` path) | 0x529D | yes |
+| 1 | dice block | 0x52A6 | yes |
+| 2 | dice block | 0x52AF | yes |
+| 3 | dice block | 0x52B8 | yes |
+| 4 | dice block | 0x52C1 | yes |
+| 5 | dice block | 0x52CA | yes |
+| 6 | dice block | 0x52D3 | yes |
+| 7–15 | **invalid / unused** | `ENTITY_TYPE_TABLE[7..15]` reads past the table into code bytes at 0x0CFC–0x0D0D, yielding bogus "pointers" 0x0301, 0xD503, 0x57CD, 0xE10D, 0x030E, 0x0306, 0xCDC5, 0x0C82, 0x7A21 | **no** |
 
-Special non-species object types (shared lifecycle, not movement species):
+Evidence that 7–15 are unreachable:
 
-| Object type | Meaning | ROM code |
+* Every level entity stream (rounds 1–100 decoded from the ROM) and every
+  emulator spawn list (50 rounds, `0xCB82` records) contains only low nibbles
+  0–6. There is no separate "direct entity" dispatch: dice classes 0–6 are the
+  only placed objects; everything else that moves is an *object* created at
+  runtime (hatch, shrink, eyeball, player).
+* If a type ≥ 7 record were ever injected, `sub_0D1F` would `ldir` 0x303 bytes
+  from those code addresses into the playfield. No such write is observed, and
+  there is no 9-byte sprite block there.
+* A mid-round poke of a spawn-list type byte to 7 (`/tmp/sp/t7`) changes
+  nothing — ENTITY_SPAWN only runs during the round load, so the bad path cannot
+  even be reached by poking at gameplay time.
+* The engine's `etype == 15` "vertical mover" placeholder therefore maps to **no
+  ROM entity**. The ROM's only vertical movers are object behaviours (the
+  arcing species 2/3/6/7 movement and the shrunk-enemy bounce), not level
+  entities.
+
+**Correction to `assets/levels.json`:** its `entities[]` arrays are over-parsed.
+Round 4 lists 40 entities; the real count byte is 4 (type 4/species 6 at (2,12),
+type 6/species 4 at (26,7) and (26,17), type 4/species 6 at (2,22)). Statistics
+derived from that array (spawn counts per type, "types 7–15 appear from round
+4") are artefacts. The real records are a prefix of the list, so per-round
+species coverage is still readable once the count byte is respected.
+
+---
+
+## 3. Species 1–7: verified sprite sets and movement
+
+All numbers below come from 50 poked round loads (rounds 1–50), 1300 frames
+each, from the 0xC200 object records and the 0xC600 sprite staging, aggregated
+in `evidence/enemy_species_traces.json`.
+
+Sprite geometry is read from the object itself: the draw routine `sub_04BBH`
+writes `object+0x0F` rows × 2 columns of 8-px sprites starting at slot
+`(object+0x10 & 0x7E) >> 1`. Species 5 is the only **2×3 (16×24 px)** walker;
+species 1–4, 6, 7 are **2×2 (16×16 px)**.
+
+| Species | State | Handler | Sprite | Body patterns (row-major, most frequent set) | vx (8.8) | Observed px/frame | f17 bit7 / bit6 |
+|---|---|---|---|---|---|---|---|
+| 1 | 1 | `0x28BE` | 16×16 | 38 39 / 3A 3B | ±0x0100 | dx −2/−1/0/+1/+2; period −2,−1,−1,−1 ⇒ ≈1.25 | 0.0 % / 0.0 % |
+| 2 | 2 | `0x2367` | 16×16 | 43 41 / 47 45 | ±0x0200 | dx ±2 (2.0 px/f) | 95.8 % / 32.6 % |
+| 3 | 3 | `0x2198` | 16×16 | 48 4A / 4C 4E | ±0x0080 | dx ±1 every other frame (0.5) | 73.5 % / 5.0 % |
+| 4 | 4 | `0x25A2` | 16×16 | 3B 39 / 3F 3D | 0x0000 (~81 % of frames), ±0x0100 otherwise | dx 0 (81 %), ±1 (18 %) | 12.4 % / 22.7 % |
+| 5 | 5 | `0x2020` = `l2020h` | 16×24 | 3B 39 / 3F 3D / 43 41 | ±0x0100 | dx ±1 (1.0 px/f) | 62.7 % / 20.4 % |
+| 6 | 6 | `0x2285` | 16×16 | 38 3A / 3C 3E | ±0x0140 | dx 1,1,1,2 pattern (1.25) | 95.8 % / 0.0 % |
+| 7 | 7 | `0x2424` | 16×16 | 43 41 / 47 45 | ±0x0130 | dx 1,1,2 pattern (≈1.19) | 67.5 % / 23.6 % |
+
+`f17` = object `+0x17`: bit7 is the airborne flag set by `l1EF4H` for the
+state-5 walker (so for species 5, 62.7 % of frames are airborne); the other
+handlers reuse the same bit inside their own state machines, so those
+percentages are *flag* statistics, not proven physical air time. Landing events
+(bit7 1→0 while the same slot+species stays live): sp3 177, sp4 54, sp5 837,
+sp7 384; sp1/sp2/sp6 never deassert bit7 once asserted in these traces.
+
+**Full per-species sprite set lists** (all animation/facing variants observed,
+with frame counts) are in `evidence/enemy_species_traces.json` →
+`species.N.sprite_sets`. Every set is drawn from the shared 0x38–0x67 block, so
+several species reuse the same 4-pattern tuples (e.g. `38 3A 3C 3E` appears for
+species 2, 4, 6 and 7). Sprites alone are therefore **not** a species
+fingerprint — the species field (`object+0x11`, i.e. the die's high nibble) is.
+
+### Behaviour differences that matter
+
+* **Species 5 is the only `l2020h` walker** and the only 16×24 sprite: walks at
+  ±1 px/f, jumps from ledges/walls (`l2094h`/`l2123h`), gravity 0x30/frame in
+  `l1EF4H`, 837 landings in the traces. This is the behaviour the engine already
+  implements.
+* **Species 2 and 6 barely touch the ground** (bit7 ≈96 % of frames): continuous
+  arc/bounce at 2.0 and 1.25 px/f. Species 6 never raises the wall flag;
+  species 2 does (32.6 %).
+* **Species 1 is a pure horizontal slider**: bit7 and bit6 are never set, no
+  landing events, y only drifts ±1 (terrain following); ≈1.25 px/f.
+* **Species 4 is a slow ground walker**: vx 0 on ~81 % of frames with occasional
+  ±1 px steps, wall flag 22.7 %, no jumps.
+* **Species 3 is a slow hopper**: 0.5 px/f, 73.5 % bit7, 177 landings.
+* **Species 7 is a medium walker** (≈1.19 px/f, 23.6 % wall flag, 384 landings)
+  whose pattern set equals species 2's — 2 and 7 are art variants of each other
+  with different speeds.
+
+Hatch prerequisites (all species): a die block of the matching species must be
+shot down; `sub_071DH` runs every 0x28 frames and only spawns when a free object
+slot exists and `0xC041 >= required`; `sub_079CH` then sets `object+0x00 = 0x11`
+with `object+0x16 = 0x10` (16-frame wobble) and `object+0x11 = species`. On
+timeout the emerging handler (`0x1CF2` → `0x1D39`) copies `+0x11` into `+0x00`,
+which selects the per-species handler.
+
+---
+
+## 4. Object states (not species, not entity types)
+
+| State | Handler | Meaning |
 |---|---|---|
-| 0x11 | emerging blob (16 f wobble) | `sub_079ch` |
-| 0x0F | shrunk (shot) — bounces ±2 px/f, 840 f lifetime | 0x1D69 / 0x1DC6 |
-| 0x10 | eyeball bug — flies away ~104 f then despawns | 0x1EC4 |
+| 0x11 | 0x1CF2 | emerging 16-frame wobble (8×8 blob, pattern 0x14) |
+| 1–7 | 0x28BE/0x2367/0x2198/0x25A2/0x2020/0x2285/0x2424 | hatched walkers, one handler per species |
+| 0x0B | — | player-side helper object that mirrors species 5 (not an enemy) |
+| 0x0F | 0x1DC6 | shrunk enemy: ±2 px/f bounce, 840-frame lifetime |
+| 0x10 | 0x2CF2 | eyeball that flies away and despawns |
 
 ---
 
-## 4. Movement — shared state-5 walker (ROM l2020h + l1ef4h)
+## 5. Engine status (`game/enemy.py`, `game/dice.py`) vs ROM
 
-**All hatched walkers (species 1–7) share one handler.** Verified frame-exact
-in `/tmp/enemy_jump1` (2500 frames, round 1, species 1):
-
-- **Horizontal:** exactly ±1 px/frame (16-bit accumulator at `ix+0x12/0x13`;
-  walker sets `0x0100`/`0xFF00`). Direction bit = `ix+0x17` bit 0.
-- **Vertical:** 8.8 fixed-point accumulator at `ix+0x14/0x15`; gravity
-  `+0x30` per frame inside `l1ef4h` (0x1EF4); airborne = `ix+0x17` bit 7;
-  landed = `ix+0x01` bit 2; wall-hit = `ix+0x17` bit 6; bounce = bit 4.
-- **Jump trigger:** ground/ledge probe at `l2094h` (0x2094) scans rows
-  `b = 1..5` (probe row stored at `ix+0x18`); on trigger, velocity is loaded
-  from the 5-entry table at `l2119h` (0x2119) and `ix+0x19` stores ground Y.
-- **Landing/direction turn:** `l2060h` (0x2060) clears landed flag, reads the
-  Z80 `R` register (`and 3`) to choose whether to reverse; on reverse it flips
-  `ix+0x17` bit 0, writes `ix+0x07`, and zeroes the horizontal accumulator.
-- **Wall probe in air:** `l2123h` (0x2123) scans 4 columns; if a solid tile is
-  found the enemy turns (jumps back the other way) — this is the observed
-  "hop up through a wall opening" behaviour.
-- **Spawn init:** `l2155h` (0x2155) sets `ix+0x02 = 5`, initial direction from
-  `ix+0x17` bit 0, velocity ±1.
-
-Observed in trace (frames 689–718): walk right at +1 px/f, fall +1..+2 px/f,
-turn at a wall (flags 0x07→0x06), jump arc up to −3 px/f, land, resume walk
-left at −1 px/f.
-
----
-
-## 5. Current engine (`game/enemy.py`, `game/dice.py`) vs ROM
-
-| Behaviour | ROM | Engine status |
+| Behaviour | ROM | Engine |
 |---|---|---|
-| State-5 walk ±1 px/f | l2020h | ✅ implemented, verified vs /tmp/enemy_jump1 |
-| Jump arc (ledge/wall trigger, 5-entry velocity table, gravity 0x30) | l2094h/l2123h/l2119h/l1ef4h | ✅ implemented for engine walkers **except etype 15** (per recent branch); evidence is round-1 species-1 only |
-| Direction turn at walls via R-register | l2060h | ✅ (injectable rng) |
-| Hatch: 16 f emerging blob → species | sub_079ch | ✅ dice.py `EMERGING` |
-| Shot → shrink 0x0F (±2 px/f, 840 f) → collect/eyeball 0x10 | 0x1D69/0x1DC6/0x1E84/0x1EC4 | ✅ |
-| Per-species speed differences | unknown | ⚠️ placeholder `ENEMY_SPEED` — no evidence any species differs |
-| etype 15 "vertical" mover | — | ⚠️ placeholder `vertical=(etype==15)`, `vspeed=8/60`; the ROM's 8 px/f vertical mover seen in mechanics.md is a *different object class*, not yet mapped |
-| Species 4–7 distinct movement | — | ❌ UNKNOWN — no trace captured; may share l2020h |
-| Entity types 7–15 behaviour | — | ❌ UNKNOWN — not in ENTITY_TYPE_TABLE; handlers not traced |
+| State-5 walk ±1 px/f, ledge/wall jump, gravity 0x30, R-register turn | `l2020h`/`l1EF4H`/`l2094h`/`l2123h`/`l2119h` | ✅ implemented, frame-exact vs traces (species 5) |
+| Hatch: 16 f emerging blob → species | `sub_079CH` | ✅ |
+| Shot → shrink 0x0F → collect/eyeball 0x10 | 0x1D69/0x1DC6/0x1E84/0x2CF2 | ✅ |
+| Species 1/2/3/4/6/7 handlers | 0x28BE/0x2367/0x2198/0x25A2/0x2285/0x2424 | ❌ not implemented — the engine has one walker behaviour and `ENEMY_SPEED` is a placeholder. Verified differences to implement: speed (2.0/1.25/1.19/1.0/0.5 px/f), sprite size (16×16 vs 16×24) and the per-species ground/air profile. |
+| `etype == 15` vertical mover | — | ❌ no ROM entity type 15 exists (§2); the placeholder should be dropped, not implemented |
+
+Gameplay code is intentionally unchanged in this branch.
 
 ---
 
-## 6. Unknowns / blockers
+## 6. How to reproduce (no ROM modification)
 
-1. **Species 4–7 movement:** no emulator trace reaches a round where they
-   hatch (round 1 only exercises species 1). Blocker: need to navigate RAM to a
-   later round (e.g. round 4+) without modifying the ROM.
-2. **Entity types 7–15:** the ROM `ENTITY_TYPE_TABLE` (0x0CEE) has only 7
-   entries (types 0–6). Types 7–15 read past the table; their handlers are
-   unidentified. Blocker: need to trace `sub_0cbdh` dispatch for type ≥ 7.
-3. **Per-species speeds:** no evidence any species moves at other than ±1 px/f;
-   the 8 px/f vertical mover in `mechanics.md` belongs to a different object
-   table (0xC230 region), not the state-5 walkers.
-4. **etype 15** in the engine is a *placeholder* for "one enemy moves
-   vertically"; the ROM mapping for entity type 15 is not verified.
+```
+# 1. headless runner that dumps VRAM+CRAM+regs+RAM per frame and applies RAM pokes
+#    (front2.c + poke patch; the ROM file is only read)
+front2_poke "Teddy Boy (USA, Europe).sms" 1300 OUTDIR script.txt 1 30 pokes.txt
+
+# script.txt        poke.txt
+# 300 306 a         302 303 C016 82     ; state 2 + bit7 -> round-load routine 0x3FCD
+#                   302 500 C018 04     ; round index read at 0x0E2D -> 0xC018
+
+# 2. summarise the dumps
+python3 tools/enemy_species_scan.py --plan                     # prints the recipe above
+python3 tools/enemy_species_scan.py --scan 4:OUTDIR --out evidence/enemy_species_traces.json
+```
+
+Notes: the poke must land **before** the first round load (frame ~302). Poking
+`0xC018` after the round is up does nothing, because the level-pointer offset
+`0xC052` is only recomputed inside the round-load routine (observed: `0xC052`
+stayed `0x0002` and the map stayed round 1). Indices 51–102 wrap to rounds 1–52
+because the loader does `cp 0x33 / sub 0x32`.
+
+Trace directories used for this revision (1300 frames each, one dump per frame):
+
+```
+/tmp/sp/g_r<N>   N = 1..50   round-N load, map verified against levels.json rows
+/tmp/sp/g_r<N>   N = 51..102 wrap check: 51 -> round 1, 52 -> round 2
+/tmp/sp/t7                   mid-round poke of a spawn-list type byte: no effect,
+                             proving ENTITY_SPAWN only runs at round load
+/tmp/enemy_trace3            re-analysed: objects 4-10, state 0x11 -> 5, species 5
+```
+
+Round-load verification: for rounds 1–50 the emulated playfield (`0xC800`) was
+compared cell-by-cell with `assets/levels.json` rows and matched except for the
+cells the entity blocks overwrite; rounds 51+ match round-1/round-2 maps instead,
+as predicted by the loader's wrap rule.
 
 ---
 
-## 7. Artifacts
+## 7. Remaining evidence-backed unknowns
 
-- `assets/enemy_contact_sheet.png` — indexed sprite contact sheet (patterns
-  0x14, 0x38–0x4F highlighted), generated by `tools/extract_enemy_sprites.py`.
-- `evidence/enemy_evidence_matrix.json` — machine-readable type/handler/trace
-  matrix with per-species status.
-- Traces: `/tmp/enemy_jump1` (2500 f), `/tmp/species_traces` (1200 f),
-  `/tmp/enemy_trace3` (1500 f).
+1. **Exact per-frame step of species 1 and 6.** Their `vx` is a constant 8.8
+   value (±0x0100, ±0x0140) but the observed x-deltas follow a 4-frame pattern
+   (−2,−1,−1,−1 and 1,1,1,2). The extra 0.25 px/f comes from a second
+   accumulator that is not `+0x12/+0x13`; the code that updates it in handlers
+   0x28BE and 0x2285 has not been isolated. Blocker: those handlers are only
+   reachable in rounds 16/35/39/45 (sp1) and 2/4/5/8/9/… (sp6) — reachable, but
+   the sandbox has only frame-level RAM dumps, no instruction tracer, so the
+   inner accumulator cannot be followed per instruction.
+2. **Meaning of `f17` bit7 for species 1–4, 6, 7.** Verified as "airborne" only
+   for the state-5 walker (set/cleared by `l1EF4H`). For the other handlers the
+   same bit is part of their private flag byte; the percentages above are flag
+   statistics, not proven airborne time.
+3. **Per-species shot counts (type-nibble consumption).** The low nibble is
+   decremented at hatch (`sub_079CH`), but which die class consumes how many
+   shots is a gameplay rule outside this branch's scope and was not traced.
