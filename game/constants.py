@@ -141,8 +141,19 @@ DIE_EMERGE_FRAMES = 16                   # type 0x11 -> species (measured
 DIE_MONSTER_SLOTS = 8                    # ROM object records k4-k11 (0xC290+)
 DIE_BLOB_PATTERN = 20                    # emerging/shrunk 8x8 SAT pattern
                                          # (measured sess1 f00680: 1 slot, pat 20)
-EYEBALL_TILE = 0x6D                      # 8x8 eyeball: VRAM 0x2DBF/0x2DBC ->
-                                         # BG pattern cell 109 = nametable 0x16D
+EYEBALL_SPRITE_PATTERN = 0x0C             # 8x8 eyeball bug sprite (SAT pattern,
+                                          # measured shoot3 f2159 slot 51).
+                                          # The ROM object record stores VRAM
+                                          # address 0x2DBF at +0x0C/0x0D; the
+                                          # SAT builder resolves it to pattern 0x0C
+                                          # (VRAM 0x180, sprite-pattern base 0x0000).
+                                          # Pattern 0x0C is a circular eyeball
+                                          # with a pupil - NOT a BG tile.
+                                          # NOTE: the manual says eyeballs "take
+                                          # bites out of the timer" but no code
+                                          # path decrements the bar faster; the
+                                          # real penalty is the lost per-collect
+                                          # timer refill (ROM 0x1E84 vs 0x1EC4).
 SHRINK_LIFE_FIRST_FRAMES = 120           # ROM 0x1D init 0x78 (handler 0x1DC6)
 SHRINK_LIFE_PHASE_FRAMES = 240           # ROM 0x1D reload 0xF0
 SHRINK_LIFE_PHASES = 4                   # ROM 0x16 init 4  => 120+3*240 = 840f

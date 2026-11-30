@@ -21,8 +21,11 @@ The mechanic, one frame-exact loop per round:
 * Shooting a monster miniaturises it (type 0x0F): it bounces at +-2 px/frame
   (ROM 0x1D69, velocity +-0x200) for 120 + 3*240 = 840 frames.  PLAYER CONTACT
   with a shrunk monster = collect (+200, ROM 0x1E84).  Letting the timer run out
-  turns it into an EYEBALL BUG (type 0x10) which flies away for ~104 frames and
-  despawns; the despawn grants the scheduler one extra tick (ROM 0x2EBB).
+  turns it into an EYEBALL BUG (type 0x10) which flies DOWN toward the timer
+  bar for ~104 frames and despawns; the despawn grants the scheduler one extra
+  tick (ROM 0x2EBB).  Eyeball contact is lethal (ROM 0x066B: any non-0x0F
+  monster kills).  The manual's "takes bites out of the timer" is narrative;
+  no code path decrements the bar faster (verified over 4000 frames).
 * The round is clear (ROM 0x071D) when every die has pips==0 (all hatched) AND
   every die-done flag is set (all monsters removed - collected or eyeballed).
 
@@ -91,16 +94,21 @@ class DiceMonster(Enemy):
     """A monster hatched from a die.  Reuses the shared Enemy patrol code for
     the walking species and adds the ROM lifecycle around it:
 
-      EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
-                            the 8x8 blob sprite (SAT pattern 20, measured
-                            sess1 f00680), then promotes to its species.
+EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
+                             the 8x8 blob sprite (SAT pattern 20, measured
+                             sess1 f00680), then promotes to its species.
       ALIVE    (types 1-7)  shared Enemy patrol (game/enemy.py); contact kills.
       SHRUNK   (type 0x0F)  8x8, bounces at +-2 px/frame away from the shooter
-                            (ROM 0x1D69 +-0x200), lifetime 120+3*240 = 840 f
-                            (ROM 0x1DC6); player contact collects it.
-      EYEBALL  (type 0x10)  8x8 (BG tile 0x16D, from VRAM 0x2DBF/0x2DBC), flies
-                            away in a zig-zag for ~104 f then despawns; contact
-                            kills; bullets pass through.
+                             (ROM 0x1D69 +-0x200), lifetime 120+3*240 = 840 f
+                             (ROM 0x1DC6); player contact collects it.
+      EYEBALL  (type 0x10)  8x8 sprite pattern 0x0C (circular eyeball with
+                             pupil, SAT slot 51 at shoot3 f2159), flies DOWN
+                             toward the timer bar in a zig-zag for ~104 f
+                             then despawns; contact kills (ROM 0x066B); bullets
+                             pass through.  The manual's "takes bites out of
+                             the timer" is narrative - no code path decrements
+                             the bar faster; the real penalty is the lost
+                             per-collect timer refill (0x1E84 vs 0x1EC4).
     """
 
     EMERGING, EYEBALL = 4, 5        # ids beyond Enemy.ALIVE/SHRUNK/COLLECTED/DYING
@@ -195,9 +203,15 @@ class DiceMonster(Enemy):
     def _update_eyeball(self):
         # ROM 0x2CF2 fly-away chain (0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18 ->
         # despawn, measured 2159->2262 = ~104 frames): a zig-zag at +-2 px/f.
+        #
+        # DIRECTION (verified shoot3 f2159-2261): the eyeball flies DOWN
+        # (Y increases) toward the TIME bar at Y=176, NOT up.  Measured Y
+        # deltas for type 0x10: +1,+1,+2,+1,+1,+2,... (~1.3 px/f average);
+        # type 0x17 moves at +2 px/f.  The old code subtracted (wy -= 1),
+        # which sent the eyeball upward and off the top of the screen.
         self.eyeball_frames += 1
         self.wx = (self.wx + self.evx) % C.MAP_W_PX
-        self.wy = (self.wy - C.EYEBALL_SPEED // 2) % C.VSCROLL_WRAP
+        self.wy = (self.wy + C.EYEBALL_SPEED // 2) % C.VSCROLL_WRAP
         if self.eyeball_frames % 24 == 0:                # phase flips
             self.evx = -self.evx
         if self.eyeball_frames >= C.EYEBALL_LIFE_FRAMES:
@@ -222,9 +236,11 @@ class DiceMonster(Enemy):
                       (x - 1, y + 1))    # SAT = (X-1, Y) + the SMS +1 rule
             return
         if self.state == self.EYEBALL:
-            # eyeball bug: 8x8, patterns 0x2DBF/0x2DBC -> BG tile 0x16D
-            surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | C.EYEBALL_TILE,
-                                    spr_pal), (x, y + 1))
+            # eyeball bug: 8x8 sprite pattern 0x0C (circular eyeball with
+            # pupil, verified against SAT slot 51 at shoot3 f2159).
+            # The old code drew BG tile 0x6D which rendered as a red square.
+            surf.blit(atlas.sprite_pattern(C.EYEBALL_SPRITE_PATTERN,
+                                          spr_pal), (x, y + 1))
             return
         if self.state == Enemy.SHRUNK:
             img = atlas.sprite_pattern(C.DIE_BLOB_PATTERN, spr_pal)
