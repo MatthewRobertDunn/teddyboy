@@ -21,11 +21,15 @@ The mechanic, one frame-exact loop per round:
 * Shooting a monster miniaturises it (type 0x0F): it bounces at +-2 px/frame
   (ROM 0x1D69, velocity +-0x200) for 120 + 3*240 = 840 frames.  PLAYER CONTACT
   with a shrunk monster = collect (+200, ROM 0x1E84).  Letting the timer run out
-  turns it into an EYEBALL BUG (type 0x10) which flies DOWN toward the timer
-  bar for ~104 frames and despawns; the despawn grants the scheduler one extra
-  tick (ROM 0x2EBB).  Eyeball contact is lethal (ROM 0x066B: any non-0x0F
-  monster kills).  The manual's "takes bites out of the timer" is narrative;
-  no code path decrements the bar faster (verified over 4000 frames).
+  turns it into an EYEBALL BUG (type 0x10) which flies away through a 5-state
+  chain (0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18, handlers 0x2CF2/0x2E30/0x2C2A/
+  0x2DC1, measured shoot3 k10 f2159-2262 = 104 frames) ending in a despawn at
+  the TIME bar (ROM 0x2EBB grants the scheduler one extra tick).  Eyeball
+  contact is lethal (ROM 0x0686-0x069C: any type != 0x0F sets C016=5).  The
+  manual's "takes bites out of the timer" is narrative; the measured penalty
+  is the lost per-collect timer refill (0x1E84 resets C030=0x32, 0x1EC4 does
+  not) - the visible TIME bar itself drains at the normal 1 px/128 f rate
+  with or without eyeballs (verified frame-exact over 4000 frames).
 * The round is clear (ROM 0x071D) when every die has pips==0 (all hatched) AND
   every die-done flag is set (all monsters removed - collected or eyeballed).
 
@@ -102,16 +106,24 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
                              (ROM 0x1D69 +-0x200), lifetime 120+3*240 = 840 f
                              (ROM 0x1DC6); player contact collects it.
       EYEBALL  (type 0x10)  8x8 sprite pattern 0x0C (circular eyeball with
-                             pupil, SAT slot 51 at shoot3 f2159), flies DOWN
-                             toward the timer bar in a zig-zag for ~104 f
-                             then despawns; contact kills (ROM 0x066B); bullets
-                             pass through.  The manual's "takes bites out of
-                             the timer" is narrative - no code path decrements
-                             the bar faster; the real penalty is the lost
-                             per-collect timer refill (0x1E84 vs 0x1EC4).
+                             pupil, SAT slot 51 at shoot3 f2159).  Flies away
+                             through a 5-state chain 0x10->0x16->0x1B->0x17->
+                             0x18 (measured shoot3 k10 f2159-2262, 104 f;
+                             k9 f2165-2261; per-spawn phase at +0x16 sets
+                             the 0x10 duration: 46/39/61/50 f) ending in a
+                             despawn at the TIME bar Y=176 (ROM 0x2EBB).
+                             Contact kills in every chain state (ROM
+                             0x0686-0x069C); bullets pass through.  The
+                             manual's "takes bites out of the timer" is
+                             narrative - no code path decrements the bar
+                             faster; the real penalty is the lost per-collect
+                             timer refill (0x1E84 vs 0x1EC4).
     """
 
     EMERGING, EYEBALL = 4, 5        # ids beyond Enemy.ALIVE/SHRUNK/COLLECTED/DYING
+
+    # Eyeball state-chain types (ROM object +0x00, measured shoot3 k10)
+    EB_S10, EB_S16, EB_S1B, EB_S17, EB_S18 = 0x10, 0x16, 0x1B, 0x17, 0x18
 
     def __init__(self, die, manager, variant=0):
         super().__init__(die.species, die.col, die.row, variant)
@@ -129,7 +141,13 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
         self.shrink_phase = 0            # ROM +0x16 (init 4)
         self.shot_dir = 1
         self.eyeball_frames = 0
-        self.evx = C.EYEBALL_SPEED
+        self.eyeball_state = self.EB_S10  # current state in the chain
+        self.eyeball_frame_in_state = 0   # frames within the current state
+        self.eyeball_phase = C.EYEBALL_S10_FRAMES  # ROM +0x16 at spawn (46 k10)
+        self._eb_vx = C.EYEBALL_S10_VX     # per-spawn vx (8.8; k10 0x0200)
+        self._eb_vy = C.EYEBALL_S10_VY     # per-spawn vy (8.8; k10 0x0148)
+        self._eb_vx_acc = 0               # 8.8 fixed-point vx accumulator
+        self._eb_vy_acc = 0               # 8.8 fixed-point vy accumulator
         self.has_block = False           # the 3x3 block is BG, not this sprite
         # ENEMYPHYS: shrink physics state lives in the shared Enemy fields
         # (_shrink_vx / _shrink_vy_acc / _shrink_on_ground; ROM +0x12/0x13 vx,
@@ -201,21 +219,102 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
             self.shrink_timer = C.SHRINK_LIFE_PHASE_FRAMES   # 0xF0
 
     def _update_eyeball(self):
-        # ROM 0x2CF2 fly-away chain (0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18 ->
-        # despawn, measured 2159->2262 = ~104 frames): a zig-zag at +-2 px/f.
+        # ROM 0x2CF2 fly-away chain: 0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18 ->
+        # despawn.  Measured frame-exact in shoot3 (k10 f2159-2262 = 104 f,
+        # k9 f2165-2261, k4 f2186-2304, k8 f2389-2541):
         #
-        # DIRECTION (verified shoot3 f2159-2261): the eyeball flies DOWN
-        # (Y increases) toward the TIME bar at Y=176, NOT up.  Measured Y
-        # deltas for type 0x10: +1,+1,+2,+1,+1,+2,... (~1.3 px/f average);
-        # type 0x17 moves at +2 px/f.  The old code subtracted (wy -= 1),
-        # which sent the eyeball upward and off the top of the screen.
+        #   0x10  phase f  (phase = object +0x16 set at spawn: 46 k10, 39 k9,
+        #                   61 k4, 50 k8)  velocity vx/vy also per-spawn
+        #                   (k10 vx=0x0200 vy=0x0148: X+2, Y +1/+1/+2 zig-zag)
+        #   0x16   1 f  no movement (transition frame)
+        #   0x1B   1 f  one step with the 0x10 velocity
+        #   0x17  24 f  vx=0x00D3 vy=0x0200  X mostly +1, Y+2 (steeper)
+        #   0x18  31 f  reaches Y=176 (TIME bar), slides along the bar,
+        #                despawns at the end (ROM 0x2EBB)
+        #
+        # The ROM moves each axis by the integer part of an 8.8 accumulator
+        # (velocity in the object record, +0x12/0x13 vx, +0x14/0x15 vy).  The
+        # engine reproduces the trajectory with the same 8.8 accumulation: the
+        # fractional part carries, which yields the measured +1/+1/+2 Y cadence
+        # in 0x10 and the +1/+0 X cadence in 0x17 without hard-coding a zig-zag.
         self.eyeball_frames += 1
-        self.wx = (self.wx + self.evx) % C.MAP_W_PX
-        self.wy = (self.wy + C.EYEBALL_SPEED // 2) % C.VSCROLL_WRAP
-        if self.eyeball_frames % 24 == 0:                # phase flips
-            self.evx = -self.evx
-        if self.eyeball_frames >= C.EYEBALL_LIFE_FRAMES:
-            self.manager.despawn_eyeball(self)           # ROM 0x2EBB
+        self.eyeball_frame_in_state += 1
+        st = self.eyeball_state
+
+        if st == self.EB_S16:
+            # transition frame: no movement, promote to 0x1B on the next frame
+            if self.eyeball_frame_in_state >= C.EYEBALL_S16_FRAMES:
+                self.eyeball_state = self.EB_S1B
+                self.eyeball_frame_in_state = 0
+            return
+
+        if st == self.EB_S1B:
+            # one movement step with the 0x10 velocity, then promote to 0x17
+            self._eb_step(self._eb_vx, self._eb_vy)
+            if self.eyeball_frame_in_state >= C.EYEBALL_S1B_FRAMES:
+                self.eyeball_state = self.EB_S17
+                self.eyeball_frame_in_state = 0
+            return
+
+        if st == self.EB_S17:
+            # ROM: the phase counts down and the object moves while phase>0;
+            # on the frame the phase hits 0 the type flips to 0x18 with NO
+            # movement (measured f2230->f2231: X,Y unchanged).
+            if self.eyeball_frame_in_state >= C.EYEBALL_S17_FRAMES:
+                self.eyeball_state = self.EB_S18
+                self.eyeball_frame_in_state = 0
+                self._eb_vx_acc = 0
+                self._eb_vy_acc = 0
+                return
+            self._eb_step(C.EYEBALL_S17_VX, C.EYEBALL_S17_VY)
+            return
+
+        if st == self.EB_S18:
+            # Arrived at the TIME bar: Y clamps at Y=176, and the eyeball
+            # drifts slowly LEFT along the bar (measured shoot3 k10 f2231-
+            # 2261: X 148 -> 148 -> 147 -> 146; ROM vx is not applied to X
+            # here - the object is "stuck" to the bar sprite).
+            dy = 0
+            self._eb_vy_acc = (self._eb_vy_acc + C.EYEBALL_S18_VY) & 0xFFFF
+            dy = self._eb_vy_acc >> 8
+            self._eb_vy_acc &= 0xFF
+            ny = self.wy + dy
+            if ny >= C.EYEBALL_BAR_Y:
+                ny = C.EYEBALL_BAR_Y
+            self.wy = ny % C.VSCROLL_WRAP
+            # slow left drift: 1 px every ~10 frames once settled at the bar
+            if (self.wy >= C.EYEBALL_BAR_Y
+                    and self.eyeball_frame_in_state > 10
+                    and self.eyeball_frame_in_state % 10 == 0):
+                self.wx = (self.wx - 1) % C.MAP_W_PX
+            if self.eyeball_frame_in_state >= C.EYEBALL_S18_FRAMES:
+                self.manager.despawn_eyeball(self)           # ROM 0x2EBB
+            return
+
+        # st == EB_S10: initial fly-away, duration = the spawn phase
+        self._eb_step(self._eb_vx, self._eb_vy)
+        if self.eyeball_frame_in_state >= self.eyeball_phase:
+            self.eyeball_state = self.EB_S16
+            self.eyeball_frame_in_state = 0
+
+    def _eb_step(self, vx_8_8, vy_8_8, clamp_y=None):
+        """Advance the eyeball by one frame of 8.8 velocity.
+
+        The ROM adds the velocity to the object's position accumulator each
+        frame and moves by the integer (high byte) part; the low byte carries.
+        This reproduces the measured X/Y cadence (e.g. vy=0x0148 -> +1,+1,+2).
+        ``clamp_y`` pins the descent at the TIME bar (state 0x18)."""
+        self._eb_vx_acc = (self._eb_vx_acc + vx_8_8) & 0xFFFF
+        self._eb_vy_acc = (self._eb_vy_acc + vy_8_8) & 0xFFFF
+        dx = self._eb_vx_acc >> 8
+        dy = self._eb_vy_acc >> 8
+        self._eb_vx_acc &= 0xFF
+        self._eb_vy_acc &= 0xFF
+        self.wx = (self.wx + dx) % C.MAP_W_PX
+        ny = self.wy + dy
+        if clamp_y is not None and ny >= clamp_y:
+            ny = clamp_y
+        self.wy = ny % C.VSCROLL_WRAP
 
     # --------------------------------------------------------------- queries
     def can_collect(self):
@@ -411,10 +510,19 @@ class DiceManager:
     def to_eyeball(self, monster):
         """Shrunk expiry (ROM 0x1EC4): type 0x10 eyeball bug.  NO timer refill
         on this path; the die's collected count still increments (0x1EE0) so
-        the round can clear without collecting everything."""
+        the round can clear without collecting everything.  The state chain
+        starts at 0x10 with a fresh frame counter, the spawn phase (ROM
+        +0x16 = 46 for k10, measured f2159) and the spawn velocity
+        (vx=0x0200, vy=0x0148 for k10)."""
         monster.state = DiceMonster.EYEBALL
+        monster.eyeball_state = DiceMonster.EB_S10
         monster.eyeball_frames = 0
-        monster.evx = C.EYEBALL_SPEED
+        monster.eyeball_frame_in_state = 0
+        monster.eyeball_phase = C.EYEBALL_S10_FRAMES
+        monster._eb_vx = C.EYEBALL_S10_VX
+        monster._eb_vy = C.EYEBALL_S10_VY
+        monster._eb_vx_acc = 0
+        monster._eb_vy_acc = 0
         self.eyeballs_alive += 1                     # ROM 0xC047
         self.eyeballs_total += 1                     # ROM 0xC048
         die = monster.die

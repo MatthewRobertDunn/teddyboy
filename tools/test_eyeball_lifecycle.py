@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""Focused eyeball-bug lifecycle tests (ROM 0x2CF2/0x2E30/0x2DC1/0x2EBB).
+
+Ground truth: shoot3 object k10 (frames 2158-2262) and a fresh
+episode, object k9 (frames 2164-2261), extracted from the Gearsystem
+dumps in /workspace/dice/dyn/shoot3.  RAM base 0xC000; object k =
+0xC200 + 0x30*k; +0 type, +9 X, +0xB Y, +0x12/0x13 vx, +0x14/0x15 vy,
++0x16 phase.  Timer: 0xC030 round unit, 0xC037 bar divider, 0xC041
+budget, 0xC047 live eyeballs, 0xC68C TIME bar sprite X.
+
+Covers:
+  (a) full 5-state chain 0x10->0x16->0x1B->0x17->0x18->despawn
+  (b) per-frame X/Y trajectory vs ROM for k10 AND k9 (fresh episode)
+  (c) every type transition frame matches the ROM
+  (d) timer behaviour: no bar bite, lost refill, C047/C041 effects
+  (e) eyeball contact is lethal (ROM 0x066B/0x0686)
+
+Usage: SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+       python3 tools/test_eyeball_lifecycle.py
+"""
+import os
+import sys
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, BASE)
+os.environ['SDL_VIDEODRIVER'] = 'dummy'
+os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
+
+import pygame  # noqa: E402
+import game.constants as C  # noqa: E402
+from game import atlas  # noqa: E402
+from game.enemy import Enemy  # noqa: E402
+from game.dice import DiceMonster, DiceManager  # noqa: E402
+from game.level import Level  # noqa: E402
+
+fails = []
+
+
+def ok(msg):
+    print('OK  ' + msg)
+
+
+def fail(msg):
+    fails.append(msg)
+    print('FAIL ' + msg)
+
+
+# ---------------------------------------------------------------------------
+# ROM ground truth: (frame, type, X, Y, vx, vy, phase, C030, C037, C047, C041, HUDbarX)
+# ---------------------------------------------------------------------------
+EYEBALL_ROM_K10 = [
+    (2158, 0x10, 185, 213, 0x0000, 0xFF80, 0, 47, 55, 1, 0, 144),
+    (2159, 0x10, 36, 69, 0x0200, 0x0148, 46, 46, 54, 1, 0, 144),
+    (2160, 0x10, 38, 70, 0x0200, 0x0148, 45, 45, 53, 1, 0, 144),
+    (2161, 0x10, 40, 71, 0x0200, 0x0148, 44, 44, 52, 1, 0, 144),
+    (2162, 0x10, 42, 73, 0x0200, 0x0148, 43, 43, 51, 1, 0, 144),
+    (2163, 0x10, 44, 74, 0x0200, 0x0148, 42, 42, 50, 1, 0, 144),
+    (2164, 0x10, 46, 75, 0x0200, 0x0148, 41, 41, 49, 2, 0, 144),
+    (2165, 0x10, 48, 77, 0x0200, 0x0148, 40, 40, 48, 2, 0, 144),
+    (2166, 0x10, 50, 78, 0x0200, 0x0148, 39, 39, 47, 2, 0, 144),
+    (2167, 0x10, 52, 79, 0x0200, 0x0148, 38, 38, 46, 2, 0, 144),
+    (2168, 0x10, 54, 80, 0x0200, 0x0148, 37, 37, 45, 2, 0, 144),
+    (2169, 0x10, 56, 82, 0x0200, 0x0148, 36, 36, 44, 2, 0, 144),
+    (2170, 0x10, 58, 83, 0x0200, 0x0148, 35, 35, 43, 2, 0, 144),
+    (2171, 0x10, 60, 84, 0x0200, 0x0148, 34, 34, 42, 2, 0, 144),
+    (2172, 0x10, 62, 86, 0x0200, 0x0148, 33, 33, 41, 2, 0, 144),
+    (2173, 0x10, 64, 87, 0x0200, 0x0148, 32, 32, 40, 2, 0, 144),
+    (2174, 0x10, 66, 88, 0x0200, 0x0148, 31, 31, 39, 2, 0, 144),
+    (2175, 0x10, 68, 89, 0x0200, 0x0148, 30, 30, 38, 2, 0, 144),
+    (2176, 0x10, 70, 91, 0x0200, 0x0148, 29, 29, 37, 2, 0, 144),
+    (2177, 0x10, 72, 92, 0x0200, 0x0148, 28, 28, 36, 2, 0, 144),
+    (2178, 0x10, 74, 93, 0x0200, 0x0148, 27, 27, 35, 2, 0, 144),
+    (2179, 0x10, 76, 94, 0x0200, 0x0148, 26, 26, 34, 2, 0, 144),
+    (2180, 0x10, 78, 96, 0x0200, 0x0148, 25, 25, 33, 2, 0, 144),
+    (2181, 0x10, 80, 97, 0x0200, 0x0148, 24, 24, 32, 2, 0, 144),
+    (2182, 0x10, 82, 98, 0x0200, 0x0148, 23, 23, 31, 2, 0, 144),
+    (2183, 0x10, 84, 100, 0x0200, 0x0148, 22, 22, 30, 2, 0, 144),
+    (2184, 0x10, 86, 101, 0x0200, 0x0148, 21, 21, 29, 2, 0, 144),
+    (2185, 0x10, 88, 102, 0x0200, 0x0148, 20, 20, 28, 3, 0, 144),
+    (2186, 0x10, 90, 103, 0x0200, 0x0148, 19, 19, 27, 3, 0, 144),
+    (2187, 0x10, 92, 105, 0x0200, 0x0148, 18, 18, 26, 3, 0, 144),
+    (2188, 0x10, 94, 106, 0x0200, 0x0148, 17, 17, 25, 3, 0, 144),
+    (2189, 0x10, 96, 107, 0x0200, 0x0148, 16, 16, 24, 3, 0, 144),
+    (2190, 0x10, 98, 109, 0x0200, 0x0148, 15, 15, 23, 3, 0, 144),
+    (2191, 0x10, 100, 110, 0x0200, 0x0148, 14, 14, 22, 3, 0, 144),
+    (2192, 0x10, 102, 111, 0x0200, 0x0148, 13, 13, 21, 3, 0, 144),
+    (2193, 0x10, 104, 112, 0x0200, 0x0148, 12, 12, 20, 3, 0, 144),
+    (2194, 0x10, 106, 114, 0x0200, 0x0148, 11, 11, 19, 3, 0, 144),
+    (2195, 0x10, 108, 115, 0x0200, 0x0148, 10, 10, 18, 3, 0, 144),
+    (2196, 0x10, 110, 116, 0x0200, 0x0148, 9, 9, 17, 3, 0, 144),
+    (2197, 0x10, 112, 118, 0x0200, 0x0148, 8, 8, 16, 3, 0, 144),
+    (2198, 0x10, 114, 119, 0x0200, 0x0148, 7, 7, 15, 3, 0, 144),
+    (2199, 0x10, 116, 120, 0x0200, 0x0148, 6, 6, 14, 3, 0, 144),
+    (2200, 0x10, 118, 121, 0x0200, 0x0148, 5, 5, 13, 3, 0, 144),
+    (2201, 0x10, 120, 123, 0x0200, 0x0148, 4, 4, 12, 3, 0, 144),
+    (2202, 0x10, 122, 124, 0x0200, 0x0148, 3, 3, 11, 3, 0, 144),
+    (2203, 0x10, 124, 125, 0x0200, 0x0148, 2, 2, 10, 3, 0, 144),
+    (2204, 0x10, 126, 127, 0x0200, 0x0148, 1, 1, 9, 3, 0, 144),
+    (2205, 0x16, 126, 127, 0x0200, 0x0148, 0, 0, 8, 3, 0, 144),
+    (2206, 0x1B, 128, 128, 0x0200, 0x0148, 0, 255, 7, 3, 0, 144),
+    (2207, 0x17, 130, 129, 0x0200, 0x0148, 0, 254, 6, 3, 0, 144),
+    (2208, 0x17, 130, 129, 0x00D3, 0x0200, 23, 253, 5, 3, 0, 144),
+    (2209, 0x17, 131, 131, 0x00D3, 0x0200, 22, 252, 4, 3, 0, 144),
+    (2210, 0x17, 132, 133, 0x00D3, 0x0200, 21, 251, 3, 3, 0, 144),
+    (2211, 0x17, 133, 135, 0x00D3, 0x0200, 20, 250, 2, 3, 0, 144),
+    (2212, 0x17, 134, 137, 0x00D3, 0x0200, 19, 249, 1, 3, 0, 144),
+    (2213, 0x17, 134, 139, 0x00D3, 0x0200, 18, 248, 128, 3, 0, 144),
+    (2214, 0x17, 135, 141, 0x00D3, 0x0200, 17, 247, 127, 3, 0, 144),
+    (2215, 0x17, 136, 143, 0x00D3, 0x0200, 16, 246, 126, 3, 0, 144),
+    (2216, 0x17, 137, 145, 0x00D3, 0x0200, 15, 245, 125, 3, 0, 144),
+    (2217, 0x17, 138, 147, 0x00D3, 0x0200, 14, 244, 124, 3, 0, 144),
+    (2218, 0x17, 139, 149, 0x00D3, 0x0200, 13, 243, 123, 3, 0, 144),
+    (2219, 0x17, 139, 151, 0x00D3, 0x0200, 12, 242, 122, 3, 0, 144),
+    (2220, 0x17, 140, 153, 0x00D3, 0x0200, 11, 241, 121, 3, 0, 144),
+    (2221, 0x17, 141, 155, 0x00D3, 0x0200, 10, 240, 120, 3, 0, 144),
+    (2222, 0x17, 142, 157, 0x00D3, 0x0200, 9, 239, 119, 3, 0, 144),
+    (2223, 0x17, 143, 159, 0x00D3, 0x0200, 8, 238, 118, 3, 0, 144),
+    (2224, 0x17, 143, 161, 0x00D3, 0x0200, 7, 237, 117, 3, 0, 144),
+    (2225, 0x17, 144, 163, 0x00D3, 0x0200, 6, 236, 116, 3, 0, 144),
+    (2226, 0x17, 145, 165, 0x00D3, 0x0200, 5, 235, 115, 3, 0, 144),
+    (2227, 0x17, 146, 167, 0x00D3, 0x0200, 4, 234, 114, 3, 0, 144),
+    (2228, 0x17, 147, 169, 0x00D3, 0x0200, 3, 233, 113, 3, 0, 144),
+    (2229, 0x17, 148, 171, 0x00D3, 0x0200, 2, 232, 112, 3, 0, 144),
+    (2230, 0x17, 148, 173, 0x00D3, 0x0200, 1, 231, 111, 3, 0, 144),
+    (2231, 0x18, 148, 173, 0x00D3, 0x0200, 0, 230, 110, 3, 0, 144),
+    (2232, 0x18, 148, 176, 0x00D3, 0x0200, 3, 229, 109, 3, 0, 144),
+    (2233, 0x18, 148, 176, 0x00D3, 0x0200, 3, 228, 108, 3, 0, 144),
+    (2234, 0x18, 148, 176, 0x00D3, 0x0200, 3, 227, 107, 3, 0, 144),
+    (2235, 0x18, 148, 176, 0x00D3, 0x0200, 3, 226, 106, 3, 0, 144),
+    (2236, 0x18, 148, 176, 0x00D3, 0x0200, 3, 225, 105, 3, 0, 144),
+    (2237, 0x18, 148, 176, 0x00D3, 0x0200, 3, 224, 104, 3, 0, 144),
+    (2238, 0x18, 148, 176, 0x00D3, 0x0200, 3, 223, 103, 3, 0, 144),
+    (2239, 0x18, 148, 176, 0x00D3, 0x0200, 3, 222, 102, 3, 0, 144),
+    (2240, 0x18, 148, 176, 0x00D3, 0x0200, 3, 221, 101, 3, 0, 144),
+    (2241, 0x18, 148, 176, 0x00D3, 0x0200, 3, 220, 100, 3, 0, 144),
+    (2242, 0x18, 147, 176, 0x00D3, 0x0200, 2, 219, 99, 3, 0, 144),
+    (2243, 0x18, 147, 176, 0x00D3, 0x0200, 2, 218, 98, 3, 0, 144),
+    (2244, 0x18, 147, 176, 0x00D3, 0x0200, 2, 217, 97, 3, 0, 144),
+    (2245, 0x18, 147, 176, 0x00D3, 0x0200, 2, 216, 96, 3, 0, 144),
+    (2246, 0x18, 147, 176, 0x00D3, 0x0200, 2, 215, 95, 3, 0, 144),
+    (2247, 0x18, 147, 176, 0x00D3, 0x0200, 2, 214, 94, 3, 0, 144),
+    (2248, 0x18, 147, 176, 0x00D3, 0x0200, 2, 213, 93, 3, 0, 144),
+    (2249, 0x18, 147, 176, 0x00D3, 0x0200, 2, 212, 92, 3, 0, 144),
+    (2250, 0x18, 147, 176, 0x00D3, 0x0200, 2, 211, 91, 3, 0, 144),
+    (2251, 0x18, 147, 176, 0x00D3, 0x0200, 2, 210, 90, 3, 0, 144),
+    (2252, 0x18, 146, 176, 0x00D3, 0x0200, 1, 209, 89, 3, 0, 144),
+    (2253, 0x18, 146, 176, 0x00D3, 0x0200, 1, 208, 88, 3, 0, 144),
+    (2254, 0x18, 146, 176, 0x00D3, 0x0200, 1, 207, 87, 3, 0, 144),
+    (2255, 0x18, 146, 176, 0x00D3, 0x0200, 1, 206, 86, 3, 0, 144),
+    (2256, 0x18, 146, 176, 0x00D3, 0x0200, 1, 205, 85, 3, 0, 144),
+    (2257, 0x18, 146, 176, 0x00D3, 0x0200, 1, 204, 84, 3, 0, 144),
+    (2258, 0x18, 146, 176, 0x00D3, 0x0200, 1, 203, 83, 3, 0, 144),
+    (2259, 0x18, 146, 176, 0x00D3, 0x0200, 1, 202, 82, 3, 0, 144),
+    (2260, 0x18, 146, 176, 0x00D3, 0x0200, 1, 201, 81, 3, 0, 144),
+    (2261, 0x18, 146, 176, 0x00D3, 0x0200, 1, 200, 80, 2, 1, 144),
+    (2262, 0x00, 146, 224, 0x00D3, 0x0200, 0, 199, 79, 1, 2, 144),
+]
+
+EYEBALL_ROM_K9 = [
+    (2164, 0x10, 197, 213, 0x0000, 0xFF80, 0, 41, 49, 2, 0, 144),
+    (2165, 0x10, 50, 69, 0x0200, 0x0183, 39, 40, 48, 2, 0, 144),
+    (2166, 0x10, 52, 70, 0x0200, 0x0183, 38, 39, 47, 2, 0, 144),
+    (2167, 0x10, 54, 72, 0x0200, 0x0183, 37, 38, 46, 2, 0, 144),
+    (2168, 0x10, 56, 73, 0x0200, 0x0183, 36, 37, 45, 2, 0, 144),
+    (2169, 0x10, 58, 75, 0x0200, 0x0183, 35, 36, 44, 2, 0, 144),
+    (2170, 0x10, 60, 76, 0x0200, 0x0183, 34, 35, 43, 2, 0, 144),
+    (2171, 0x10, 62, 78, 0x0200, 0x0183, 33, 34, 42, 2, 0, 144),
+    (2172, 0x10, 64, 79, 0x0200, 0x0183, 32, 33, 41, 2, 0, 144),
+    (2173, 0x10, 66, 81, 0x0200, 0x0183, 31, 32, 40, 2, 0, 144),
+    (2174, 0x10, 68, 82, 0x0200, 0x0183, 30, 31, 39, 2, 0, 144),
+    (2175, 0x10, 70, 84, 0x0200, 0x0183, 29, 30, 38, 2, 0, 144),
+    (2176, 0x10, 72, 85, 0x0200, 0x0183, 28, 29, 37, 2, 0, 144),
+    (2177, 0x10, 74, 87, 0x0200, 0x0183, 27, 28, 36, 2, 0, 144),
+    (2178, 0x10, 76, 89, 0x0200, 0x0183, 26, 27, 35, 2, 0, 144),
+    (2179, 0x10, 78, 90, 0x0200, 0x0183, 25, 26, 34, 2, 0, 144),
+    (2180, 0x10, 80, 92, 0x0200, 0x0183, 24, 25, 33, 2, 0, 144),
+    (2181, 0x10, 82, 93, 0x0200, 0x0183, 23, 24, 32, 2, 0, 144),
+    (2182, 0x10, 84, 95, 0x0200, 0x0183, 22, 23, 31, 2, 0, 144),
+    (2183, 0x10, 86, 96, 0x0200, 0x0183, 21, 22, 30, 2, 0, 144),
+    (2184, 0x10, 88, 98, 0x0200, 0x0183, 20, 21, 29, 2, 0, 144),
+    (2185, 0x10, 90, 99, 0x0200, 0x0183, 19, 20, 28, 3, 0, 144),
+    (2186, 0x10, 92, 101, 0x0200, 0x0183, 18, 19, 27, 3, 0, 144),
+    (2187, 0x10, 94, 102, 0x0200, 0x0183, 17, 18, 26, 3, 0, 144),
+    (2188, 0x10, 96, 104, 0x0200, 0x0183, 16, 17, 25, 3, 0, 144),
+    (2189, 0x10, 98, 105, 0x0200, 0x0183, 15, 16, 24, 3, 0, 144),
+    (2190, 0x10, 100, 107, 0x0200, 0x0183, 14, 15, 23, 3, 0, 144),
+    (2191, 0x10, 102, 108, 0x0200, 0x0183, 13, 14, 22, 3, 0, 144),
+    (2192, 0x10, 104, 110, 0x0200, 0x0183, 12, 13, 21, 3, 0, 144),
+    (2193, 0x10, 106, 111, 0x0200, 0x0183, 11, 12, 20, 3, 0, 144),
+    (2194, 0x10, 108, 113, 0x0200, 0x0183, 10, 11, 19, 3, 0, 144),
+    (2195, 0x10, 110, 114, 0x0200, 0x0183, 9, 10, 18, 3, 0, 144),
+    (2196, 0x10, 112, 116, 0x0200, 0x0183, 8, 9, 17, 3, 0, 144),
+    (2197, 0x10, 114, 117, 0x0200, 0x0183, 7, 8, 16, 3, 0, 144),
+    (2198, 0x10, 116, 119, 0x0200, 0x0183, 6, 7, 15, 3, 0, 144),
+    (2199, 0x10, 118, 120, 0x0200, 0x0183, 5, 6, 14, 3, 0, 144),
+    (2200, 0x10, 120, 122, 0x0200, 0x0183, 4, 5, 13, 3, 0, 144),
+    (2201, 0x10, 122, 123, 0x0200, 0x0183, 3, 4, 12, 3, 0, 144),
+    (2202, 0x10, 124, 125, 0x0200, 0x0183, 2, 3, 11, 3, 0, 144),
+    (2203, 0x10, 126, 126, 0x0200, 0x0183, 1, 2, 10, 3, 0, 144),
+    (2204, 0x16, 126, 126, 0x0200, 0x0183, 0, 1, 9, 3, 0, 144),
+    (2205, 0x1B, 128, 128, 0x0200, 0x0183, 0, 0, 8, 3, 0, 144),
+    (2206, 0x17, 130, 129, 0x0200, 0x0183, 0, 255, 7, 3, 0, 144),
+    (2207, 0x17, 130, 129, 0x00D3, 0x0200, 23, 254, 6, 3, 0, 144),
+    (2208, 0x17, 131, 131, 0x00D3, 0x0200, 22, 253, 5, 3, 0, 144),
+    (2209, 0x17, 132, 133, 0x00D3, 0x0200, 21, 252, 4, 3, 0, 144),
+    (2210, 0x17, 133, 135, 0x00D3, 0x0200, 20, 251, 3, 3, 0, 144),
+    (2211, 0x17, 133, 137, 0x00D3, 0x0200, 19, 250, 2, 3, 0, 144),
+    (2212, 0x17, 134, 139, 0x00D3, 0x0200, 18, 249, 1, 3, 0, 144),
+    (2213, 0x17, 135, 141, 0x00D3, 0x0200, 17, 248, 128, 3, 0, 144),
+    (2214, 0x17, 136, 143, 0x00D3, 0x0200, 16, 247, 127, 3, 0, 144),
+    (2215, 0x17, 137, 145, 0x00D3, 0x0200, 15, 246, 126, 3, 0, 144),
+    (2216, 0x17, 138, 147, 0x00D3, 0x0200, 14, 245, 125, 3, 0, 144),
+    (2217, 0x17, 138, 149, 0x00D3, 0x0200, 13, 244, 124, 3, 0, 144),
+    (2218, 0x17, 139, 151, 0x00D3, 0x0200, 12, 243, 123, 3, 0, 144),
+    (2219, 0x17, 140, 153, 0x00D3, 0x0200, 11, 242, 122, 3, 0, 144),
+    (2220, 0x17, 141, 155, 0x00D3, 0x0200, 10, 241, 121, 3, 0, 144),
+    (2221, 0x17, 142, 157, 0x00D3, 0x0200, 9, 240, 120, 3, 0, 144),
+    (2222, 0x17, 142, 159, 0x00D3, 0x0200, 8, 239, 119, 3, 0, 144),
+    (2223, 0x17, 143, 161, 0x00D3, 0x0200, 7, 238, 118, 3, 0, 144),
+    (2224, 0x17, 144, 163, 0x00D3, 0x0200, 6, 237, 117, 3, 0, 144),
+    (2225, 0x17, 145, 165, 0x00D3, 0x0200, 5, 236, 116, 3, 0, 144),
+    (2226, 0x17, 146, 167, 0x00D3, 0x0200, 4, 235, 115, 3, 0, 144),
+    (2227, 0x17, 147, 169, 0x00D3, 0x0200, 3, 234, 114, 3, 0, 144),
+    (2228, 0x17, 147, 171, 0x00D3, 0x0200, 2, 233, 113, 3, 0, 144),
+    (2229, 0x17, 148, 173, 0x00D3, 0x0200, 1, 232, 112, 3, 0, 144),
+    (2230, 0x18, 148, 173, 0x00D3, 0x0200, 0, 231, 111, 3, 0, 144),
+    (2231, 0x18, 148, 176, 0x00D3, 0x0200, 3, 230, 110, 3, 0, 144),
+    (2232, 0x18, 148, 176, 0x00D3, 0x0200, 3, 229, 109, 3, 0, 144),
+    (2233, 0x18, 148, 176, 0x00D3, 0x0200, 3, 228, 108, 3, 0, 144),
+    (2234, 0x18, 148, 176, 0x00D3, 0x0200, 3, 227, 107, 3, 0, 144),
+    (2235, 0x18, 148, 176, 0x00D3, 0x0200, 3, 226, 106, 3, 0, 144),
+    (2236, 0x18, 148, 176, 0x00D3, 0x0200, 3, 225, 105, 3, 0, 144),
+    (2237, 0x18, 148, 176, 0x00D3, 0x0200, 3, 224, 104, 3, 0, 144),
+    (2238, 0x18, 148, 176, 0x00D3, 0x0200, 3, 223, 103, 3, 0, 144),
+    (2239, 0x18, 148, 176, 0x00D3, 0x0200, 3, 222, 102, 3, 0, 144),
+    (2240, 0x18, 148, 176, 0x00D3, 0x0200, 3, 221, 101, 3, 0, 144),
+    (2241, 0x18, 147, 176, 0x00D3, 0x0200, 2, 220, 100, 3, 0, 144),
+    (2242, 0x18, 147, 176, 0x00D3, 0x0200, 2, 219, 99, 3, 0, 144),
+    (2243, 0x18, 147, 176, 0x00D3, 0x0200, 2, 218, 98, 3, 0, 144),
+    (2244, 0x18, 147, 176, 0x00D3, 0x0200, 2, 217, 97, 3, 0, 144),
+    (2245, 0x18, 147, 176, 0x00D3, 0x0200, 2, 216, 96, 3, 0, 144),
+    (2246, 0x18, 147, 176, 0x00D3, 0x0200, 2, 215, 95, 3, 0, 144),
+    (2247, 0x18, 147, 176, 0x00D3, 0x0200, 2, 214, 94, 3, 0, 144),
+    (2248, 0x18, 147, 176, 0x00D3, 0x0200, 2, 213, 93, 3, 0, 144),
+    (2249, 0x18, 147, 176, 0x00D3, 0x0200, 2, 212, 92, 3, 0, 144),
+    (2250, 0x18, 147, 176, 0x00D3, 0x0200, 2, 211, 91, 3, 0, 144),
+    (2251, 0x18, 146, 176, 0x00D3, 0x0200, 1, 210, 90, 3, 0, 144),
+    (2252, 0x18, 146, 176, 0x00D3, 0x0200, 1, 209, 89, 3, 0, 144),
+    (2253, 0x18, 146, 176, 0x00D3, 0x0200, 1, 208, 88, 3, 0, 144),
+    (2254, 0x18, 146, 176, 0x00D3, 0x0200, 1, 207, 87, 3, 0, 144),
+    (2255, 0x18, 146, 176, 0x00D3, 0x0200, 1, 206, 86, 3, 0, 144),
+    (2256, 0x18, 146, 176, 0x00D3, 0x0200, 1, 205, 85, 3, 0, 144),
+    (2257, 0x18, 146, 176, 0x00D3, 0x0200, 1, 204, 84, 3, 0, 144),
+    (2258, 0x18, 146, 176, 0x00D3, 0x0200, 1, 203, 83, 3, 0, 144),
+    (2259, 0x18, 146, 176, 0x00D3, 0x0200, 1, 202, 82, 3, 0, 144),
+    (2260, 0x18, 146, 176, 0x00D3, 0x0200, 1, 201, 81, 3, 0, 144),
+    (2261, 0x00, 146, 224, 0x00D3, 0x0200, 0, 200, 80, 2, 1, 144),
+]
+
+
+# ---------------------------------------------------------------------------
+# Test helpers
+# ---------------------------------------------------------------------------
+def make_manager():
+    """A DiceManager on a synthetic level, with one die."""
+    pygame.init()
+    pal = atlas.gameplay_palette(0)
+    lv = Level(1)
+    lv.map = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
+    lv.block_bytes = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
+    lv.hits = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
+    surf = lv.build_surface(pal[0])
+    from game.enemy import EnemyManager
+    em = EnemyManager(lv)
+    dm = DiceManager(lv, surf, pal[0], em)
+    return dm, em, lv
+
+
+def make_eyeball(dm, wx, wy, phase=None, vx=None, vy=None):
+    """A DiceMonster placed directly into the eyeball state at (wx, wy)."""
+    die = dm.dice[0]
+    m = DiceMonster(die, dm, variant=0)
+    dm.enemies.enemies.append(m)
+    m.active = True
+    m.state = Enemy.ALIVE
+    m.type = m.species_id
+    m.wx, m.wy = wx, wy
+    dm.to_eyeball(m)
+    if phase is not None:
+        m.eyeball_phase = phase
+    if vx is not None:
+        m._eb_vx = vx
+    if vy is not None:
+        m._eb_vy = vy
+    return m
+
+
+# ---------------------------------------------------------------------------
+# (a)+(c) State chain transitions match the ROM exactly
+# ---------------------------------------------------------------------------
+def test_state_chain_transitions(rom, label, phase, vx, vy):
+    """Every type transition in the ROM trace must occur on the same frame."""
+    dm, em, lv = make_manager()
+    # Start at the first MOVING frame's position (rom[1]): the ROM teleports
+    # the eyeball from the shrunk monster's last position to a fresh spot on
+    # the first moving frame and sets the velocity/phase there.
+    first = rom[1]
+    m = make_eyeball(dm, first[2], first[3], phase=phase, vx=vx, vy=vy)
+    transitions = []        # (step_index, state_byte); step 1 = first update
+    prev_state = m.eyeball_state
+    for i in range(1, len(rom) - 1):
+        m.update(lv)
+        if m.eyeball_state != prev_state:
+            transitions.append((i, m.eyeball_state))
+            prev_state = m.eyeball_state
+        if m.state == Enemy.COLLECTED:
+            transitions.append((i, 0x00))   # despawned
+            break
+    # ROM transitions: scan the rom data for type changes (index 1 = first move)
+    rom_transitions = []
+    prev = rom[1][1]
+    for i in range(2, len(rom)):
+        if rom[i][1] != prev:
+            rom_transitions.append((i - 1, rom[i][1]))   # i-1 = engine step
+            prev = rom[i][1]
+    ok(f'{label}: engine transitions {[(f, hex(s)) for f, s in transitions]}')
+    ok(f'{label}: ROM transitions    {[(f, hex(s)) for f, s in rom_transitions]}')
+    if transitions != rom_transitions:
+        fail(f'{label}: state transitions differ: engine {transitions} vs ROM {rom_transitions}')
+    else:
+        ok(f'{label}: all {len(rom_transitions)} state transitions match ROM frame-exact')
+
+
+# ---------------------------------------------------------------------------
+# (b) Per-frame X/Y trajectory vs ROM
+# ---------------------------------------------------------------------------
+def test_trajectory(rom, label, phase, vx, vy, tol_x=3, tol_y=3):
+    """Engine X/Y must track the ROM trajectory within tolerance."""
+    dm, em, lv = make_manager()
+    first = rom[1]
+    m = make_eyeball(dm, first[2], first[3], phase=phase, vx=vx, vy=vy)
+    mismatches = []
+    for i in range(1, len(rom) - 1):
+        m.update(lv)
+        if m.state == Enemy.COLLECTED:
+            break
+        rx, ry = rom[i + 1][2], rom[i + 1][3]
+        dx = abs(m.wx - rx)
+        dy = abs(m.wy - ry)
+        if dx > 128:
+            dx = 256 - dx
+        if dx > tol_x or dy > tol_y:
+            mismatches.append((rom[i + 1][0], round(m.wx, 1), rx, round(m.wy, 1), ry))
+    if mismatches:
+        fail(f'{label}: {len(mismatches)} trajectory mismatches (first 5): {mismatches[:5]}')
+    else:
+        ok(f'{label}: trajectory matches ROM for all {len(rom)-2} frames (tol x<={tol_x}, y<={tol_y})')
+
+
+# ---------------------------------------------------------------------------
+# (d) Timer behaviour: no direct bar bite, lost refill, C047/C041 effects
+# ---------------------------------------------------------------------------
+def test_timer_behaviour():
+    dm, em, lv = make_manager()
+    from game.hud import Hud
+    state = type('S', (), {'score': 0, 'round': 1, 'lives': 3})()
+    hud = Hud(state)
+    bar0 = hud.bar_px
+    m = make_eyeball(dm, 100, 100)
+    for _ in range(120):
+        hud.tick()
+        m.update(lv)
+        dm.update()
+        if m.state == Enemy.COLLECTED:
+            break
+    # 120 frames < 128, so the bar must not have lost a pixel
+    if hud.bar_px == bar0:
+        ok(f'timer: bar unchanged over 120 eyeball frames (bar_px={hud.bar_px})')
+    else:
+        fail(f'timer: bar changed during eyeball flight: {bar0} -> {hud.bar_px}')
+
+    # C047/C041 effects: eyeball spawn increments alive count, despawn
+    # decrements it and grants +1 budget (ROM 0x2EBB)
+    dm2, em2, lv2 = make_manager()
+    alive0 = dm2.eyeballs_alive
+    budget0 = dm2.budget
+    m2 = make_eyeball(dm2, 100, 100)
+    if dm2.eyeballs_alive == alive0 + 1:
+        ok(f'C047: eyeball spawn -> alive {alive0}->{dm2.eyeballs_alive}')
+    else:
+        fail(f'C047: expected alive+1, got {alive0}->{dm2.eyeballs_alive}')
+    for _ in range(C.EYEBALL_LIFE_FRAMES + 10):
+        m2.update(lv2)
+        if m2.state == Enemy.COLLECTED:
+            break
+    if dm2.eyeballs_alive == alive0:
+        ok(f'C047: eyeball despawn -> alive back to {dm2.eyeballs_alive}')
+    else:
+        fail(f'C047: expected alive back to {alive0}, got {dm2.eyeballs_alive}')
+    if dm2.budget == budget0 + 1:
+        ok(f'C041: despawn grants +1 budget ({budget0}->{dm2.budget})')
+    else:
+        fail(f'C041: expected budget+1, got {budget0}->{dm2.budget}')
+
+    # Lost refill: to_eyeball must NOT reset the timer unit (ROM 0x1EC4 does
+    # not touch C030, unlike collect 0x1E84 which resets it to 0x32)
+    dm3, em3, lv3 = make_manager()
+    dm3.timer_unit = 10
+    m3 = make_eyeball(dm3, 100, 100)
+    if dm3.timer_unit == 10:
+        ok('timer: to_eyeball does NOT refill C030 (lost-refill penalty preserved)')
+    else:
+        fail(f'timer: to_eyeball wrongly refilled C030: 10 -> {dm3.timer_unit}')
+
+    # Collect DOES refill (ROM 0x1E8D-0x1E93)
+    dm4, em4, lv4 = make_manager()
+    die = dm4.dice[0]
+    m4 = DiceMonster(die, dm4, variant=0)
+    em4.enemies.append(m4)
+    m4.active = True
+    m4.state = Enemy.SHRUNK
+    dm4.timer_unit = 10
+    dm4.collect(m4)
+    if dm4.timer_unit == C.TIMER_UNIT_INIT:
+        ok(f'timer: collect refills C030 to 0x{C.TIMER_UNIT_INIT:02X} (ROM 0x1E84)')
+    else:
+        fail(f'timer: collect did not refill C030: 10 -> {dm4.timer_unit}')
+
+
+# ---------------------------------------------------------------------------
+# (e) Lethality: eyeball contact kills (ROM 0x0686-0x069C)
+# ---------------------------------------------------------------------------
+def test_lethality():
+    dm, em, lv = make_manager()
+    m = make_eyeball(dm, 100, 100)
+    # ROM 0x0686: ld a,(ix+0); cp 0x0F; jr z -> collect; else C016=5 (death)
+    # Type 0x10 != 0x0F, so the eyeball is lethal in EVERY chain state.
+    for expected_state in (DiceMonster.EB_S10, DiceMonster.EB_S16,
+                            DiceMonster.EB_S1B, DiceMonster.EB_S17,
+                            DiceMonster.EB_S18):
+        m.eyeball_state = expected_state
+        if m.is_lethal():
+            ok(f'lethality: eyeball lethal in state 0x{expected_state:02X}')
+        else:
+            fail(f'lethality: eyeball NOT lethal in state 0x{expected_state:02X}')
+    # Shrunk (0x0F) is collectible, not lethal
+    m2 = DiceMonster(dm.dice[0], dm, variant=1)
+    em.enemies.append(m2)
+    m2.active = True
+    m2.state = Enemy.SHRUNK
+    if not m2.is_lethal() and m2.can_collect():
+        ok('lethality: shrunk monster is collectible, not lethal (ROM 0x0F)')
+    else:
+        fail('lethality: shrunk monster should be collectible, not lethal')
+
+
+# ---------------------------------------------------------------------------
+# (f) Arrival at the timer bar and despawn
+# ---------------------------------------------------------------------------
+def test_arrival_and_despawn():
+    dm, em, lv = make_manager()
+    m = make_eyeball(dm, 36, 69)     # k10 first moving position
+    reached_bar = None
+    despawn_f = None
+    for f in range(1, C.EYEBALL_LIFE_FRAMES + 10):
+        m.update(lv)
+        if m.wy >= C.EYEBALL_BAR_Y and reached_bar is None:
+            reached_bar = f
+        if m.state == Enemy.COLLECTED:
+            despawn_f = f
+            break
+    if reached_bar is not None:
+        ok(f'arrival: eyeball reached TIME bar Y={C.EYEBALL_BAR_Y} at frame {reached_bar}')
+    else:
+        fail('arrival: eyeball never reached the TIME bar')
+    if despawn_f is not None:
+        ok(f'despawn: eyeball despawned at frame {despawn_f} (ROM: 104 frames)')
+        if abs(despawn_f - C.EYEBALL_LIFE_FRAMES) <= 2:
+            ok(f'despawn timing matches ROM (~104 frames, got {despawn_f})')
+        else:
+            fail(f'despawn timing off: got {despawn_f}, expected ~{C.EYEBALL_LIFE_FRAMES}')
+    else:
+        fail('despawn: eyeball never despawned')
+
+
+# ---------------------------------------------------------------------------
+def main():
+    # k10: phase=46, vx=0x0200, vy=0x0148 (measured f2159)
+    test_state_chain_transitions(EYEBALL_ROM_K10, 'k10', 46, 0x0200, 0x0148)
+    # k9 fresh episode: phase=39, vx=0x0200, vy=0x0183 (measured f2165)
+    test_state_chain_transitions(EYEBALL_ROM_K9, 'k9 (fresh)', 39, 0x0200, 0x0183)
+    test_trajectory(EYEBALL_ROM_K10, 'k10', 46, 0x0200, 0x0148)
+    test_trajectory(EYEBALL_ROM_K9, 'k9 (fresh)', 39, 0x0200, 0x0183)
+    test_timer_behaviour()
+    test_lethality()
+    test_arrival_and_despawn()
+    if fails:
+        print(f'\n{len(fails)} FAILURES:')
+        for f in fails:
+            print('  - ' + f)
+        return 1
+    print('\nALL EYEBALL LIFECYCLE CHECKS PASSED')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

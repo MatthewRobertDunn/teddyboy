@@ -142,26 +142,56 @@ DIE_MONSTER_SLOTS = 8                    # ROM object records k4-k11 (0xC290+)
 DIE_BLOB_PATTERN = 20                    # emerging/shrunk 8x8 SAT pattern
                                          # (measured sess1 f00680: 1 slot, pat 20)
 EYEBALL_SPRITE_PATTERN = 0x0C             # 8x8 eyeball bug sprite (SAT pattern,
-                                          # measured shoot3 f2159 slot 51).
-                                          # The ROM object record stores VRAM
-                                          # address 0x2DBF at +0x0C/0x0D; the
-                                          # SAT builder resolves it to pattern 0x0C
-                                          # (VRAM 0x180, sprite-pattern base 0x0000).
-                                          # Pattern 0x0C is a circular eyeball
-                                          # with a pupil - NOT a BG tile.
-                                          # NOTE: the manual says eyeballs "take
-                                          # bites out of the timer" but no code
-                                          # path decrements the bar faster; the
-                                          # real penalty is the lost per-collect
-                                          # timer refill (ROM 0x1E84 vs 0x1EC4).
+                                           # measured shoot3 f2159 slot 51).
+                                           # The ROM object record stores VRAM
+                                           # address 0x2DBF at +0x0C/0x0D; the
+                                           # SAT builder resolves it to pattern 0x0C
+                                           # (VRAM 0x180, sprite-pattern base 0x0000).
+                                           # Pattern 0x0C is a circular eyeball
+                                           # with a pupil - NOT a BG tile.
+                                           # NOTE: the manual says eyeballs "take
+                                           # bites out of the timer" but no code
+                                           # path decrements the bar faster; the
+                                           # real penalty is the lost per-collect
+                                           # timer refill (ROM 0x1E84 vs 0x1EC4).
 SHRINK_LIFE_FIRST_FRAMES = 120           # ROM 0x1D init 0x78 (handler 0x1DC6)
 SHRINK_LIFE_PHASE_FRAMES = 240           # ROM 0x1D reload 0xF0
 SHRINK_LIFE_PHASES = 4                   # ROM 0x16 init 4  => 120+3*240 = 840f
 SHRUNK_SPEED_8_8 = 0x200                 # ROM 0x1D69 velocity +-0x200 = +-2 px/f
+
+# ------------------------------------------------- eyeball fly-away state chain
+# ROM 0x2CF2 (type 0x10 init) -> 0x2E30 (0x16) -> 0x2C2A/0x2DC1 (0x1B/0x17/0x18)
+# -> 0x2EBB (despawn).  Measured frame-exact in shoot3 k10 f2159-2262:
+#   type 0x10  46 f  vx=0x0200 vy=0x0148  X+2, Y pattern +1/+1/+2 (zig-zag down)
+#   type 0x16   1 f  no movement (transition frame)
+#   type 0x1B   1 f  dx=+2 dy=+1 (transition with movement)
+#   type 0x17  24 f  vx=0x00D3 vy=0x0200  X+1 mostly, Y+2 (steeper descent)
+#   type 0x18  31 f  vx=0x00D3 vy=0x0200  reaches Y=176 (timer bar),
+#           then slides left along the bar until despawn at f2262.
+# Total 104 frames (f2159 -> f2262).  The phase counter at object +0x16
+# counts down within each state; the state byte at +0x00 drives the chain.
 EYEBALL_LIFE_FRAMES = 104                # MEASURED 2159 -> 2262 (0x2CF2 chain)
-EYEBALL_SPEED = 2                         # ROM 0x2CF2 velocity +-2
+
+# State-chain durations (frames within each type, measured shoot3 k10)
+EYEBALL_S10_FRAMES = 46                  # type 0x10: initial fly-down
+EYEBALL_S16_FRAMES = 1                   # type 0x16: transition (no move)
+EYEBALL_S1B_FRAMES = 1                   # type 0x1B: transition (one move)
+EYEBALL_S17_FRAMES = 24                  # type 0x17: steeper descent
+EYEBALL_S18_FRAMES = 31                  # type 0x18: arrive at bar, slide left
+
+# State-chain velocities (8.8 fixed-point, ROM object +0x12/0x13 vx, +0x14/0x15 vy)
+EYEBALL_S10_VX = 0x0200                  # 2.0 px/f
+EYEBALL_S10_VY = 0x0148                  # 1.28125 px/f (Y pattern +1/+1/+2)
+EYEBALL_S17_VX = 0x00D3                  # 0.824 px/f (X mostly +1, occasional +0)
+EYEBALL_S17_VY = 0x0200                  # 2.0 px/f
+EYEBALL_S18_VX = 0x00D3                  # 0.824 px/f (slides left along bar)
+EYEBALL_S18_VY = 0x0200                  # 2.0 px/f (reaches bar Y=176)
+
+# Timer bar Y where the eyeball arrives and slides (ROM TIME bar at Y=176)
+EYEBALL_BAR_Y = TIMER_Y                  # 176
+
 TIMER_UNIT_INIT = 0x32                   # ROM 0xC030 reload 0x32 per collect
-                                         # (0x1E90); 0xC031 counts expiries
+                                          # (0x1E90); 0xC031 counts expiries
 DICE_SHOOT_SCORE = 10                    # manual p.8: shooting a monster
 DICE_COLLECT_SCORE = 200                  # manual p.8: miniature contact
 
