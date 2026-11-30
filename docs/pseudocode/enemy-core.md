@@ -83,7 +83,7 @@ struct ObjRecord:            # base = 0xC200 + slot*0x30, IX points at base
 ```
 
 Field meanings are proven by the routines cited; the per-state *aliases* (same byte reused)
-are listed in §4.3.
+are listed in §3.1.
 
 ### 1.3 Per-frame scratch shared by all objects
 
@@ -111,7 +111,7 @@ Scroll registers written by the camera object and read by the SAT writers:
 (0x0464–0x046E). `mechanics.md` measures reg 8 = −0xC024 and reg 9 = 0xC023 `[EMU]`.
 
 Shadow sprite attribute table (authoritative sprite state; the VDP copy is spread over
-4 frames, §5.9):
+4 frames, §4.9):
 
 * `0xC600 + i` = sprite i Y (0xE0 = hidden) — written by 0x04BB/0x049D/0x0523 `[STATIC]`,
   confirmed against VRAM by `ram_map.json` `[EMU]`.
@@ -153,7 +153,7 @@ Notes:
   saved around the dispatch (0x18F6/0x1900) because B is the loop counter.
 * A record with `state & 0x3F == 0` is skipped entirely — no physics, no SAT write.
 * `sub_0471` is called even if the handler just deactivated the record; it then writes
-  the (already blanked) SAT block, see §5.1.
+  the (already blanked) SAT block, see §4.1.
 
 ### 2.2 jump_table_dispatch (0x058D)
 
@@ -192,7 +192,7 @@ the dispatcher — bits 6/7 of +0x00 are dead bits for dispatch purposes `[STATI
 * **0x0D79**, inside the gameplay state routine 0x0D3B (per-frame path 0x0D68–0x0D82):
   ```
   0x0D73 call 0x071D   ; spawner / round-progress
-  0x0D76 call 0x175A   ; pad → camera intent (see §4.3, state 8/9)
+  0x0D76 call 0x175A   ; pad → camera intent (see §3.1, state 8/9)
   0x0D79 call 0x18E8   ; OBJECT_UPDATE  <-- objects run here
   0x0D7C call 0x1864   ; camera probe #1 (slot 0 only)
   0x0D7F call 0x189F   ; camera probe #2 (slot 0 only)
@@ -210,14 +210,14 @@ array only ticks while a round/wave is live.
 VBlank order (0x00FE) `[STATIC 0x0122–0x0156]`:
 
 ```
-bit0 0xC026 -> 0x01C5   SAT shadow -> VRAM (4-frame round-robin, §5.9)
+bit0 0xC026 -> 0x01C5   SAT shadow -> VRAM (4-frame round-robin, §4.9)
 bit1 0xC026 -> 0x0464   VDP scroll registers from 0xC022/0xC023
               0x0302   input read
               0x3FFD   attract-mode scripted input
 bit2 0xC026 -> 0x08C9
 bit3 0xC026 -> 0x438E
 if 0xC032 != 0: 0x0D3B  -> [0x071D, 0x175A, OBJECT_UPDATE 0x18E8, 0x1864, 0x189F, 0x1492]
-              0x18BD   despawn pass over slots 1-3 (§5.7)
+              0x18BD   despawn pass over slots 1-3 (§4.10)
               0x1EEB   round timer tick
               0x2FA7   player state machine (table 0x2FB3) - separate from object slots
               0x3E3B   queued object spawner (states 0x19/0x1A)
@@ -613,6 +613,34 @@ the routine **writes the per-frame dx/dy channels** and is therefore the only wr
   SAT is refreshed over 4 frames, the first 13 slots every frame `[STATIC]`.
 * `0x0402` / `0x0414` blank the shadow SAT to 0xE0 (all 64, or 0xC607..+0x39) `[STATIC]`.
 
+### 4.10 sub_18BD (0x18BD) + sub_30B2 (0x30B2) — deferred despawn / map restore
+
+```python
+# 0x18BD  called once per frame from VBlank (0x014A)  [STATIC]
+def despawn_pass():
+    iy = 0xC230                         # 0x18BD  slots 1..3 only
+    for k in range(3):                  # 0x18C4
+        if mem[iy+0x00] != 0 and mem[iy+0x11] != 0:   # 0x18C6..0x18D0
+            mem[iy+0x11] = 0            # 0x18D4  one-shot: cleared before the restore
+            hl = mem16[iy+0x12]         # 0x18D8/0x18DB  map cell recorded by state 0x0E
+            clear_3_cells(hl)           # 0x18DE  sub_30B2
+        iy += 0x30                      # 0x18E3
+
+# 0x30B2  [STATIC]
+def clear_3_cells(hl):
+    save = hl                           # 0x30B2
+    for k in range(3):                  # 0x30B3
+        mem[hl] = 0                     # 0x30B5/0x30B6  tile -> empty
+        if hl >= 0xCB60: hl -= 0x360            # 0x30B7..0x30C1  row 27 -> row 0
+        else:            hl += 0x20             # 0x30C4        next row
+    hl = save                                   # 0x30C7
+    # 0x30C8: BC = 0x0204, then falls into 0x30CB - the same block-clear helper the
+    # player uses at 0x3081 (BC = 0x0202) when a dug tile is restored.
+```
+So `+0x12/+0x13` is the dx velocity for every state except **0x0E**, which stores the map
+address of the brick it destroyed there (0x1C52/0x1C55) so that this pass can restore the
+cells; state 0x0F then overwrites the same bytes with a velocity again (0x1D08/0x1D8D).
+
 ---
 
 ## 5. Units, fixed point and wrapping rules
@@ -733,7 +761,7 @@ state handlers -> shared helpers:
 | 0x079C | spawner slot fill (state 0x11) | 2.4, 3.1 |
 | 0x07CC / 0x07D3 | slot allocator (from 0xC2C0) | 1.1 |
 | 0x0D3B | gameplay routine containing OBJECT_UPDATE | 2.4 |
-| 0x18BD | despawn pass slots 1–3 | 4.4 (5.7) |
+| 0x18BD | despawn pass slots 1–3 | 4.10 |
 | 0x18E8 | OBJECT_UPDATE | 2.1 |
 | 0x1945 | OBJECT_JUMPTABLE (28 words) | 2.3 |
 | 0x197D | state 0x08 | 3.1 |
@@ -760,7 +788,7 @@ state handlers -> shared helpers:
 | 0x2DC1 / 0x2E30 / 0x2E82 | states 0x16/0x17/0x18 | 3.1 |
 | 0x2EFA / 0x2F59 | states 0x1B/0x1C | 3.1 |
 | 0x2FB3 | player mode table {0x2FB9,0x302C,0x3065} | 2.4 |
-| 0x30B2 | clear 3 map cells (wrap −0x360) | 1.3, 4.4 |
+| 0x30B2 | clear 3 map cells (wrap −0x360) | 1.3, 4.10 |
 | 0x3E3B | queued spawner (states 0x19/0x1A) | 3.1 |
 | 0x3F01 / 0x3F58 | states 0x19/0x1A | 3.1 |
 
