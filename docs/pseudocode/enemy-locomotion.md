@@ -1,6 +1,7 @@
 # Teddy Boy (SMS, 1985) — normal enemy locomotion & jumping
 
-Static pseudocode documentation for the **hatched walker** (object type 5) —
+Static pseudocode documentation for the **hatched walker** (object *state* 5, i.e. species 5
+after hatching) —
 walking, ground/edge/wall probes, the jump trigger, airborne physics, position
 integration, landing and re-jump.
 
@@ -9,6 +10,9 @@ integration, landing and re-jump.
   0x0000–0x7FFF, RAM 0xC000–0xDFFF — see `analysis/rom_layout.md`).
 * Every address below was re-read from the disassembly/ROM bytes, not copied from
   earlier notes. Table contents were dumped from `rom.bin`.
+* Sibling modules: `enemy-core.md` (object array, dispatch, shared helpers),
+  `enemy-combat-lifecycle.md` (damage/shrink/collect/eyeball), `enemy-spawn-species.md`
+  (spawn, species, type mapping).
 * Emulator evidence used only where static code leaves a value open (RAM record
   contents, observed 1 px/frame motion, gravity step). Those are marked
   `[EMULATOR-CONFIRMED]`; they come from the frame dumps in `/workspace/d_play`
@@ -22,7 +26,9 @@ integration, landing and re-jump.
 ## 1. Which objects enter this handler (species scope)
 
 `OBJECT_UPDATE` (0x18E8) walks the 12 object records at 0xC200, stride 0x30
-(`ix` = record base), and dispatches on `(ix+0x00) & 0x3F`:
+(`ix` = record base), and dispatches on the **state** byte `(ix+0x00) & 0x3F` (this document
+and the other three call the same byte "state" / "type" interchangeably; `enemy-core.md` §1.2
+fixes the name as `state`):
 
 ```text
 18E8  ix = 0xC200 ; b = 12
@@ -36,10 +42,10 @@ integration, landing and re-jump.
 1901  ix += 0x30 ; djnz
 ```
 
-`OBJECT_JUMPTABLE[4]` (record type **5**) = **0x2020**.  Dumped table
-(`rom.bin` 0x1945, index = type-1):
+`OBJECT_JUMPTABLE[4]` (record state **5**) = **0x2020**.  Dumped table
+(`rom.bin` 0x1945, index = state-1):
 
-| type | target | type | target | type | target |
+| state | target | state | target | state | target |
 |---|---|---|---|---|---|
 | 1 | 0x28BE | 8 | 0x197D (player) | 15 | 0x1DC6 (shrink) |
 | 2 | 0x2367 | 9 | 0x19F2 (player) | 16 | 0x2CF2 |
@@ -50,12 +56,12 @@ integration, landing and re-jump.
 | 7 | 0x2424 | 14 | 0x1CE0 | 21 | 0x2847 |
 
 Because the mask is `& 0x3F`, only values 1..64 can be dispatched; 5 and 0x45
-are the same type. `[STATIC]`
+are the same state. `[STATIC]`
 
-### 1.1 How a record gets type 5
+### 1.1 How a record gets state 5
 
 The only code that stores a *variable* into `(ix+0x00)` is the egg hatch
-(`0x1D3C`, `ld (ix+000h),a` with `a = (ix+0x11)`). `(ix+0x11)` is written by the
+(`0x1D39/0x1D3C`, `ld a,(ix+011h)` / `ld (ix+000h),a`). `(ix+0x11)` is written by the
 egg spawner `sub_079ch` (`0x07B8`: `ld (iy+011h),a`, `a = (ix+0x02)` of the
 16-byte entity record, with `8 -> 7` mapping at `0x07B0..0x07B7`). `[STATIC]`
 
@@ -71,9 +77,9 @@ byte2 0x00, X 0x20, Y 0x28, total 4).
 
 Consequences that are actually provable:
 
-* Locomotion is **type-5-generic**. Inside 0x2020–0x2197 there is **no** test of
-  `(ix+0x00)` or any species byte. The only type test in the whole call tree is
-  `sub_066bh` 0x0686 (`cp 0x0F`) and it belongs to a side effect, not to
+* Locomotion is **state-5-generic**. Inside 0x2020–0x2197 there is **no** test of
+  `(ix+0x00)` or of `(ix+0x11)` (the species latch). The only state test in the whole call
+  tree is `sub_066bh` 0x0686 (`cp 0x0F`) and it belongs to a side effect, not to
   locomotion (section 4.2). `[STATIC]`
 * Species differences are therefore limited to *entry state*: initial direction
   (`ix+0x17` bit 0), spawn X/Y, and the probe constants written at hatch
@@ -82,11 +88,11 @@ Consequences that are actually provable:
   `[STATIC]`
 * Sibling species 6 (0x2285) and 7 (0x2424) have **separate** handlers, i.e.
   they do not share this code. `[STATIC]`
-* Which entity record values exist in rounds 2..101 (other high nibbles → types
+* Which entity record values exist in rounds 2..101 (other high nibbles → species
   6/7/9/…) is **not** established here: the per-round decode in
   `analysis/level_data.json` disagrees with the ROM for later rounds
   (`[UNKNOWN]`).
-* Nothing proves that the *rendered* look of a type-5 walker is species-specific;
+* Nothing proves that the *rendered* look of a state-5 walker is species-specific;
   the sprite block is the same 27-byte script for all of them (section 11).
 
 ---
@@ -97,10 +103,10 @@ Stride 0x30, 12 records from 0xC200. Record 0 (0xC200) is the player; enemies
 occupy the first free slots from 0xC2C0 upward (`sub_07d3h` 0x07D3 advances
 *before* testing, so the first slot handed out is ≥ 4). `[STATIC]`
 
-| off | alias | type | meaning | source |
+| off | alias | width | meaning | source |
 |---|---|---|---|---|
-| 0x00 | `TYPE` | u8 | object type; dispatch uses `& 0x3F` | 0x18F1 |
-| 0x01 | `FLAGS1` | u8 | bit0 = initialised (sprite script loaded), bit2 = *landed, service next frame*, bit4 = set only for type 0x0F by 0x0698 | 0x05C0, 0x2048, 0x2060, 0x0698 |
+| 0x00 | `STATE` | u8 | object state; dispatch uses `& 0x3F`, 0 = free slot | 0x18F1 |
+| 0x01 | `FLAGS1` | u8 | bit0 = initialised (sprite script loaded), bit2 = *landed, service next frame*, bit4 = set only for state 0x0F by 0x0698 | 0x05C0, 0x2048, 0x2060, 0x0698 |
 | 0x02 | `ANIM_MODE` | u8 | bit0 = advance, bit1 = reverse, bit2 = *load next script command*; **bit2 also suppresses position integration** in `sub_0471h` | 0x057F, 0x0475 |
 | 0x03 | `ANIM_FRAMES` | u8 | frame count of the current script command (2 for walkers) | 0x05AC |
 | 0x04 | `ANIM_FRAME` | u8 | current frame index | 0x05B0 |
@@ -112,22 +118,22 @@ occupy the first free slots from 0xC2C0 upward (`sub_07d3h` 0x07D3 advances
 | 0x0C/0D | `SCRIPT` | ptr | sprite-script pointer, low byte first (walker: 0xD328) | 0x0597 |
 | 0x0E | `SPR_W` | u8 | sprite width in cells (2) | 0x05A2 |
 | 0x0F | `SPR_H` | u8 | sprite height in cells (3) | 0x05A7 |
-| 0x10 | `SATBASE` | u8 | `0x80 | 2*first_sprite_slot` (walker slot 4 → 0x9C → SAT slot 14) | 0x04BB, 0x055B |
-| 0x11 | `ACTIVE` | u8 | non-zero = record in use; for the egg this is the species to hatch into | 0x1D3C, 0x18CC |
+| 0x10 | `SATBASE` | u8 | `0x80` OR `2*first_sprite_slot` i.e. `0x80+2*slot` (walker slot 4 → 0x9C → SAT slot 14) | 0x04BB, 0x055B |
+| 0x11 | `SPECIES` | u8 | species to hatch into (latch written by 0x07B8, promoted into `+0x00` at 0x1D3C); also the "restore map cells" flag the 0x18BD pass tests | 0x07B8, 0x1D3C, 0x18CC |
 | 0x12/13 | `VX` | 8.8 | horizontal velocity, **integer byte first** | 0x1EF4 |
 | 0x14/15 | `VY` | 8.8 | vertical velocity, integer byte first | 0x1EF4 |
-| 0x16 | `TIMER16` | u8 | egg hatch countdown; unused by type 5 | 0x1D0E, 0x1D33 |
+| 0x16 | `TIMER16` | u8 | egg hatch countdown; unused by state 5 | 0x1D0E, 0x1D33 |
 | 0x17 | `FLAGS3` | u8 | see below | — |
 | 0x18 | `JUMP_B` | u8 | probe counter `b` of the last jump (1..5) | 0x20ED |
 | 0x19 | `TAKEOFF_Y` | u8 | Y at the moment of take-off | 0x2115 |
 | 0x1A | `PROBE_COL_A` | u8 | probe column offset A (5) | 0x1F3F, 0x209A… |
-| 0x1B | `BODY_Y_OFF` | u8 | body-Y bias (0 for type 5) | 0x1F2C |
+| 0x1B | `BODY_Y_OFF` | u8 | body-Y bias (0 for state 5) | 0x1F2C |
 | 0x1C | `BODY_H` | u8 | body height (0x17 = 23) | 0x1F38, 0x2155 |
-| 0x1D | — | u8 | not used by type 5 (set by the egg/other species) | 0x07AD |
+| 0x1D | — | u8 | not used by state 5 (set by the egg/other species) | 0x07AD |
 | 0x1E | `PROBE_COL_B` | u8 | probe column offset B (0x0A = 10) | 0x1F4B, 0x1F57 |
-| 0x1F | — | u8 | read only by other species | — |
-| 0x20 | — | u8 | written by the egg spawner | 0x07A7 |
-| 0x21 | `NO_BODY_ROW` | u8 | 0 → rising body probe row = 9; non-zero → 0 | 0x1FCE |
+| 0x1F | `SPAWN_REC` | u8 | spawn entity-record index written by 0x07A2; indexes the 0xCB83+16n group record | 0x07A2 |
+| 0x20 | `SPAWN_BATCH` | u8 | copies in this spawn batch, written by 0x07A7 | 0x07A7 |
+| 0x21 | `BODY_ROW_SEL` | u8 | 0 → rising body probe row = 9; non-zero → 0; set to 1 by 0x1DA9, cleared by 0x050F/0x0520 | 0x1FCE, 0x1DA9 |
 
 `FLAGS3` (`ix+0x17`) `[STATIC]`:
 
@@ -135,10 +141,10 @@ occupy the first free slots from 0xC2C0 upward (`sub_07d3h` 0x07D3 advances
 |---|---|---|---|---|
 | 0 | `DIR` | init 0x2179/hatch, turn 0x206D | turn 0x206D | 1 = +X (right), 0 = −X (left) |
 | 1 | `FALLING` | 0x1F10 (vy+gravity == 0 or overflow), toggled 0x200E | 0x20F0 (`and 0xED`) | vy ≥ 0 |
-| 2 | `NO_CEILING_BOUNCE` | init 0x217C (`or 4`) | — | 1 = ceiling hit zeroes vy instead of mirroring it; **always 1 for type 5** |
-| 3 | — | — | — | never set for type 5 (hatch keeps only bit0) |
+| 2 | `NO_CEILING_BOUNCE` | init 0x2179/0x217C (`or 4`) | — | 1 = ceiling hit zeroes vy instead of mirroring it; **always 1 for state 5** |
+| 3 | — | — | — | never set for state 5 (hatch keeps only bit0) |
 | 4 | `REJUMP` | 0x2058 (`or 0x10`) | 0x20F0 (`and 0xED`), never by 0x206A | re-jump latch |
-| 5 | `NO_PROBE` | egg 0x1CF8 | — | 1 = `l1ef4h` returns before all probes; always 0 for type 5 |
+| 5 | `NO_PROBE` | egg 0x1CF8 | — | 1 = `l1ef4h` returns before all probes; always 0 for state 5 |
 | 6 | `WALL_HIT` | 0x1FC1 | 0x1F21 (every `l1ef4h` call), 0x206F | airborne leading-edge hit |
 | 7 | `AIRBORNE` | 0x210B (`or 0x80`) | 0x1F85 | 1 = in flight |
 
@@ -146,7 +152,7 @@ occupy the first free slots from 0xC2C0 upward (`sub_07d3h` 0x07D3 advances
 (0xC2C0):
 `05 01 01 02 00 05 0A 01 | 00 47 B0 27 | 2B D3 02 03 9C 05 01 00 01 E0 |
 00 07 05 20 05 00 17 01 0A 00 01`
-= type 5, initialised, anim mode 1, 2 frames, frame 0, timer 5/10, facing 1,
+= state 5, initialised, anim mode 1, 2 frames, frame 0, timer 5/10, facing 1,
 X 71.69, Y 39.688, script 0xD32B (advanced by 3), w 2, h 3, SAT base slot 14,
 active, vx +0x0100, vy 0x01E0, flags3 0x07, b 5, take-off Y 0x20, probe cols
 5/10, body height 0x17.
@@ -157,20 +163,21 @@ active, vx +0x0100, vy 0x01E0, flags3 0x07, b 5, take-off Y 0x20, probe cols
 
 | addr | alias | meaning |
 |---|---|---|
-| 0xC027 | `MOVEFLAGS` | bit7 = enable off-screen despawn test, bit6 = freeze movement, bit4 = move despite bit6. **Never written by the walker path** (stays 0). |
+| 0xC027 | `MOVEFLAGS` | bit7 = enable off-screen despawn test, bit6 = screen-space object (SAT uses the raw coordinate) *and* freeze movement, bit4 = move despite bit6. **Never written by the walker path** (stays 0). |
 | 0xC028/29 | `DX` | per-frame horizontal delta, 8.8, integer byte first |
 | 0xC02A/2B | `DY` | per-frame vertical delta, 8.8, integer byte first |
 | 0xC022 | `HSCROLL` | horizontal scroll added to world X for the shadow SAT (0x055B) |
-| 0xC025 | `SPRITE_Y_BIAS` | signed bias added to world Y for the shadow SAT (0x04BB); −48 in round 1 |
+| 0xC025 | `SPRITE_Y_BIAS` | bias added to world Y for the shadow SAT (0x04BB), `-(0xC023) - 0x20` (0x0457–0x045E); −48 in round 1 |
 | 0xC080 | `SFX` | sound-request byte |
-| 0xC016 | `GAMESTATE` | low nibble = main state (dispatch table 0x00C5), bit7 = sub-flag |
+| 0xC016 | `GAMESTATE` | low nibble = **0-based** index into table 0x00C5 (0x00B6–0x00C0), bit7 = "state initialised" |
 
 `DX`/`DY` are produced by the object handler and consumed by `sub_0471h`, which
 then zeroes both (0x048B, 0x048E) and `0xC027` (0x0491). `[STATIC]`
 
-`0xC016` during play is **0x83** → state 3 → handler 0x0D68 → `sub_0d6eh`
-(0x0D6E) which runs the whole play frame (egg spawn, player/object contact,
-`OBJECT_UPDATE`, player state). `[EMULATOR-CONFIRMED]`
+`0xC016` during play is **0x83** → index 3 → handler 0x0D68 → `sub_0d6eh`
+(0x0D6E) which runs the whole play frame (spawn scheduler, player input, `OBJECT_UPDATE`,
+camera probes, TIME drain). The other entries that matter here: 4 = 0x32B8 (round clear),
+5 = 0x31BF (player death), 6 = 0x361B (game-over screen). `[EMULATOR-CONFIRMED]`
 (`/workspace/d_play/f01400.bin`: 0xC016 = 0x83, enemies present and walking).
 
 ---
@@ -229,7 +236,7 @@ Both are called unconditionally by 0x2020, i.e. also while airborne.
 once per frame, main state 3 (0x0D68 -> sub_0d6eh 0x0D6E):
   0x0D70  call 0x0175                      (delay/refresh helper)
   0x0D73  call sub_071dh                   egg spawner (needs a free record)
-  0x0D76  call 0x175A                      player <-> object contact
+  0x0D76  call 0x175A                      player input -> slot-0 intent + shot spawn
   0x0D79  call sub_18e8h                   OBJECT_UPDATE:
              for each record: handler (0x2020 ...) -> sets DX/DY
                               call sub_0471h  -> integrate X/Y, place sprites,
@@ -239,8 +246,10 @@ once per frame, main state 3 (0x0D68 -> sub_0d6eh 0x0D6E):
 ```
 
 `[STATIC]`. `OBJECT_UPDATE` has exactly two call sites in the ROM: 0x0D79
-(above) and 0x3629 (main state 6, the round-clear animation). The main state 5
-handler at 0x31BF — which `ram_map.json` calls the play state — never calls it.
+(above) and 0x3629, in the **state-6 (0x361B) game-over screen**, whose init at 0x388E
+draws the "PLAYER 1 …" text from 0x344C/0x347C. The state-5 handler 0x31BF — which
+`ram_map.json` calls the play state — never calls it; it is the player-death sequence
+(0x31E0 sets slot 0 to state 0x0B, then 0x3204 copies the continue image to 0xD100).
 
 Within one record, one frame is therefore:
 
@@ -362,7 +371,7 @@ of the three means the floor ends → hop with `b = 5`.
 Note the column constants: the **grounded** probes use hard-coded `c = 5` /
 `c = 0x0A` (0x20AA, 0x20B6) and a hard-coded lead column (0x20C4/0x20C9); only
 the **airborne** probes read `ix+0x1A` / `ix+0x1E` (0x1F3F, 0x1F4B, 0x1F57,
-0x1F63, 0x1F93, 0x1F9E). For type 5 both sets are numerically 5 / 10, so the
+0x1F63, 0x1F93, 0x1F9E). For state 5 both sets are numerically 5 / 10, so the
 geometry is identical, but a record whose `+0x1A/+0x1E` were changed would move
 the *airborne* probes only.
 
@@ -456,7 +465,7 @@ def init_2155(ix):
     y = (ix[0x0B] - 8) & 0xFF                    # 0x216D..0x2174
     if (ix[0x0B] - 8) < 0: y = (y - 0x20) & 0xFF #   wrap by 224
     ix[0x0B] = y                                 # Y -= 8
-    ix[0x17] |= 0x04                             # 0x2179 NO_CEILING_BOUNCE
+    ix[0x17] |= 0x04                             # 0x2179/0x217C NO_CEILING_BOUNCE
     if ix[0x17] & 0x01:                          # 0x2181
         ix[0x12], ix[0x13] = 0x01, 0x00          # 0x2186 vx = +0x0100 = +1 px/f
     else:
@@ -476,7 +485,7 @@ Note the deliberate asymmetry with the egg: the egg's init (0x1D15) leaves
 ### 11.1 Where the walker comes from (context)
 
 `sub_071dh` (0x071D, called at 0x0D73) finds an entity record with a remaining
-count and spawns **type 0x11** eggs from free records ≥ 0xC2C0 via
+count and spawns **state 0x11** eggs from free records ≥ 0xC2C0 via
 `sub_07d3h`/`sub_079ch`; `sub_079ch` copies species → `+0x11`, X → `+0x09`,
 Y → `+0x0B`, sets `(iy+0x00) = 0x11`, `(iy+0x11) = species`,
 `(iy+0x1D) = ((l-b)<<2)+1`. The egg handler 0x1CF2 sets `FLAGS3.bit5`,
@@ -548,7 +557,7 @@ the *new* vy is ≥ 5 (i.e. vy ≥ 0x0500 = 5 px/frame) the store to `ix+0x14/15
 is skipped — the record keeps the old velocity — **but `DY` still receives the
 new, unclamped value**, so the object keeps accelerating on screen. `[STATIC]`
 The cap therefore affects only what a later `l1ef4h` call starts from. For
-type 5 in a normal arc this is never reached (a ledge hop peaks at ~10 px, a
+state 5 in a normal arc this is never reached (a ledge hop peaks at ~10 px, a
 wall jump at ~45 px).
 
 ### 12.1 Falling branch (0x1F38)
@@ -612,7 +621,7 @@ def ceiling_hit():                               # 0x1FEF
     # then 0x2013 -> 0x1F89 (wall probe still runs)
 ```
 
-`[STATIC]`. Because `NO_CEILING_BOUNCE` is always set for type 5 (init 0x217C),
+`[STATIC]`. Because `NO_CEILING_BOUNCE` is always set for state 5 (init 0x2179–0x217E),
 a ceiling/body hit sets `vy = 0`, clears `DY` and toggles `FALLING` — it does
 **not** mirror the velocity. `ix+0x21` is 0 for walkers: it is only ever set by
 other species (0x1DA9, 0x23F4) and by the despawn path 0x0520, and RAM is
@@ -759,8 +768,14 @@ frames).
 The script **data** for the walker lives at RAM `0xD328`
 (`[EMULATOR-CONFIRMED]`: `02 03 02 | 38 3A 3C 3E 40 42 44 46 48 4A 4C 4E |
 3B 39 3F 3D 43 41 47 45 4B 49 4F 4D`). That 27-byte block is not found in
-`rom.bin` (not even XOR/ADD shifted) and no instruction references 0xD0xx-0xD3xx
-except 0xD100/0xD180, so its origin is `[UNKNOWN]`; only the pointer
+`rom.bin` (not even XOR/ADD shifted) and no *direct* instruction reference to
+0xD3xx exists, so its origin is `[UNKNOWN]` — but it is not a mystery address space:
+the per-round art loader `0x1572` copies sprite scripts into RAM through the
+run-length expander `0x15B9`, which stores with a plain `ld (de),a` (a RAM write, not a
+VDP port write), and every other species' script pointer is in the same band
+(0xD200 species 1, 0xD2D7 species 2, 0xD2EA species 3, 0xD266 species 4, 0xD2CC species 6,
+0xD315 species 7). See `enemy-spawn-species.md` §13.3 for the loader and the still-undecoded
+`0x15D4` descriptor bytes that select destination and length. Only the pointer
 (0x2161/0x2165) and the selection rule are static.
 
 ---
@@ -807,7 +822,7 @@ Trigger → mapping summary (`[STATIC]`):
 1. init 0x2186 / 0x218F: `VX = +0x0100` if `FLAGS3.bit0` else `0xFF00`
    (i.e. ±1.0 px/frame in 8.8).
 2. turn 0x2084 / 0x2087: `VX = −VX`.
-3. (leaving type 5) shot entry 0x1D8D/0x1D90: `VX = ±0x0200` for the
+3. (leaving state 5) shot entry 0x1D8D/0x1D90: `VX = ±0x0200` for the
    shrink state 0x0F.
 
 There is **no per-frame speed source and no acceleration**: the walk speed is
@@ -890,8 +905,9 @@ Frame-by-frame consequence (all `[STATIC]`, motion confirmed on
 1. **`analysis/ram_map.json` 0xC016 is inverted.** It says "0x85 during play /
    0x83 during non-play". The RAM dump during play is **0x83** → state 3 →
    0x0D68 → `sub_0d6eh` (the frame that runs `OBJECT_UPDATE`). 0x85 = state 5 →
-   0x31BF, which scans the entity table and scores the round (the round-clear /
-   tally path). `[EMULATOR-CONFIRMED]`
+   0x31BF = the **player-death sequence** (0x31E0 sets slot 0 to state 0x0B, 0x1B56 +
+   0x0471 run the float, 0x3204 then copies the continue image); round clear is state 4
+   (0x32B8, set at 0x0752). `[EMULATOR-CONFIRMED]`
 2. **`game/enemy.py::_walk_and_probe` moves on the turn frame.** Its docstring
    claims "the landing turn … returns before it is set, so neither of those
    frames moves the enemy", but the code calls `self._turn()` and then falls
@@ -906,12 +922,12 @@ Frame-by-frame consequence (all `[STATIC]`, motion confirmed on
 4. **`ENEMY_SPEED_4_4 = 0x10` / "4.4 fixed point"** is a misnomer: the walker's
    vx is the 8.8 value 0x0100 (`ix+0x12/13`), not a 4.4 0x10. `[STATIC]`
 5. `game/constants.py` says the airborne body row is `Y+9` with "ix+0x21 == 0
-   keeps b=9" — correct, but note `ix+0x21` is never initialised for type 5;
+   keeps b=9" — correct, but note `ix+0x21` is never initialised for state 5;
    it is only 0 because RAM is cleared at reset (0x0078) and the despawn path
    (0x0520) zeroes it. Any code that recycles records must keep that invariant.
    `[STATIC]`
 6. `game/enemy.py` note "the ROM has no separate enemy 'jump state'" is
-   correct: type 5 never changes `ix+0x00` while jumping. `[STATIC]`
+   correct: state 5 never changes `ix+0x00` while jumping. `[STATIC]`
 7. Earlier engine notes cite `0x1BB2`/`0x0500` as an enemy fall speed; 0x1BB2 is
    a **player** state handler and 0x0500 is the player's fall speed. The walker
    has no such constant — its fall is governed by gravity + the 0x1F12 store
@@ -959,7 +975,7 @@ Frame-by-frame consequence (all `[STATIC]`, motion confirmed on
 | 0x0471 | `sub_0471h` | integrate X/Y, place sprites, animate |
 | 0x049D | `sub_049dh` | vertical integration + 224 wrap |
 | 0x04BB | `sub_04bbh` | Y → shadow SAT |
-| 0x050F | `l050fh` | despawn (clears type, Y=0xE0, 0x21=0) |
+| 0x050F | `l050fh` | despawn (clears state, Y=0xE0, 0x21=0) |
 | 0x053D | `sub_053dh` | horizontal integration + 256 wrap |
 | 0x055B | `sub_055bh` | X → shadow SAT |
 | 0x057F | `sub_057fh` | sprite script step |
@@ -980,9 +996,9 @@ Frame-by-frame consequence (all `[STATIC]`, motion confirmed on
 | 0x0D68/0x0D6E | state 3 / `sub_0d6eh` | play frame |
 | 0x0E7C | `sub_0e7ch` | play init (player record 0x08) |
 | 0x18E8 | `OBJECT_UPDATE` | 12-record loop, dispatch + integrate |
-| 0x1945 | `OBJECT_JUMPTABLE` | type → handler (type 5 → 0x2020) |
-| 0x1CF2 | type 0x11 (egg) handler | scripted flight, 16-frame countdown |
-| 0x1D33 | `l1d33h` | egg hatch → species type |
+| 0x1945 | `OBJECT_JUMPTABLE` | state → handler (state 5 → 0x2020) |
+| 0x1CF2 | state 0x11 (egg/emerge) handler | scripted flight, 16-frame countdown |
+| 0x1D33 | `l1d33h` | egg hatch → species |
 | 0x1D69 | `l1d69h` | shot / shrink entry |
 | 0x1EF4 | `l1ef4h` | airborne physics |
 | 0x1F85 | `l1f85h` | clear AIRBORNE (landed) |
@@ -1012,15 +1028,18 @@ Frame-by-frame consequence (all `[STATIC]`, motion confirmed on
 
 ## Appendix C — open questions
 
-* Origin of the 27-byte walker sprite script at RAM 0xD328 (not in `rom.bin`,
-  no code reference) — `[UNKNOWN]`.
+* Origin of the 27-byte walker sprite script at RAM 0xD328 (not in `rom.bin`, no direct
+  code reference). It is almost certainly produced by the per-round art loader 0x1572
+  (see §13.1 and `enemy-spawn-species.md` §13.3), but the 0x15D4 descriptor packing that
+  would prove it is undecoded — `[UNKNOWN]`.
 * Exact consequence of `0xC016 = 5` written by `sub_066bh` (0x068D) — the
   state byte's bit 7 is cleared inside state 3; effect not traced. `[UNKNOWN]`
 * Species distribution per round (entity record byte +2) for rounds 2..101 —
   `analysis/level_data.json` disagrees with the ROM for later rounds;
-  `[UNKNOWN]`. Only "high nibble → type, 8 → 7, < 6 ⇒ one enemy per block"
+  `[UNKNOWN]`. Only "high nibble → species, 8 → 7, < 6 ⇒ one enemy per block"
   is provable from 0x079C.
 * Whether the *dice* object's species byte can ever be ≥ 8 or ≥ 9 in shipped
-  data (→ type 9 = player handler) — `[UNKNOWN]`.
+  data (→ species 9 would dispatch to the
+  player handler) — `[UNKNOWN]`.
 * The `R & 3` turn distribution across a long capture: 1/39 (this dump) vs
   37/203 (engine note); neither is 25 %. `[EMULATOR-CONFIRMED, sample-specific]`

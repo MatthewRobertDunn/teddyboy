@@ -1,9 +1,9 @@
 # Teddy Boy (SMS) — enemy spawning, species and type mapping
 
-Static pseudocode documentation for the module **spawn / species / type mapping**.
-Companion modules: `enemy-core.md`, `enemy-lifecycle.md`, `enemy-locomotion.md`
+Static pseudocode documentation for the module **spawn / species / entity-type mapping**.
+Companion modules: `enemy-core.md`, `enemy-locomotion.md`, `enemy-combat-lifecycle.md`
 (this file only covers how entities come into existence, what they *are*, and how
-their art is selected).
+their art is selected); start at the index in `docs/pseudocode/README.md`.
 
 ROM: `Teddy Boy (USA, Europe).sms`, 32 768 B, CRC32 `2728FAA3`, no mapper
 (0x0000–0x7FFF = ROM, 0xC000–0xDFFF = RAM). All addresses below are CPU
@@ -43,7 +43,7 @@ These three numbers are frequently conflated. They are independent fields.
 |---|---|---|---|
 | **Entity type** (`etype`) | level data byte 0, low nibble → record `+0`; also `+7` | 0–15 in the field, **1–6 in shipped data** | *Which 3×3 block art is stamped into the map* **and** *how many monsters this record will hatch* (the pip count). Not a behaviour selector. |
 | **Species** | level data byte 0, high nibble → record `+2` | **1–8 in shipped data** | *Which monster/behaviour set hatches*. Copied to object `+0x11`, then promoted into object `+0x00` (the state) when the hatch finishes — species *becomes* the state number 1–7. |
-| **Object state** | object record `+0x00` | 0–0x3F | Index into `OBJECT_JUMPTABLE` (0x1945): `state-1` selects a handler. 0 = free slot. Contains *both* engine states (0x08, 0x0C–0x1C) and, after hatching, the species number (1–7). |
+| **Object state** | object record `+0x00` | 0–0x3F (only 1–0x1C are defined) | Index into `OBJECT_JUMPTABLE` (0x1945): `state-1` selects a handler. 0 = free slot. Contains *both* engine states (0x08–0x1C) and, after hatching, the species number (1–7). `enemy-core.md` §2.3 has the full table. |
 
 Consequences that matter:
 
@@ -69,8 +69,8 @@ Consequences that matter:
 | `0xC800` | 32×28 | playfield map, 1 byte/cell (`map_byte`, written to VRAM as the tile index) |
 | `0xC200` | 12×0x30 | object records (players, bullets, monsters). Slot *n* at `0xC200+0x30n` |
 | `0xC290` | — | start of the spawn allocator scan (see 8); slots 4–11 usable |
-| `0xC041` | 2 | 16-bit "spawn budget" pointer, value `0x1E08`; **low byte = budget** |
-| `0xC042` | 1 | frames until the next spawn tick |
+| `0xC041` | 2 | spawn budget: low byte = remaining spawns (init `0x08`), high byte = `0x1E` = the spawn-tick period; written as one word `0x1E08` at `0x0E8D` |
+| `0xC042` | 1 | frames until the next spawn tick (same byte as `0xC041`+1, reloaded `0x28` at `0x0722`) |
 | `0xC043` | 1 | spawn parity toggle (bit0 → object `+0x17`) |
 | `0xC046` | 1 | "round finished, not all collected" flag |
 | `0xC047` | 1 | count of escaped eyeballs (monsters that timed out) |
@@ -104,7 +104,8 @@ Entry: the round-load body at `0x0E0B` (reached from state handler 0x0DC3 →
 
 ```python
 def round_load(round_no):                    # 0x0E0B .. 0x0EA6
-    clear(0xC020, 0xD03F)                    # 0x0E11  ld hl,0xC020 / bc=0x101F / ldir
+    clear(0xC020, 0xD03F)                    # 0x0E0B/0x0E11  ld hl,0xC020 / ld de,0xC021 /
+                                             #   ld (hl),0 / ld bc,0x101F / ldir  (0x101F bytes)
     fill(0xC600, 0xC63F, 0xE0)               # 0x0E18  sprite Y staging = off-screen
     mem[0xCB80] = 0x45                       # 0x0E27  scan sentinel
     idx = round_no                           # 0x0E2A..0x0E3C
@@ -156,11 +157,13 @@ def rle_decode(stream):                     # 0x0B77 RLE_LEVEL_DECODE
     mark_platform_markers()                 # 0x0BB1 RLE_MARKERS_SCAN
 ```
 
-`RLE_MARKERS_SCAN` (0x0BB1) walks the map from 0xC7FF until the `0x45` sentinel
-or a cell with bit 7 set; for every `0x80` brick it writes `0x81` into the cell one
-row below (mod 28 rows) and `0x82` into the cell two rows below. So the tile set
-is: `0x80` brick, `0x83` solid wall, `0x81`/`0x82` derived "platform below a
-brick" markers.
+`RLE_MARKERS_SCAN` (0x0BB1) walks the map upward from 0xC7FF until the `0x45` sentinel,
+acting only on cells **equal to `0x80`** (other solid values such as `0x83` are skipped, not
+terminating); for every `0x80` brick it writes `0x81` into the cell one row below (mod 28
+rows) and `0x82` into the cell two rows below. So the tile set is: `0x80` brick, `0x83` solid
+wall, `0x81`/`0x82` derived "platform below a brick" markers. Decoding round 1
+independently gives 745 cells `0x00` (769 before the marker scan rewrites 24 of them),
+12 × `0x80`, 115 × `0x83` and 12 × `0x81` + 12 × `0x82` after it.
 
 The entity list starts at the first byte after the `0x00` terminator.
 
@@ -201,10 +204,11 @@ Field derivation (mod-256 arithmetic is intentional, not a bug):
   (one pixel of movement) for that object.
 * `rec[7] = type` = the required pip count (see 4).
 
-Data facts verified over all 227 entity records of rounds 1–50 `[STATIC]`:
-count is 4–6 per round, `row ∈ 0..25`, `col ∈ 0..29` — i.e. **no shipped entity
-is placed in the last two rows/columns**, so the 3×3 block never has to wrap in
-the real data.
+Data facts re-derived independently for this review by re-running the `0x0B77` decoder and the
+`0x0BE4` field split over the `0x0EFB` pointer table for rounds 1–50 `[STATIC]`:
+227 records total, **count is 3–6 per round**, `row ∈ 0..25`, `col ∈ 0..29` — i.e. **no
+shipped entity is placed in the last two rows/columns**, so the 3×3 block never has to wrap
+in the real data. Only `types 1–6` and `species 1–8` occur.
 
 ### 3.3 Continue preset — `0x0C39 ENTITY_TABLE_PRESET` `[STATIC]`
 
@@ -456,7 +460,8 @@ Measured cadence `[EMULATOR-CONFIRMED]` (d_play, round 1, `f01318` round load):
 
 So: **one monster per 40-frame tick** for species 5 (because `species < 6`), the
 budget decrements per hatched monster, and the first tick comes 30 frames after
-the round starts (0x1E8B writes `0x1E`).
+the round starts — `0x0E8D` stores the word `0x1E08` into `0xC041`, i.e. budget 8 and
+countdown `0x1E` = 30 (the same 30 is re-armed on collect at `0x1E8B`).
 
 ### 7.1 Species filter and batch size
 
@@ -544,7 +549,8 @@ def state_emerge(ix):                       # 0x1CF2  (OBJECT_JUMPTABLE index 16
     if mem[ix+1] & 0x01:                    # already initialised?
         return emerge_tick(ix)              # 0x1D33
     mem[ix+0x17] |= 0x20                    # 0x1CF8  first-entry flag
-    if mem[ix+0x17] & 0x01: de = 0xFF00     # 0x1CFC  else 0x0100
+    de = 0xFF00                             # 0x1CFC
+    if mem[ix+0x17] & 0x01: de = 0x0100     # 0x1CFF/0x1D05  DIR set -> +1.0 px/frame
     mem[ix+0x12] = de_hi                    # 0x1D08
     mem[ix+0x13] = 0
     mem[ix+0x16] = 0x10                     # 0x1D0E  hatch timer = 16 frames
@@ -567,8 +573,11 @@ def emerge_tick(ix):                        # 0x1D33
     mem[ix+0x17] &= 0x01
 ```
 
-The script at `0x2016` is `01 01 0F` + 15 pattern bytes → a 1×1 (8×8) sprite with
-15 frames; pose `species-1` selects one 15-frame animation per species.
+The descriptor at `0x2016` is `01 01 01` + **seven** pattern bytes
+`11 0F 10 12 14 0E 13` (then code at `0x2020`): a 1×1 (8×8) sprite, 1 frame per pose,
+pose stride 1. With `+0x07 = species-1` the pattern offset is `(pose*1 + 0)*1 = pose`, so
+each species gets its own single 8×8 emerge tile — species 1..7 → `0x11 0F 10 12 14 0E 13`.
+(The earlier `01 01 0F` reading took the second *pattern* byte `0x0F` for a frame count.)
 
 `[EMULATOR-CONFIRMED]`: state `0x11` lasts exactly **16 frames** for every spawn
 in round 1 (1358→1374, 1398→1414, 1438→1454, 1478→1494), then the state becomes
@@ -581,9 +590,9 @@ in round 1 (1358→1374, 1398→1414, 1438→1454, 1478→1494), then the state 
 
 | species | handler | block-art pip face | sprite script(s) set in the handler | static constants |
 |---|---|---|---|---|
-| 1 | `0x28BE` | type 1 face `84 85 86 87` | `0x28D1` sub-dispatch on `+0x17`; probes via `0x0646` | vertical velocity from `+0x14/+0x15` |
+| 1 | `0x28BE` | type 1 face `84 85 86 87` | init 0x2BEE: `+0x0C/+0x0D = 0xD200`, `+0x1B = 2`, `+0x1C = 0x0D`, `+0x16 = 0x41`, `+0x18 = R&4`; body sub-dispatches on `+0x17` through `0x28D1` (6 entries) | no velocity set at init |
 | 2 | `0x2367` | type 2 `88 89 8A 8B` | — | on bullet hit (`0x069D` → b≠0) jumps to `0x1D69` (shrink) |
-| 3 | `0x2198` | type 3 `8C 8D 8E 8F` | — | sets `+0x1B = 5`, then `0x2032` common walk |
+| 3 | `0x2198` | type 3 `8C 8D 8E 8F` | init 0x2250: `+0x0C/+0x0D = 0xD2EA`, `+0x1C = 0x10`, anim 0x12/0x12, VX = ±0x0080 | falls into the `0x2032` common walk |
 | 4 | `0x25A2` | type 4 `90 91 92 8F` | `0x25CC` jump table on `+0x17 & 7` | `+0x1C = 0x10 / 8` |
 | 5 | `0x2020` | type 5 `8C 93 94 8F` | falls through to `0x2032` walk / `0x2060` ledge logic | `0x2005`: `+0x14/+0x15 = 0` |
 | 6 | `0x2285` | type 6 `95 96 97 98` | `0x2343`: `+0x0C/+0x0D = 0xD2CC` (RAM script cursor) | velocity `0x0140` / `0xFEC0` (= ±1.25 px/f) at `0x2355`/`0x235E`; group spawn band `0x2326` |
@@ -593,10 +602,10 @@ All seven handlers share four helpers `[STATIC]`:
 
 | helper | address | role |
 |---|---|---|
-| `sub_066B` | 0x066B | player-vs-object contact: reads screen X from `0xC680+2·slot`, requires `0x73 ≤ X < 0x7D`, then Y+`+0x1C` ≥ 0x63 → if state `0x0F` set collect bit (`+0x01` bit4), else game state 5 (death) + sound 0x8D |
-| `sub_069D` | 0x069D | bullet-vs-object: scans the 3 bullet records at `0xC230` (state `0x0C`), X within 8 px and Y overlap → sets bullet state `0x0E`, returns `b != 0` |
+| `sub_066B` | 0x066B | player-vs-object contact: reads screen X from `0xC680+2·slot`, requires `0x73 ≤ X < 0x7D`, then Y `< 0x63` and `Y + (ix+0x1C) ≥ 0x5F` → if state `0x0F` set the collect bit (`+0x01` bit4), else game state 5 (death) + sound 0x8D |
+| `sub_069D` | 0x069D | bullet-vs-object: scans the 3 bullet slots at `0xC230`/`0xC260`/`0xC290` (state `0x0C`), X within 8 px and Y overlap → sets bullet state `0x0E`, returns `b != 0` on a hit |
 | `sub_0646` | 0x0646 | `(X+BC.lo, Y+BC.hi)` → map cell pointer `0xC800 + row*32 + col` |
-| `l1EF4` | 0x1EF4 | integrate `+0x12/+0x13` (horizontal) and `+0x14/+0x15` (vertical, gravity `0x0030` per frame at `0x1F06`) into `+0x09`/`+0x0B` |
+| `l1EF4` | 0x1EF4 | apply gravity `0x0030` per frame (`0x1F06`) to `+0x14/+0x15`, commit both velocities to the frame channels `0xC028`/`0xC02A`, and run the terrain probes. The X/Y integration itself is in the shared renderer `0x0471 → 0x049D/0x053D` (`enemy-core.md` §4.1–4.3) |
 
 `[EMULATOR-CONFIRMED]` for species 5 only (round 1 is the only round any capture
 reaches): 2×3 sprite block, patterns `0x44 0x46 0x48` / `0x4A 0x4C 0x4E`
@@ -645,13 +654,14 @@ Occurrence counts in rounds 1–50: species 1:14, 2:33, 3:16, 4:23, 5:52, 6:51,
 |---|---|---|
 | 0x00 | — | free slot / inactive |
 | 0x01–0x07 | 0x1945[0..6] | hatched monster, state == species |
-| 0x08 | 0x197D | player record placed at (120, 86) at round load |
+| 0x08 | 0x197D | player record; round load stores 8 into `0xC200` (`0x0E7E`), init sets X=0x78 (120), Y=0x56 (86) |
 | 0x0C | 0x1BB2 | bullet alive (tested by 0x069D) |
 | 0x0D / 0x0E | 0x1CA5 / 0x1CE0 | impact/hit effects: set sprite script `0x193D`, `+0x05/+0x06 = 5`, advance `+0x07` `[PARTIAL]` |
 | 0x0F | 0x1DC6 | shrunk monster, bouncing, collectible |
 | 0x10 | 0x2CF2 | eyeball (escaped) |
 | 0x11 | 0x1CF2 | **emerge / hatch**, 16 frames |
-| 0x12–0x1C | 0x2C2A … 0x2F59 | other engine states (player/lifecycle module) |
+| 0x09 / 0x0A / 0x0B | 0x19F2 / 0x1B3B / 0x1B56 | player jump / fall / death float (core §3.1) |
+| 0x12–0x1C | 0x2C2A … 0x2F59 | eyeball helpers, eyeball chain and hazard states (lifecycle §8) |
 | ≥0x1D | table overrun | invalid |
 
 ## 12. Lifecycle, pips, done flags and round clear
@@ -672,9 +682,10 @@ def collect_monster(ix):                    # 0x1E84
 
 def eyeball_escape(ix):                     # 0x1EC4
     mem[ix+0] = 0x10                        # state = eyeball
+    mem[ix+1] = 0
     mem[0xC047] += 1                        # escaped counter
     mem[0xC048] += 1
-    ... same collected/done bookkeeping ...
+    ... same collected/done bookkeeping (0x1ED2-0x1EEA) ...
 
 def eyeball_despawn():                      # 0x2EBB
     mem[0xC047] -= 1
@@ -776,10 +787,18 @@ idx 3: 5C 62 20 66 D2 40 C1 16
 The first word of each entry is a ROM source in the art region `0x5700–0x6800`
 (e.g. `0x5F7C`, `0x57FC`, `0x58FC`, `0x625C`, `0x675C`), the third byte is a row
 count (0x17, 0x08, 0x14, 0x20, 0x0C, 0x04, 0x08). The remaining four bytes hold a
-VRAM destination and a second length/flag pair whose exact packing is **not yet
+destination and a second length/flag pair whose exact packing is **not yet
 resolved** `[UNKNOWN]` — the render module should finish it. What *is* proven:
-this is the only per-round art selection, it targets VRAM from `0x0700`, and the
-expander at `0x15B9` adds `0xC054` (a per-round offset) to pattern bytes.
+this is the only per-round art selection, it starts by pointing the VDP at `0x0700`
+(`0x1577`), and the expander at `0x15B9` writes with a plain `ld (de),a` and adds `0xC054`
+(a per-round offset) to pattern bytes — so at least part of this loader writes **RAM**, not
+VRAM. That matches the fact that every hatched monster's sprite-script pointer is a RAM
+address (`0xD200` species 1, `0xD2D7` species 2, `0xD2EA` species 3, `0xD266` species 4,
+`0xD328` species 5, `0xD2CC` species 6, `0xD315` species 7, plus `0xD200` for the
+0x12/0x14 helpers), and it is the most likely origin of the 27-byte walker script that
+`enemy-locomotion.md` Appendix C lists as `[UNKNOWN]`. The byte at +4/+5 of each descriptor
+(`00 D2`, `D2 18`, `D2 28`, `D3 18`, …) is the obvious candidate for that RAM destination;
+confirming it is the open item.
 
 ### 13.4 Palette
 
@@ -844,7 +863,7 @@ expander at `0x15B9` adds `0xC054` (a per-round offset) to pattern bytes.
 
 | Item | Status |
 |---|---|
-| Descriptor packing inside the 8-byte entries at `0x15D4` (VRAM destination + second length) | `[UNKNOWN]` — bytes listed in 13.3; affects art extraction only |
+| Descriptor packing inside the 8-byte entries at `0x15D4` (destination + second length) | `[UNKNOWN]` — bytes listed in 13.3. Same open item as the origin of the RAM sprite scripts at `0xD2xx` in `enemy-locomotion.md` Appendix C |
 | Meaning of the 11 bytes copied to object `+0x10` for records 1–3 (`0x9A`, `0xCC`, `0xFE` → sprite slots 13, 38, 63) | `[PARTIAL]` — the slot arithmetic is proven (`0x80+2·slot`), why those slots were chosen is not |
 | Behaviour of species 1–4, 6, 7 | `[STATIC]` handler addresses and constants proven; no capture reaches those rounds, so no `[EMULATOR-CONFIRMED]` |
 | Purpose of object `+0x1D` (always 1 on the spawn path) | `[PARTIAL]` — `(L-B)*4+1` with `L==B` in the only caller |
@@ -859,6 +878,6 @@ expander at `0x15B9` adds `0xC054` (a per-round offset) to pattern bytes.
 | `game/dice.py`: `required = {5: 3, 6: 4}` (seeded) | `required == etype` for every type (`0x0C2D`, `0x0C54`): types 5/6 hatch 5/6 monsters. |
 | `game/dice.py`: "record +5 spawn Y / +6 spawn X (swapped)" | `+5` = **X** `(col+1)*8`, `+6` = **Y** `row*8`; `0x07BF` writes `+5` to object `+0x09` (X) and `0x07C8` writes `+6` to `+0x0B` (Y). Confirmed at runtime (rec 0: `+6=40`, object `+0x0B=39`). |
 | "dice are entity types 0–6" | Dice *records* use types **1–6**; type 0 is the blank/re-autotile branch and never appears in level data. |
-| `mechanics.md`: "objects live in 32-byte records at `0xCC088+0x20·k`" | Those are the 6 HUD/score-popup records at **`0xC088`**, stride **0x20** (`0x4D3D`). Monster objects are 0x30-stride at **`0xC200`** (`0x18E8`). |
+| `mechanics.md`: "objects live in 32-byte records at `0xCC088+0x20·k`" | Those are the 6 HUD/score-popup records at **`0xC088`**, stride **0x20**, walked by the VBlank HUD updater `0x4D3A`/`0x4D3D` (`ld ix,0xC088 / ld b,6 / bit 7,(ix+0) / add ix,0x20`). Monster objects are 0x30-stride at **`0xC200`** (`0x18E8`); the sound-effect dispatcher is the separate `0x4D54`, indexed by `0xC080`. |
 | "second table at `0xCC2F0` with AI records" | The AI/delay band is at **`0xD000`** (4 bytes per record, written by species 6/7 at `0x2326`/`0x2547`). |
 | `enemy.py`: "spawn rows 24–27 are the ROM's pre-wrapped band" | No entity in rounds 1–50 is placed in rows 26–27 or columns 30–31, so the 3×3 block never wraps in shipped data. The two "pre-wrapped" structures that do exist are the continue image (`0xD100`) and the `0xD000` delay band. |

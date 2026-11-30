@@ -3,8 +3,8 @@
 Static pseudocode documentation of the **common object runtime**: the 12-record object
 array, the per-frame update/dispatch, the state model and the shared helper routines.
 Locomotion equations, combat/shrink/eyeball lifecycle and the species/spawn tables are
-documented by the sibling modules (`enemy-locomotion.md`, `enemy-lifecycle.md`,
-`enemy-spawn.md`); this file only defines the machinery they all run on.
+documented by the sibling modules (`enemy-locomotion.md`,
+`enemy-combat-lifecycle.md`, `enemy-spawn-species.md`); this file only defines the machinery they all run on.
 
 Sources (read-only): `analysis/disasm/teddyboy.asm` (z80dasm 1.1.6, linear, origin 0),
 `analysis/disasm/rom.bin` (32 768 B, CRC32 2728FAA3, no mapper, ROM at 0x0000–0x7FFF,
@@ -14,7 +14,7 @@ cross-check. Every address below was re-disassembled from `rom.bin` at that exac
 address (z80dasm re-run with `-g` at that start address), so linear-disassembly artifacts (data decoded as
 code) do not leak into this text.
 
-Tags: `[STATIC]` = read directly from code/data bytes; `[EMU]` = prior emulator-verified
+Tags: `[STATIC]` = read directly from code/data bytes; `[EMULATOR-CONFIRMED]` = prior emulator-verified
 fact reused from `analysis/ram_map.json` / `analysis/mechanics.md`; `[UNKNOWN]` = not
 resolved statically.
 
@@ -57,29 +57,35 @@ struct ObjRecord:            # base = 0xC200 + slot*0x30, IX points at base
     +0x05 u8  anim_timer     # countdown (0x061C); reload from +0x06 when it reaches 0
     +0x06 u8  anim_reload
     +0x07 u8  pose_sel       # 0/1, normally bit0 of +0x17; used in 0x05EB
-    +0x08 u16 x_pos          # 16.8 fixed point: +0x08 = fraction, +0x09 = pixels (0x053D)
-    +0x0A u16 y_pos          # 16.8 fixed point: +0x0A = fraction, +0x0B = pixels (0x049D)
+    +0x08 u16 x_pos          # 8.8 fixed point, LITTLE-endian: +0x08 = fraction, +0x09 = pixel (0x053D)
+    +0x0A u16 y_pos          # 8.8 fixed point, LITTLE-endian: +0x0A = fraction, +0x0B = pixel (0x049D)
     +0x0C u16 shape_ptr      # ROM pointer: [cols][rows][pose_stride][patterns...] (0x059B..0x05B7)
     +0x0E u8  cols           # sprites per row (0x05A2)
     +0x0F u8  rows           # sprite rows (0x05A7)
     +0x10 u8  sat_slot       # 0x80 | 2*first_shadow_sat_slot (0x04BB masks 0x7E then >>1;
                              #   0x055B uses it raw as 0xC600+value)
-    +0x11 u8  enable         # !=0 = occupied (0x18CC/0x18D4); for state 0x11 = target state (0x07B8/0x1D39)
-    +0x12 u16 vx             # per-frame dx, 16.8 (0x1EFA -> 0xC028)
-    +0x14 u16 vy             # per-frame dy, 16.8 (0x1F00/0x1F26 -> 0xC02A)
+    +0x11 u8  species        # species latch written by 0x07B8, promoted into +0x00 at 0x1D3C;
+                             #   the 0x18BD pass also uses +0x11 != 0 as a "restore map cells" flag
+    +0x12 u16 vx             # per-frame dx, 8.8, BIG-endian: +0x12 = pixel, +0x13 = fraction
+                             #   (0x1EF4/0x1EFA -> 0xC028; note the opposite byte order to X/Y)
+    +0x14 u16 vy             # per-frame dy, 8.8, BIG-endian: +0x14 = pixel, +0x15 = fraction
+                             #   (0x1EFD/0x1F00/0x1F26 -> 0xC02A)
     +0x16 u8  timer          # countdown (0x1D33, 0x2226, 0x28E5)
-    +0x17 u8  dir_flags      # bit0 facing/step, bit1 probe side, bit2 freeze-vx, bit4 latch,
-                             #   bit5 skip-probe, bit6 probe-hit, bit7 sign
-    +0x18 u8  probe_step     # 0x20ED
-    +0x19 u8  last_x         # previous-frame x (0x22C6)
-    +0x1A u8  probe_col      # passed as C to 0x0646 (0x1F3F, 0x1F63)
-    +0x1B u8  hit_dx         # hitbox X adjust (0x1D47=0, 0x21AC=5, 0x299F=8)
-    +0x1C u8  probe_row      # added to Y in 0x066B/0x06FD, added to D in 0x1F38
-    +0x1D u8  timer2         # 0x1D98=0x78, 0x223F=0x28, 0x23B0=0x0A, 0x2433=4
-    +0x1E u8  probe_row2     # 0x1D57=0x0A, 0x23F0=0x0E
-    +0x1F u8  species        # set by spawner 0x07A2; indexes 0xCB83+ and 0xD000+
-    +0x20 u8  species_cnt    # set by spawner 0x07A7; loop count in 0x2326
-    +0x21 u8  keep_flag      # 0x1DA9 sets 1, 0x0520 clears, 0x1FCE tests (skip top probe)
+    +0x17 u8  flags3         # bit0 direction, bit1 falling, bit2 no-ceiling-bounce, bit4 re-jump,
+                             #   bit5 no-probe, bit6 wall-hit/grounded, bit7 airborne
+    +0x18 u8  jump_b         # probe counter of the last jump (1..5), 0x20ED
+    +0x19 u8  scratch19      # per-state scratch: TAKEOFF_Y for the walker (0x2115),
+                             #   eyeball TARGET_X (0x2DD9/0x2ED1), helper timer (0x2C3C/0x2CC3)
+    +0x1A u8  box_l          # map-probe X offset (left), 0x1F3F/0x1F63
+    +0x1B u8  box_u          # hitbox Y adjust, 0x1D47=0 / 0x21AC=5 / 0x299F=8
+    +0x1C u8  box_d          # map-probe Y offset (down) / collision height, 0x066B/0x06FD/0x1F38
+    +0x1D u8  timer_b        # 0x1D98=0x78, 0x223F=0x28, 0x23B0=0x0A, 0x2433=4
+    +0x1E u8  box_r          # map-probe X offset (right), 0x1D57=0x0A / 0x23F0=0x0E
+    +0x1F u8  spawn_rec      # spawn entity-record index, set by 0x07A2; indexes the
+                             #   0xCB83+16*n group record and the 0xD000+4*n delay band
+    +0x20 u8  spawn_batch    # copies in this spawn batch, set by 0x07A7; loop count 0x2326
+    +0x21 u8  body_row_sel   # 0x1DA9 sets 1, 0x0520/0x050F clear, 0x1FCC tests:
+                             #   0 -> rising-probe body row 9, non-zero -> 0
 ```
 
 Field meanings are proven by the routines cited; the per-state *aliases* (same byte reused)
@@ -92,31 +98,32 @@ them for its own frame `[STATIC 0x0488–0x0491]`:
 
 | addr  | type | meaning |
 |-------|------|---------|
-| 0xC027 | u8  | physics control word: bit6 = "coords are screen-space, do not add the scroll base"; bit4 = "move even if bit6"; bit7 = "enable off-screen despawn checks" |
-| 0xC028 | u16 | dx applied to the X axis (0x053D) |
-| 0xC02A | u16 | dy applied to the Y axis (0x049D) |
+| 0xC016 | u8  | `GAME_STATE`: low nibble = 0-based index into table 0x00C5 (0x00B6–0x00C0), bit7 = "state initialised" |
+| 0xC027 | u8  | `MOVEFLAGS` (this module calls it the physics control word): bit6 = "coords are screen-space, do not add the scroll base" *and* "skip integration"; bit4 = "integrate even if bit6"; bit7 = "enable off-screen despawn checks" |
+| 0xC028 | u16 | `DX_FRAME`, dx applied to the X axis (0x053D) |
+| 0xC02A | u16 | `DY_FRAME`, dy applied to the Y axis (0x049D) |
 
 Scroll registers written by the camera object and read by the SAT writers:
 
 | addr  | meaning | evidence |
 |-------|---------|----------|
-| 0xC020 | horizontal scroll delta for this frame | 0x1B1F (from `(ix+0x12)` = vx low), 0x0434 |
-| 0xC021 | vertical scroll delta for this frame | 0x1B19 (`neg` of `0xC02B`), 0x0434 |
-| 0xC022 | horizontal scroll accumulator = VDP register 8 value | 0x043C, 0x0469 |
-| 0xC023 | vertical scroll accumulator = VDP register 9 value | 0x0456, 0x046D |
+| 0xC020 | `SCROLL_DX`, horizontal scroll delta for this frame | 0x17F5, 0x1B1F (from `(ix+0x12)` = vx **high** byte), 0x0434 |
+| 0xC021 | `SCROLL_DY`, vertical scroll delta for this frame | 0x1B19 (`neg` of `0xC02B`), 0x0434 |
+| 0xC022 | `HSCROLL`, horizontal scroll accumulator = VDP register 8 | 0x043C, 0x0469 |
+| 0xC023 | `VSCROLL`, vertical scroll accumulator = VDP register 9 | 0x0456, 0x046D |
 | 0xC024 | `-0xC022` | 0x0442 |
-| 0xC025 | `-(0xC023 - 0xC021) - 0x20`, or 0 when that is 0 | 0x0457–0x045E |
+| 0xC025 | `SPRITE_Y_BIAS` = `-(0xC023 - 0xC021) - 0x20`, or 0 when that is 0 | 0x0457–0x045E |
 
 `0x0464` writes register 8 ← 0xC022 and register 9 ← 0xC023 through `RST 0x30`
-(0x0464–0x046E). `mechanics.md` measures reg 8 = −0xC024 and reg 9 = 0xC023 `[EMU]`.
+(0x0464–0x046E). `mechanics.md` measures reg 8 = −0xC024 and reg 9 = 0xC023 `[EMULATOR-CONFIRMED]`.
 
 Shadow sprite attribute table (authoritative sprite state; the VDP copy is spread over
 4 frames, §4.9):
 
 * `0xC600 + i` = sprite i Y (0xE0 = hidden) — written by 0x04BB/0x049D/0x0523 `[STATIC]`,
-  confirmed against VRAM by `ram_map.json` `[EMU]`.
+  confirmed against VRAM by `ram_map.json` `[EMULATOR-CONFIRMED]`.
 * `0xC680 + 2i` = sprite i X, `0xC681 + 2i` = pattern — written by 0x055B/0x053D/0x05EB
-  `[STATIC]`, confirmed by `ram_map.json` `[EMU]`.
+  `[STATIC]`, confirmed by `ram_map.json` `[EMULATOR-CONFIRMED]`.
 
 Map (32 columns × 28 rows, row stride 32):
 
@@ -169,7 +176,8 @@ Generic; also used by the main state dispatch (0x00C0), 0x01E3, 0x25C9, 0x28CE, 
 
 ### 2.3 OBJECT_JUMPTABLE (0x1945) — 28 entries, state n → entry n-1
 
-Read from ROM at 0x1945–0x197C (words, little-endian) `[STATIC]`:
+Read from `rom.bin` at 0x1945–0x197C (28 words, little-endian) `[STATIC]`; the 28 words were
+dumped byte-for-byte and match every entry below:
 
 | state | handler | state | handler | state | handler | state | handler |
 |-------|---------|-------|---------|-------|---------|-------|---------|
@@ -189,7 +197,11 @@ the dispatcher — bits 6/7 of +0x00 are dead bits for dispatch purposes `[STATI
 
 `OBJECT_UPDATE` has exactly two call sites `[STATIC]`:
 
-* **0x0D79**, inside the gameplay state routine 0x0D3B (per-frame path 0x0D68–0x0D82):
+* **0x0D79**, inside the **state-3 (play) frame routine 0x0D68** (body 0x0D6E–0x0D82). The
+  main loop (0x00B0–0x00C3) dispatches `(0xC016) & 0x0F` through table 0x00C5 with
+  `call 0x058D`, and entry 3 of that table is 0x0D68 (entry 4 = 0x32B8, entry 5 = 0x31BF,
+  entry 6 = 0x361B). 0x0D3B is a *different* routine — the pending-spawn placer called from
+  VBlank (see below):
   ```
   0x0D73 call 0x071D   ; spawner / round-progress
   0x0D76 call 0x175A   ; pad → camera intent (see §3.1, state 8/9)
@@ -201,11 +213,17 @@ the dispatcher — bits 6/7 of +0x00 are dead bits for dispatch purposes `[STATI
 * **0x3629**, inside 0x361B's tail: `call 0x18E8; call 0x1864; call 0x189F; call 0x3951`
   (the same sequence for the post-round/round-over phase).
 
-0x0D3B itself is called from the VBlank handler at 0x0147 **only when `(0xC032) != 0`**
-(`ld hl,(0xC032); ld a,h; or a; call nz,0x0D3B`, 0x0142–0x0147). `0xC032` is set by the
-spawner at 0x0777 (`ld (0xC032),hl` with hl = spawn-record pointer) and zeroed by the
-round loader 0x0D8D (`ld (0xC022),hl` with hl = 0 — see the same block). So the object
-array only ticks while a round/wave is live.
+0x0D3B is called from the VBlank handler at 0x0147 **only when the high byte of `0xC032`
+is non-zero** (`ld hl,(0xC032); ld a,h; or a; call nz,0x0D3B`, 0x0142–0x0147). It clears
+`0xC033`, calls the single-record body 0x0CC3 of `ENTITY_SPAWN`, then re-stamps and
+re-blits that record's 3×3 block (0x0D43–0x0D54). `0xC032` is written only at 0x0777
+(`ld (0xC032),hl`, hl = spawn-record pointer) and is cleared only by the round-load RAM
+clear at 0x0E11 (`ld hl,0xC020 / ld de,0xC021 / ld (hl),0 / ld bc,0x101F / ldir`, which
+wipes 0xC020–0xD03F). Consequences: the state-3 frame (and therefore `OBJECT_UPDATE`) runs
+every frame while the low nibble of `0xC016` is 3, **independently of `0xC032`**; and after
+the first spawn of a round `0xC032` stays set, so the VBlank pending-placement repeats
+idempotently every frame until the next round load. `0x0D8D` (`ld (0xC022),hl`, hl = 0)
+clears the *scroll* words 0xC022/0xC023, not 0xC032.
 
 VBlank order (0x00FE) `[STATIC 0x0122–0x0156]`:
 
@@ -239,30 +257,30 @@ sibling modules. All addresses `[STATIC]`.
 | state | handler | first-entry init (what it writes) | per-frame role | transitions (all static) |
 |-------|---------|-----------------------------------|----------------|--------------------------|
 | 0x00 | — | — | inactive / free | any handler/despawn |
-| 0x01 | 0x28BE | none (uses what the spawner wrote) | patrol walker; `(ix+0x17)` indexes table 0x28D1 (6 entries: 0x28DD, 0x2936, 0x29D8, 0x298F, 0x2A21, 0x2A89); map probes 0x0646, hit tests 0x066B/0x069D, walk step 0x1EF4 | → 0x12 (0x2B08, 0x2B9B), → 0x13 (0x2BD8), → 0x0F (0x1D69 on hit) |
-| 0x02 | 0x2367 | shape 0x2DD7, timers 9/9, +0x1A=1, +0x1E=0x0E, +0x21=1 | walker with random turn (`ld a,r` at 0x238C), probes, hit tests | → 0x0F (0x1D69) |
-| 0x03 | 0x2198 | shape 0x2DEA, timers 0x12/0x12, +0x1C=0x10 | idle/turn with hit tests; anim frame from 0x224C table | → 0x0F (0x1D69) |
+| 0x01 | 0x28BE | 0x2BEE: shape 0xD200, +2=4, +0x1B=2, +0x1C=0x0D, +0x16=0x41, +0x18=`R`&4 | patrol walker; `(ix+0x17)` indexes table 0x28D1 (6 entries: 0x28DD, 0x2936, 0x29D8, 0x298F, 0x2A21, 0x2A89); map probes 0x0646, hit tests 0x066B/0x069D, walk step 0x1EF4 | → 0x12 (0x2B08, 0x2B9B), → 0x13 (0x2BD8), → 0x0F (0x1D69 on hit) |
+| 0x02 | 0x2367 | shape 0xD2D7, timers 9/9, +0x1A=1, +0x1E=0x0E, +0x21=1, VX=±0x0200 | walker with random turn (`ld a,r` at 0x238C), probes, hit tests | → 0x0F (0x1D69) |
+| 0x03 | 0x2198 | shape 0xD2EA, timers 0x12/0x12, +0x1C=0x10, VX=±0x0080 | idle/turn with hit tests; anim frame from 0x224C table | → 0x0F (0x1D69) |
 | 0x04 | 0x25A2 | — | walker/attacker; many 0x0646 probes (b,c = 0x04/0x0C/0x14 with ±side) | → 0x15 (0x26E3) |
 | 0x05 | 0x2020 | shape 0xD328 via +0x0C/0x0D, +2=5 | projectile: 0x1EF4 move, 0x066B/0x069D hits, wall probes, flips +0x17 bit0 | → 0x0F (0x1D69) |
 | 0x06 | 0x2285 | shape 0xD2CC, +2=7, +0x1C=0x10 | walker with 0xD000 per-species counter, 0x069D/0x066B | → 0x0F (0x1D69) |
-| 0x07 | 0x2424 | shape 0xD2D7, +2=5, +0x1B=0, +0x1A=1, +0x1C=9, +0x1E=6 | same family as 0x06 with an extra 0x1B latch | → 0x0F (0x1D69) |
-| 0x08 | 0x197D | shape 0x1909 (2×3), X=0x78−0xC022, Y=0x56+0xC023, +2=0x85, +5/+6=1/3, `0xC027=0x60` | **camera/player hold**: 0x186D + 0x18A8 + 0x0434; consumes 0xC002 bits 2/3 | → 0x0A (0x188D/0x19EA), → 0x08 (0x189A) |
+| 0x07 | 0x2424 | shape 0xD315, +2=7, +0x1B=6, +0x1C=0x10, VX=±0x0130, one-shot 0xD000 bit4 | same family as 0x06 with an extra 0x1B latch | → 0x0F (0x1D69) |
+| 0x08 | 0x197D | shape 0x1909 (2×3), X=0x78, Y=0x56 (literals, 0x1995/0x1999), +2=0x85, +5/+6=1/3, `0xC027=0x60` | **player/camera hold**: 0x186D + 0x18A8 + 0x0434; consumes 0xC002 bits 2/3 | → 0x0A (0x188D), → 0 (0x19EA), → 0x08 (0x189A) |
 | 0x09 | 0x19F2 | +0x14/0x15 = 0xFD20, `0xC080=0x85`, +2=7, +4=1, jumps into 0x19A1 | **camera/player scroll**: pad bits 0/1 → speed 4..6, probes 0x6E7E/0x6E81/0x767E/0x7681, 0x0434 | → 0x08 (0x1AA2) when blocked |
 | 0x0A | 0x1B3B | dir bit0=1, +0x14/0x15 = 0x02E0, jumps into 0x1A0E | scroll-right twin of 0x09 | → 0x08 via 0x09 body |
 | 0x0B | 0x1B56 | uploads player tiles (`RST 8`, src 0x13CF, VRAM 0x02A0, 0x90 B), shape 0x1924, X=0x78−0xC022, Y=0x56+0xC023, `0xC027=0x20` | **player death float**: `0xC027=0x81`, dy=0xFF60 (−0.625 px/frame) | → despawn 0x050F when SAT Y ∈ [0xC0,0xE7) |
-| 0x0C | 0x1BB2 | shape 0x1939, X=0x62−0xC022, Y=0x7C+0xC023, `0xC027=0x20`, +2 bit2 | **gun shot**: probe 0x0646 at (Y+3, X+2 or X+5); free flight dx = ±0x500 (0x1C68) | → 0x0D (0x1C08) if solid, → 0x0E (0x1C49) after 3 damage hits |
+| 0x0C | 0x1BB2 | shape 0x1939, X=0x7C−0xC022, Y=0x62+0xC023, `0xC027=0x20`, +2 bit2 | **gun shot**: probe 0x0646 at (Y+3, X+2 or X+5); free flight dx = ±0x500 (0x1C68) | → 0x0D (0x1C08) if solid, → 0x0E (0x1C49) after 3 damage hits |
 | 0x0D | 0x1CA5 | shape 0x193D, timers 5/5, `0xC027=0xA0` | shot stuck in a brick, waits +4/+5, then 0x050F | → 0 (despawn 0x050F) |
 | 0x0E | 0x1CE0 | calls 0x1CB0 (shape 0x193D) | broken-brick marker, +7++ | → 0 (0x050F) |
 | 0x0F | 0x1DC6 | 0x1D94: +0x16=4, +0x1D=0x78, score 0x34CF(1), +0x1B=0, +0x1A=1, +0x1C=9, +0x1E=6, 0x0523, 0xFD80 → 0x1D15 | **shrink/death animation** (lifecycle module); 0x06FD test, 0x1EF4 fall | → 0x10 (0x1EC4) when the timer expires |
-| 0x10 | 0x2CF2 | `0xC027=0x50`; first entry 0x2D20: sound 0x8C, anim 5/5, shape 0x2DBC, +7=0, +2=5; then aim: reads its own SAT X/Y, e=|0x80−x|, d=|0x80−y|, +0x16=max/2, ±2 velocities scaled by 0x03EE | **aimed flight at the player** (screen-space); dec +0x16, commits +0x12..+0x15 to 0xC028/0xC02A | → 0x16 (0x2D17) when +0x16 hits 0 |
+| 0x10 | 0x2CF2 | `0xC027=0x50`; first entry 0x2D20: sound 0x8C, anim 5/5, shape 0x2DBC, +7=0, +2=5; then aim: reads its own SAT X/Y, e=abs(0x80−x), d=abs(0x80−y), +0x16=max(e,d)/2, ±2 velocities scaled by 0x03EE | **aimed flight at the player** (screen-space); dec +0x16, commits +0x12..+0x15 to 0xC028/0xC02A | → 0x16 (0x2D17) when +0x16 hits 0 |
 | 0x11 | 0x1CF2 | +0x17 bit5, +0x12/0x13 = ±0x0100, +0x16=0x10, +2=4, shape 0x2016, +0x14/0x15 = 0xFE80 | **spawn emerge**: waits +0x16, then becomes the species state stored in +0x11 (0x1D39) | → state `+0x11` (0x1D39) |
 | 0x12 | 0x2C2A | — | hit reaction: 0x066B + 0x069D; on hit → 0x1D69; else calls 0x3172 and reverts to the patrol | → 0x01 (0x2C53, +2=4, +0x0C=0), → 0x0F (0x1D69) |
-| 0x13 | 0x2C81 | — | hit reaction (same shape as 0x12) | → 0x14 (0x2CA7, +2=1), → 0x01 (0x2CC7, +2=4), → 0x0F (0x1D69) |
+| 0x13 | 0x2C81 | — | hit reaction: 0x066B + 0x069D; +0x1D=0x3C guard | → 0x14 (0x2CA7, +2=1), → 0x0F (0x1D69) |
 | 0x14 | 0x2CB8 | — | hit reaction | → 0x13 (0x2CDD, +2=3), → 0x01 (0x2CC7), → 0x0F (0x1D69) |
 | 0x15 | 0x2847 | shape 0xD2A9, timers 1/3, +0x17=0x82, +2=5, +0x1A=5, +0x1E=0x0B | walker (0x1EF4); when SAT X >= 0x80 it faces right and reverts to the patrol | → 0x04 (0x287C, +0x14/0x15=0), → 0x0F (0x1D6F with hl=0x0400) |
 | 0x16 | 0x2DC1 | `0xC027=0x50` | **fly home**: commits +0x12..+0x15, steers to X=(0xC044)+8 / Y=0xB0 | → 0x1B (0x2E24), → 0x1C (0x2E2B) |
 | 0x17 | 0x2E30 | `0xC027=0x50`; first entry aims via 0x2D64/0x2D90 | fly home with a +0x16 timer | → 0x18 (0x2E55) |
-| 0x18 | 0x2E82 | X=(0xC044)+8, Y=0xB0, +0x1D=0x0A, +0x16 = 0x10 or (0xC048+1)/2+1 | **arrived home**: waits, then counts the kill | → 0 (0x2EC8 `jp 0x050F` after `dec 0xC047`, `inc 0xC041`) |
+| 0x18 | 0x2E82 | X=(0xC044)+8, Y=0xB0, +0x1D=0x0A, +0x16 = 0x10 (0x86) or ((min(0xC048,8)+1)>>1)+1 = 1…5 | **arrived home**: waits, then counts the kill | → 0 (0x2EC8 `jp 0x050F` after `dec 0xC047`, `inc 0xC041`) |
 | 0x19 | 0x3F01 | shape 0x3F75, timers 0x23/0x0F, +0x1B=0, +0x1C=0x10, +0x1A=4, +0x1E=0x0C | contact hazard: 0x069D/0x066B; if `0xC016 == 5` sets `0xC016 = 0x86` (kills the player) and `0xC04F = 3` (0x3F2B) | stays; game-state change |
 | 0x1A | 0x3F58 | shape 0x2DBC | immediately becomes 0x10 on first entry (0x3F5F) | → 0x10 |
 | 0x1B | 0x2EFA | `0xC027=0x50` | steer toward home using the 0x03EE ratio on both axes | → 0x17 (0x2F50) |
@@ -305,7 +323,9 @@ spawner 0x079C            spawner 0x3E3B          gameplay start 0x31E0
 ```
 
 Every "hit" arrow is a `jp 0x1D69` (enemy handlers) or the 0x069D/0x066B return value
-being acted upon; 0x1D69 sets +0x12/0x13 = 0x0400 and +0x0F = 0 (0x1D6C–0x1D76).
+being acted upon. 0x1D69 itself (0x1D69–0x1D93) sets the *frame* velocity globals
+`0xC02A = 0xC028 = 0x0400`, then `+0x00 = 0x0F`, `+0x01 = 0`, `+0x17 = ((bullet+0x17)>>1 & 1)
+| 0x80` and `+0x12/+0x13 = ±0x0200`. Those four record bytes are its only record writes.
 
 ### 3.3 Which object class uses which state
 
@@ -360,7 +380,8 @@ def move_y_sat(ix):
     mem[ix+0x0A] = low(hl)                # 0x04A8  fraction
     a = high(hl)                          # 0x04AB
     if a >= 0xE0:                         # 0x04AE
-        a += 0x20 if (de & 0x8000) else -0x20   # 0x04B1..0x04B7  (sign from dy)
+        a += 0xE0 if (de & 0x8000) else 0x20   # 0x04B1..0x04B7  dy < 0 -> +0xE0,
+                                               #   dy >= 0 -> +0x20 (both = mod 224)
     mem[ix+0x0B] = a                      # 0x04B8  pixel Y
     # --- SAT Y block -------------------------------------------------
     l = (mem[ix+0x10] & 0x7E) >> 1        # 0x04BB..0x04C1  shadow slot
@@ -466,9 +487,11 @@ def anim_tick(ix):                                # 0x061C
     mem[ix+0x05] = mem[ix+0x06]                   # 0x0620..0x0623
     return mem[ix+0x04]                           # 0x0626  current pose index
 
-# mode 1 (0x05C7): index -= 1, wrap to mem[ix+0x03]-1   (0x05C7..0x05D3)
-# mode 2 (0x05D6): index += 1, wrap to 0 at mem[ix+0x03] (0x05D6..0x05E0)
+# mode 1 (0x05D6): index += 1, wrap to 0 at mem[ix+0x03] (0x05D6..0x05E0)
+# mode 2 (0x05C7): index -= 1, wrap to mem[ix+0x03]-1     (0x05C7..0x05D3)
 # mode 3 (0x05E7): mem[ix+0x02] = 0, fall into the pattern writer
+# (0x0589 dec a / 0x058A ld hl,0x062A / 0x058D add a,a ... jp (hl), so the table
+#  order {0x05D6,0x05C7,0x05E7} is indexed by mode-1.)
 
 def write_patterns(ix):                           # 0x05EB
     e = mem[ix+0x07]                              # pose selector (direction)
@@ -566,8 +589,9 @@ def hit_shot(ix):
 
 ### 4.8 sub_1EF4 (0x1EF4) — shared "accelerate, probe, commit" walk step
 
-Used by states 0x02, 0x03, 0x05, 0x06, 0x07, 0x0F, 0x11 and by the camera/scroll body
-(0x1DE5, 0x203F, 0x2212, 0x22B5, 0x2381, 0x2464, 0x2859) `[STATIC]`.
+Called from states 0x02, 0x03, 0x05, 0x06, 0x07, 0x0F, 0x11 and 0x15 only
+(0x2381, 0x2212, 0x203F, 0x22B5, 0x2464, 0x1DE5, 0x1D36, 0x2859) — states 0x08–0x0A and
+the eyeball states do **not** call it `[STATIC]`.
 
 ```python
 # 0x1EF4  [STATIC]
@@ -584,8 +608,9 @@ def walk_step(ix):
     mem16[0xC02A] = hl                    # 0x1F26  commit dy
     if c & 0x20: return                   # 0x1F29..0x1F2B  bit5 = "no probe this frame"
     d = mem[ix+0x0B]; e = mem[ix+0x09]    # 0x1F2C..0x1F2F
-    # up to four probes: (Y+ix[0x1C], X+ix[0x1A]), (Y, X+ix[0x1E]),
-    # (Y+8, X+ix[0x1E]), (Y+8, X+ix[0x1A])  0x1F38..0x1F69
+    # up to four probes, all at row Y+ix[0x1C] (or that row +8):
+    #   (Y+ix[0x1C], X+ix[0x1A]), (Y+ix[0x1C], X+ix[0x1E]),
+    #   (Y+ix[0x1C]+8, X+ix[0x1E]), (Y+ix[0x1C]+8, X+ix[0x1A])  0x1F38..0x1F69
     # any solid cell -> clamp dy to 0 / flip bit7, and set bit6 "blocked"
     ...
 ```
@@ -600,7 +625,11 @@ the routine **writes the per-frame dx/dy channels** and is therefore the only wr
   `cols*rows` pattern bytes per pose. Examples found in ROM:
   0x1909 = `02 03 02 15 17 19 1b 1d 1f 21 23 25 27 29 2b 18 16 1c 1a 20 1e` (player
   2×3, stride 2), 0x1924 = `02 03 03 15…26` (player death, stride 3),
-  0x1939 = `01 01 01`, 0x193D = `02 01 01`, 0x2016 = `02 00 01 03 04` `[STATIC]`.
+  0x1939 = `01 01 01` (bullet), 0x193D = `01 01 02` (stuck bullet, 2 poses × 1 frame),
+  0x2016 = `01 01 01 11 0f 10 12 14 0e 13` (1×1, stride 1, **7 poses** — the seven
+  egg/emerge patterns, immediately followed by the walker handler at 0x2020),
+  0x2DBC = `01 01 02 0c 0d` (eyeball, 2 poses × 1 frame) `[STATIC]`, all dumped from
+  `rom.bin` at the stated address.
 * `RST 8` (0x0008): `out(0xBF),E; out(0xBF),D|0x40` — VDP register/address write.
   `RST 0x10` (0x0010): same + `out(0xBE),A` — VRAM address + one byte.
   `RST 0x18` (0x0018): DE = VRAM address, BC = count, HL = source — block write.
@@ -647,16 +676,21 @@ cells; state 0x0F then overwrites the same bytes with a velocity again (0x1D08/0
 
 Read this before the other enemy documents — they use these conventions.
 
-1. **Positions are 16.8 fixed point.** `+0x08/+0x09` = X, `+0x0A/+0x0B` = Y; low byte =
-   fraction, high byte = integer pixel. Velocities `+0x12/+0x13` (dx) and `+0x14/+0x15`
-   (dy) are the same format, so `0x0100` = 1.0 px/frame and `0x0030` = 0.1875 `[STATIC]`.
+1. **Positions and velocities are both 8.8 fixed point, but with opposite byte order.**
+   Positions `+0x08/+0x09` = X and `+0x0A/+0x0B` = Y are **little-endian**: low byte =
+   fraction, high byte = integer pixel (`ld l,(ix+0x0A); ld h,(ix+0x0B)`, 0x04A1/0x04A4).
+   Velocities `+0x12/+0x13` (dx) and `+0x14/+0x15` (dy) are **big-endian**: `+0x12`/`+0x14`
+   are the integer pixel bytes (`ld h,(ix+0x12); ld l,(ix+0x13)`, 0x1EF4/0x1EF7).
+   Either way `0x0100` = 1.0 px/frame and `0x0030` = 0.1875 `[STATIC]`.
 2. **X is a 256-px ring** (32 map columns). `sub_053D` integrates without a wrap; the
    8-bit SAT write and the probe's `& 0x1F` column mask supply the wrap `[STATIC]`.
-3. **Y is a 192-px ring represented as `[0x20, 0xE0)`** (24 playfield rows, map rows
-   4..27). `sub_049D` wraps `+0x0B` by ±0x20 at 0xE0 using the sign of dy (0x04B1); the
-   probe wraps `row` the same way (0x0639, 0x0654) `[STATIC]`. Map rows 0–3 are never
-   produced by the probes — they are the HUD strip of the 28-row map `[STATIC, derived
-   from the 0x20 wrap range]`.
+3. **Y wraps modulo 0xE0 = 224 px = the full 28-row map.** `sub_049D` wraps `+0x0B` at
+   0xE0 (dy < 0 → `+0xE0`, dy ≥ 0 → `+0x20`, 0x04B1), and the probe wraps `row` the same
+   way (0x0639, 0x0654) `[STATIC]`. Y is therefore a *map-space* pixel row in `[0, 0xE0)`.
+   The visible playfield is only the lower 24 rows because the SAT writer subtracts a
+   0x20 (4-row) bias inside `0xC025` (`-(0xC023 - 0xC021) - 0x20`), so Y 0x00–0x1F lands
+   above the screen; entity records never spawn there (row ∈ 0..25 in rounds 1–50, see
+   `enemy-spawn-species.md` §3.2) `[STATIC 0x0434–0x0461, 0x04C4, 0x0639]`.
 4. **SAT = scroll base + object coordinate.** X: `0xC022 + (ix+9) + 8*col`; Y:
    `0xC025 + (ix+0x0B) + 8*row`. `0xC025 = -(0xC023 - 0xC021) - 0x20` (or 0), so both
    bases are "screen = world − scroll" `[STATIC 0x0434–0x0461, 0x04C4–0x0506, 0x055B–0x057E]`.
@@ -685,24 +719,36 @@ VBlank 0x00FE
  ├ 0x01C5  SAT shadow -> VRAM (4-frame table 0x01E6)
  ├ 0x0464  RST 0x30 x2 (VDP reg 8/9)
  ├ 0x0302 / 0x3FFD / 0x08C9 / 0x438E
- ├ 0x0D3B  (if 0xC032 != 0)
- │   ├ 0x071D  spawner -> 0x075E..0x0777 -> 0x078B -> {0x07D3 alloc, 0x079C fill}
- │   ├ 0x175A  pad -> camera intent (writes 0xC020/0xC021/0xC213/0xC212/0xC21F)
- │   ├ 0x18E8  OBJECT_UPDATE
- │   │   ├ 0x058D (dispatch)
- │   │   ├ 0x1945 table -> 28 state handlers (see §2.3)
- │   │   └ 0x0471  physics_and_sat
- │   │       ├ 0x049D -> 0x04BB-equivalent Y block, 0x050F deactivate
- │   │       ├ 0x053D -> X block, 0x050F deactivate
- │   │       └ 0x057F -> 0x0597 -> 0x04BB + 0x055B + 0x05EB -> 0x03E1
- │   ├ 0x1864 -> 0x0630 / 0x1892 (slot 0 camera probes)
- │   ├ 0x189F -> 0x0630 / 0x1AB8 (slot 0 camera probe)
- │   └ 0x1492
+ ├ 0x0D3B  pending-spawn placement (only if (0xC032) != 0)
+ │   └ 0x0CC3 ENTITY_SPAWN body for ONE record -> 0x0D1F/0x0CFC -> 0x3134 blit 3x3
  ├ 0x18BD  despawn slots 1-3 -> 0x30B2
  ├ 0x1EEB  timer
  ├ 0x2FA7  player state machine (table 0x2FB3 -> 0x2FB9 / 0x302C / 0x3065)
  ├ 0x3E3B  queued spawner -> 0x07CC -> 0x07D3
  └ 0x4D3A  sound
+
+main loop 0x00B0 -> dispatch (0xC016)&0x0F via table 0x00C5 (0x058D)
+ └ entry 3 = 0x0D68 state-3 frame
+     ├ 0x0175  VBlank sync (writes 0xC026 = 3, waits for it to clear)
+     ├ 0x071D  spawn scheduler -> 0x073C round-clear check / 0x075E..0x0777
+     │           -> 0x078B -> {0x07D3 alloc, 0x079C fill}
+     ├ 0x175A  player input -> slot-0 intent (writes 0xC020, 0xC212/0xC213, 0xC21F;
+     │           spawns a bullet into slots 1-3 via 0x180C/0x1829)
+     ├ 0x18E8  OBJECT_UPDATE
+     │   ├ 0x058D (dispatch)
+     │   ├ 0x1945 table -> 28 state handlers (see §2.3)
+     │   └ 0x0471  physics_and_sat
+     │       ├ 0x049D -> Y block, 0x050F deactivate
+     │       ├ 0x053D -> X block, 0x050F deactivate
+     │       └ 0x057F -> 0x0597 -> 0x04BB + 0x055B + 0x05EB -> 0x03E1
+     ├ 0x1864 -> 0x0630 / 0x1892 (slot 0 camera probes)
+     ├ 0x189F -> 0x0630 / 0x1AB8 (slot 0 camera probe)
+     └ 0x1492  TIME-bar drain (0x1488 divider, 0x149B)
+
+entry 6 = 0x361B (game-over screen, text "PLAYER 1 ..." from 0x344C):
+  0x3629 OBJECT_UPDATE, then 0x1864, 0x189F, 0x3951
+entry 5 = 0x31BF (player death): 0x31E0 sets slot 0 to state 0x0B, 0x1B56 + 0x0471,
+  then the continue-preset copy to 0xD100/0xD180 (0x3204) and back to state 3
 
 state handlers -> shared helpers:
   0x0646 probes : 0x1C01, 0x1E11, 0x1F42/0x1F4E/0x1F5A/0x1F66, 0x1FA3, 0x1FDB, 0x1FE7,
@@ -714,12 +760,14 @@ state handlers -> shared helpers:
                   0x2997, 0x29A7, 0x29E0, 0x29F0, 0x2A21, 0x2A89, 0x2C34, 0x2C84,
                   0x2CBB, 0x3F08
   0x06FD        : 0x1DCD
-  0x1EF4        : 0x1DE5, 0x203F, 0x2212, 0x22B5, 0x2381, 0x2464, 0x2859
-  0x1D69 despawn: 0x233C, 0x255E, 0x2BEB (jp)
+  0x1EF4        : 0x1D36 (state 0x11), 0x1DE5 (0x0F), 0x203F (0x05), 0x2212 (0x03),
+                  0x22B5 (0x06), 0x2381 (0x02), 0x2464 (0x07), 0x2859 (0x15)
+  0x1D69 shrink : 0x202C, 0x222E, 0x233C, 0x2373, 0x254D, 0x255E, 0x25B2, 0x299C,
+                  0x29F5, 0x2BC1, 0x2BEB, 0x2C39 (all `jp`, 3 unconditional, 9 conditional)
   0x1D6F        : 0x28BB (jp)
   0x0434 scroll : 0x19BA (jp), 0x19D1, 0x1B2A
   0x30B2 cells  : 0x18DE, 0x30AD
-  0x34CF score  : 0x1D9E, 0x1EA0 (state 0x0F)
+  0x34CF score  : 0x1506, 0x1D9E, 0x1EA0
 ```
 
 ---
@@ -760,7 +808,9 @@ state handlers -> shared helpers:
 | 0x0777 | spawner continuation (`0xC032` = record) | 2.4 |
 | 0x079C | spawner slot fill (state 0x11) | 2.4, 3.1 |
 | 0x07CC / 0x07D3 | slot allocator (from 0xC2C0) | 1.1 |
-| 0x0D3B | gameplay routine containing OBJECT_UPDATE | 2.4 |
+| 0x0D3B | VBlank pending-spawn placement (one 3×3 record) | 2.4 |
+| 0x0D68 | state-3 (play) frame; contains OBJECT_UPDATE | 2.4 |
+| 0x175A | player input → slot-0 intent + shot spawn | 2.4, 3.1 |
 | 0x18BD | despawn pass slots 1–3 | 4.10 |
 | 0x18E8 | OBJECT_UPDATE | 2.1 |
 | 0x1945 | OBJECT_JUMPTABLE (28 words) | 2.3 |
@@ -802,18 +852,18 @@ code actually does.
 
 | prior label | verdict |
 |-------------|---------|
-| `ram_map.json` `objects_enemies.0xCC088` "OBJ_ACTIVE + k*0x20, 8 records, 0x80 = active" | **wrong**: 0xC088 is the PSG music channel array (6 slots × 0x20, bit 7 = channel active; see the PSG dispatcher at 0x4D54 and 0x51B6). Objects are at 0xC200, stride 0x30, and their enable flag is `+0x11`, not a bit. |
-| `ram_map.json` `0xCC08B` "OBJ_FIELD_3 changes 0x16→0x23 on death" | those are PSG channel bytes, not object fields. |
+| `ram_map.json` `objects_enemies.0xCC088` "OBJ_ACTIVE + k*0x20, 8 records, 0x80 = active" | the base/stride/flag are right but the *array* is the **6-entry HUD/score-popup table** at 0xC088, walked by the VBlank HUD updater 0x4D3A/0x4D3D (`ld ix,0xC088 / ld b,6 / bit 7,(ix+0) / add ix,0x20`), not the enemy objects. Enemy objects are at 0xC200, stride 0x30. The sound-effect dispatcher is the *separate* routine 0x4D54, which is indexed by the request byte `0xC080` and calls 0x51B6/0x51BE. |
+| `ram_map.json` `0xCC08B` "OBJ_FIELD_3 changes 0x16→0x23 on death" | a HUD-popup record byte (0xC088+3), not an object field. |
 | `ram_map.json` `0xCC2F0` "BIG_OBJ_TABLE, ~32-byte AI records" | no object code references 0xC2F0 as a table; it is simply object slot 5 (0xC2F0). |
 | `symbols.txt` `OBJECT_DESPAWN 0x18BD` | it is not a general despawn: it only scans slots 1–3 and only restores map cells for records whose `+0x11 != 0`. |
-| `rom_layout.md` "0xC026 action bitmask dispatched in VBlank" | correct, but it is also the *player state byte* read by 0x066B/0x3F1A (`0xC016` is the game state; 0xC026 is the VBlank action mask). The state-0x19 handler reads 0xC016, not 0xC026. |
+| `rom_layout.md` "0xC026 action bitmask dispatched in VBlank" | correct: 0x0175 writes it and VBlank clears it at 0x0159. Do not confuse it with the **game state** `0xC016`, which is what 0x066B (0x068F), 0x3F1A and `SCORE_ADD` read. |
 | `SUMMARY.md` "0x18BD demo_tick" | wrong (see above). |
 | `SUMMARY.md` "0x0471 entity_physics: `_entity_vel_flags`" | the globals are `0xC027` (control) and `0xC028/0xC02A` (dx/dy); the Ghidra names hide the fact that they are cleared per object. |
 | `SUMMARY.md` "entity_move_x 0x049D / entity_move_y 0x053D" | swapped: 0x049D is the **Y** axis (writes the 0xC600 Y table, base 0xC025), 0x053D is the **X** axis (writes 0xC680+2i, base 0xC022). |
 | `SUMMARY.md` "0x053D pit death: if camera_scroll_y + entity_y + 5 < 10" | it is the **left-edge** X check (`0xC022 + x + 5 < 0x0A`); the vertical despawn is in 0x049D (0x0507). |
 | `SUMMARY.md` "0x0630 camera_tick / 0x0646 sound_tick" | both are the same map-probe routine; 0x0630 pre-applies the scroll bases, 0x0646 takes a (b,c) cell offset. Neither touches sound. |
 | `SUMMARY.md` "0x066B/0x069D/0x06FD collision" | 0x066B = player hit test (window from the shadow SAT), 0x069D = shot-vs-object test over slots 1–3 (only state 0x0C), 0x06FD = cheaper variant used by state 0x0F. |
-| `SUMMARY.md` "player entity type 11, slot 0 at 0xC200" | slot 0 is the camera/scroll object (states 0x08–0x0B); state 0x0B is the player's *death float*, and the player's own sprite comes from the separate player state machine 0x2FA7. |
+| `SUMMARY.md` "player entity type 11, slot 0 at 0xC200" | slot 0 **is** the player record (states 0x08–0x0B) and its velocity also supplies the camera deltas 0xC020/0xC021 via 0x0434; state 0x0B is the death float, and the player's own sprite is drawn by the separate state machine 0x2FA7. |
 | `SUMMARY.md` "0x18E8 entity_update_loop" | correct, but it dispatches 28 states, not "entity types"; species are the state ids 0x01–0x1C. |
 | `SUMMARY.md` "0x1945 jump table" | correct; the table has **28** entries (0x1945–0x197C), not 11. |
 | `symbols.txt` "OBJECT_JUMPTABLE 0x1945" + `SUMMARY.md` "0x0597 res 2,(ix+2)" | 0x0597 is the shape-reload branch of the animator, not a collision routine. |
@@ -832,17 +882,22 @@ arithmetic in §4, the fixed-point/ring conventions in §5, and the frame order 
 
 1. The exact meaning of `+0x01` bit 3/5/6 and `+0x02` bit 7 is inferred from a handful of
    sites; they are timers/latches but their owners are the lifecycle states (0x0F/0x10/0x11).
-2. `0x1D69`'s full prologue (0x1D69–0x1D93) sets `+0x12/+0x13 = 0x0400`, state 0x0F and
-   `+0x17` from `(iy+0x17)`; the `iy`-relative part is only valid when the caller has IY
-   pointing at the attacker, which is not true for every `jp 0x1D69` site — flagged, not
-   resolved.
-3. The vertical ring base (0x20) and the `0xC025` −0x20 term are read exactly from the
-   code, but I did not independently derive the absolute screen mapping (which map row a
-   given world Y lands on); the two formulas in §5.4 are the code's own and are
-   self-consistent.
+2. `0x1D69` (0x1D69–0x1D93) takes the shrink direction from `(iy+0x17)` bit 1. IY is only
+   a live bullet record when the caller reached `0x1D69` straight after a successful
+   `call 0x069D`; at two of the twelve sites it does not — 0x222E jumps when its own
+   `+0x16` timer reaches 8, and 0x254D/0x255E are the tail of the species-7 0xD000 band
+   writer, which jumps unconditionally. At those sites `(iy+0x17)` is a stale bullet-record
+   byte. Flagged, not resolved.
+3. The Y wrap is provably modulo 224 (0xE0) and `0xC025` provably contains a −0x20 term
+   (0x045C `sub 020h`), so map rows 0–3 fall above the visible screen. Which *nametable*
+   row a given map row is blitted to is a property of the map→VRAM blit (0x017F, `bc =
+   0x1C20`), not of the object code, and was not re-derived here.
 4. States 0x12–0x18 and 0x1B/0x1C are thin "spawn helper" states; their full role belongs
    to the spawn module, and no state write out of 0x1B/0x1C was found statically.
 5. `0xC03D`'s low two bits drive the 4-frame SAT upload; which frames the enemies become
    visible on was not traced beyond the copy sizes.
-6. `0x175A` (pad → camera intent) is only summarised here (it writes `0xC020/0xC021` and
-   the slot-0 velocity); the full input mapping is the locomotion module's.
+6. `0x175A` (player input → slot-0 intent) is only summarised here; the full input mapping
+   (0xC002 bit meanings, the 0x1834 jump latch, the 0x180C bullet allocator) is not reduced.
+7. States 0x09 and 0x0A are structurally identical apart from the initial `VY` sign
+   (0x09: `0xFD20`, 0x0A: `0x02E0`) and the direction bit (0x09 clears it, 0x0A sets it);
+   which player action selects which is not established statically `[UNKNOWN]`.
