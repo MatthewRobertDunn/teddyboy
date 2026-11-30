@@ -21,6 +21,35 @@ The window opens at 4× integer scale (1024×768).  Everything is rendered into
 an internal 256×192 framebuffer (exactly the SMS resolution) and blitted with
 nearest-neighbour scaling.
 
+### Command-line cheats
+
+```bash
+python3 main.py --level 7             # start on round 7 (1-101)
+python3 main.py --infinite-lives      # deaths / time-ups never cost a life
+python3 main.py --level 51 --infinite-lives
+```
+
+`--level N` skips the title screen and enters the normal round card → play
+flow with `state.round = N` (the card is drawn, `play.enter()` loads the level
+for that round, the HUD shows `ROUND N`).  `N` must be inside the game's real
+round range, 1–`ROUNDS_MAX` (101); anything else is rejected by argparse with
+the valid range in the message.  Rounds above 50 reuse the wrapped 1–50 level
+data, exactly like normal play.
+
+`--infinite-lives` keeps the normal death / time-up animation and the round
+restart, but the lives counter never decreases and the run never reaches game
+over because of a lost life.  Scoring, extra lives, enemies, bonus/dice state
+and round progression are untouched — and it is **not** invulnerability:
+touching an unshrunk enemy still kills you and restarts the round.
+
+Both flags are per-run only; they are never written to
+`~/.teddyboy/options.json`.  Without them gameplay is unchanged (title screen,
+3 lives, game over on the last life).
+
+```bash
+SDL_VIDEODRIVER=dummy python3 tools/test_cli_options.py    # cheat test suite
+```
+
 ### Headless / testing
 
 ```bash
@@ -98,7 +127,8 @@ re-triggers), SFX via cached `mixer.Sound`s.  `M` still mutes.
 5. **Death** — touching an unshrunk enemy hides the player for ~30 frames and
    then floats it off the top of the screen at 0.625 px/frame; a life is lost
    and the round card returns.  With 0 lives the game-over screen appears and
-   the high score is saved.
+   the high score is saved (with `--infinite-lives` the animation and the
+   restart are the same, but the life is never spent).
 
 ## Reverse engineering — what is faithful
 

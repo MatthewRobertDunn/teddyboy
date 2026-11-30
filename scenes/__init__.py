@@ -23,6 +23,11 @@ class GameState:
         self.bonus = None
         self.game_over = False
         self.dice_bonus = False
+        # CLI cheat --infinite-lives (main.build_arg_parser): deaths and
+        # time-ups still play their animation and restart the round, but the
+        # lives counter never drops and the run never ends because of a lost
+        # life.  Explicit state, off unless the flag was passed.
+        self.infinite_lives = bool(opts.get('infinite_lives'))
 
     # score/lives delegate to the Score object (ROM BCD bookkeeping) ----
     @property
@@ -46,6 +51,25 @@ class GameState:
         extra-life rule (top byte >= 4 -> one extra life per round).
         Returns (points_gained, lives_gained)."""
         return self.scorer.add(amount)
+
+    def lose_life(self):
+        """One death / time-up costs one life (ROM lives byte 0xC01B).
+
+        Returns True when that was the LAST life, i.e. the run is over.  This
+        is the single place the lives counter goes down, so every game-over
+        path (death, time-up) is covered by the same rule.
+
+        With ``infinite_lives`` (CLI --infinite-lives) the counter is not
+        touched and the call never reports game over: the caller still runs
+        the normal death/time-up animation and the round restart.
+        """
+        if self.infinite_lives:
+            return False
+        if self.lives > 1:
+            self.lives -= 1
+            return False
+        self.lives -= 1
+        return True
 
     # ------------------------------------------------------------- helpers
     def goto(self, name, **pending):

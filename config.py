@@ -18,6 +18,12 @@ SCALE_OPTIONS = [2, 3, 4, 5, 6]
 CRT_DEFAULT = False
 FULLSCREEN_DEFAULT = False
 
+# The only keys saved to / restored from ~/.teddyboy/options.json.  The
+# command-line cheats (--level / --infinite-lives) are deliberately NOT in this
+# list: a cheat passed once must never come back as the default on the next
+# launch, so it only lives on the opts dict of that single run.
+PERSISTED_OPTIONS = ("scale", "crt", "fullscreen", "mute")
+
 # Palette of the SMS (2 bits per channel) - exact values used by the original DAC
 SMS_LEVELS = (0x00, 0x55, 0xAA, 0xFF)
 
