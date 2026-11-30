@@ -21,8 +21,21 @@ The mechanic, one frame-exact loop per round:
 * Shooting a monster miniaturises it (type 0x0F): it bounces at +-2 px/frame
   (ROM 0x1D69, velocity +-0x200) for 120 + 3*240 = 840 frames.  PLAYER CONTACT
   with a shrunk monster = collect (+200, ROM 0x1E84).  Letting the timer run out
-  turns it into an EYEBALL BUG (type 0x10) which flies away for ~104 frames and
-  despawns; the despawn grants the scheduler one extra tick (ROM 0x2EBB).
+  turns it into an EYEBALL BUG (type 0x10) which flies away through a 5-state
+  chain (0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18, handlers 0x2CF2/0x2DC1/0x2EFA/
+  0x2E30/0x2E82, measured shoot3 k10 f2159-2262 = 104 frames) ending in a
+  despawn at the TIME bar (ROM 0x2EBB grants the scheduler one extra tick).
+  In its final state (0x18) the eyeball SITS ON the TIME bar and BITES it:
+  handler 0x2E82 calls the shared bar routine 0x149B every 10 frames (+0x1D
+  reload 0x0A), removing one bar pixel per bite - the manual's "takes bites
+  out of the timer" is REAL (measured: two live eyeballs took the bar from
+  X=140 to X=136 over f2242-2253, while the normal 1 px/128 f drain
+  contributed nothing in that window).  Eyeball CONTACT IS HARMLESS: the
+  eyeball handlers never call the player-contact test 0x066B (only the
+  species handlers do), and measured shoot3 has direct eyeball/player sprite
+  overlaps at f2196-2231 with C016 staying 0x82 (playing).  The other cost
+  is the lost per-collect timer refill (0x1E84 resets C030=0x32, 0x1EC4 does
+  not).
 * The round is clear (ROM 0x071D) when every die has pips==0 (all hatched) AND
   every die-done flag is set (all monsters removed - collected or eyeballed).
 
@@ -39,6 +52,21 @@ Coordinate notes verified against the emulator dumps (sess1 f00680-f00900):
 import game.constants as C
 from game import atlas
 from game.enemy import Enemy
+
+# ---- eyeball spawn mapping (ROM 0x2D20 / 0x2D3D) ---------------------------
+# 0x2D3D does NOT read the object's world position: it loads the object's own
+# SAT bytes out of the sprite shadow at 0xC600 (`ld h,0c6h / ld c,(hl)` for X,
+# `res 7,l / srl l / ld b,(hl)` for Y), writes them back into +9/+0xB
+# (0x2D43/0x2D4B) and derives dx/dy from those bytes.  The sprite writer that
+# fills the shadow stores plain bytes (ROM sub_053dh/sub_049dh):
+#     SAT X = (C022 + objX) & 0xFF      SAT Y = C025 + objY   (+0x20 bias)
+# so the screen position is a BYTE pair, not a 224-row name-table pair:
+#     screenX = (wx - cam) & 0xFF       screenY = (wy - vscroll) & 0xFF
+# with the engine camera cam = -C022 (scenes/play.py) and vscroll = C023.
+SAT_WRAP = 0x100            # SAT X/Y are bytes: they wrap at 256, not at 224
+SAT_Y_BIAS = 0x20           # sub_049dh adds 0x20 to a SAT Y >= 0xC0 so rows
+                            # 192..223 stay visible on the 224-line screen:
+                            # a SAT Y byte >= 0xE0 therefore means "row +0x20"
 
 
 class Die:
@@ -91,19 +119,39 @@ class DiceMonster(Enemy):
     """A monster hatched from a die.  Reuses the shared Enemy patrol code for
     the walking species and adds the ROM lifecycle around it:
 
-      EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
-                            the 8x8 blob sprite (SAT pattern 20, measured
-                            sess1 f00680), then promotes to its species.
+EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
+                             the 8x8 blob sprite (SAT pattern 20, measured
+                             sess1 f00680), then promotes to its species.
       ALIVE    (types 1-7)  shared Enemy patrol (game/enemy.py); contact kills.
       SHRUNK   (type 0x0F)  8x8, bounces at +-2 px/frame away from the shooter
-                            (ROM 0x1D69 +-0x200), lifetime 120+3*240 = 840 f
-                            (ROM 0x1DC6); player contact collects it.
-      EYEBALL  (type 0x10)  8x8 (BG tile 0x16D, from VRAM 0x2DBF/0x2DBC), flies
-                            away in a zig-zag for ~104 f then despawns; contact
-                            kills; bullets pass through.
+                             (ROM 0x1D69 +-0x200), lifetime 120+3*240 = 840 f
+                             (ROM 0x1DC6); player contact collects it.
+      EYEBALL  (type 0x10)  8x8 sprite pattern 0x0C (circular eyeball with
+                             pupil, SAT slot 51 at shoot3 f2159).  Flies away
+                             through a 5-state chain 0x10->0x16->0x1B->0x17->
+                             0x18 (measured shoot3 k10 f2159-2262, 104 f;
+                             k9 f2165-2261; per-spawn phase at +0x16 sets
+                             the 0x10 duration: 46/39/61/50 f) ending in a
+                             despawn at the TIME bar Y=176 (ROM 0x2EBB).
+                             In state 0x18 the ROM handler 0x2E82 calls the
+                             shared bar routine 0x149B every 10 frames
+                             (its +0x1D reload), so the eyeball DOES bite the
+                             visible TIME bar: 1 px per 10 f per eyeball
+                             (measured: 2 eyeballs -> bar X 140->136 over
+                             f2242-2253; normal drain is 1 px/128 f).
+                             Contact does NOT kill - the eyeball handlers
+                             (0x2CF2/0x2DC1/0x2EFA/0x2E30/0x2E82) never call
+                             the player-contact test 0x066B; measured SAT
+                             overlap f2196-2231 leaves C016 at 0x82 (alive).
+                             Bullets pass through.  The lost per-collect
+                             timer refill (0x1E84 vs 0x1EC4) is the other
+                             cost.
     """
 
     EMERGING, EYEBALL = 4, 5        # ids beyond Enemy.ALIVE/SHRUNK/COLLECTED/DYING
+
+    # Eyeball state-chain types (ROM object +0x00, measured shoot3 k10)
+    EB_S10, EB_S16, EB_S1B, EB_S17, EB_S18 = 0x10, 0x16, 0x1B, 0x17, 0x18
 
     def __init__(self, die, manager, variant=0):
         super().__init__(die.species, die.col, die.row, variant)
@@ -121,7 +169,16 @@ class DiceMonster(Enemy):
         self.shrink_phase = 0            # ROM +0x16 (init 4)
         self.shot_dir = 1
         self.eyeball_frames = 0
-        self.evx = C.EYEBALL_SPEED
+        self.eyeball_state = self.EB_S10  # current state in the chain
+        self.eyeball_frame_in_state = 0   # frames within the current state
+        self.eyeball_phase = C.EYEBALL_S10_FRAMES  # ROM +0x16 at spawn (46 k10)
+        self._eb_vx = C.EYEBALL_S10_VX     # per-spawn vx (8.8; k10 0x0200)
+        self._eb_vy = C.EYEBALL_S10_VY     # per-spawn vy (8.8; k10 0x0148)
+        self._eb_vx_acc = 0               # 8.8 fixed-point vx accumulator
+        self._eb_vy_acc = 0               # 8.8 fixed-point vy accumulator
+        self.eb_bite_phase = 0            # ROM +0x16 in state 0x18 (bites left)
+        self.eb_bite_timer = 0            # ROM +0x1D in state 0x18 (0x0A reload)
+        self.eb_s18_init = False          # first 0x18 frame = init only
         self.has_block = False           # the 3x3 block is BG, not this sprite
         # ENEMYPHYS: shrink physics state lives in the shared Enemy fields
         # (_shrink_vx / _shrink_vy_acc / _shrink_on_ground; ROM +0x12/0x13 vx,
@@ -193,15 +250,141 @@ class DiceMonster(Enemy):
             self.shrink_timer = C.SHRINK_LIFE_PHASE_FRAMES   # 0xF0
 
     def _update_eyeball(self):
-        # ROM 0x2CF2 fly-away chain (0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18 ->
-        # despawn, measured 2159->2262 = ~104 frames): a zig-zag at +-2 px/f.
+        # ROM fly-away chain: 0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18 -> despawn.
+        # Measured frame-exact in shoot3 (k10 f2159-2262 = 104 f, k9
+        # f2165-2261, k4 f2186-2304, k8 f2389-2541):
+        #
+        #   0x10  phase f  (object +0x16 set at spawn = max(|dx|,|dy|)/2 where
+        #                   dx,dy = 0x80 - screen pos; 46 k10, 39 k9, 61 k4,
+        #                   50 k8) velocity vx/vy also per-spawn: 2 px/f on
+        #                   the dominant axis, proportional on the other
+        #                   (k10 vx=0x0200 vy=0x0148: X+2, Y +1/+1/+2)
+        #   0x16   1 f  no movement (transition frame)
+        #   0x1B   1 f  one step with the 0x10 velocity
+        #   0x17  24 f  vx=0x00D3 vy=0x0200  X mostly +1, Y+2 (steeper)
+        #   0x18  up to 30 f  reaches Y=176 (TIME bar), then BITES the bar
+        #                every 10 frames and despawns (ROM 0x2EBB)
+        #
+        # The ROM moves each axis by the integer part of an 8.8 accumulator
+        # (velocity in the object record, +0x12/0x13 vx, +0x14/0x15 vy).  The
+        # engine reproduces the trajectory with the same 8.8 accumulation: the
+        # fractional part carries, which yields the measured +1/+1/+2 Y cadence
+        # in 0x10 and the +1/+0 X cadence in 0x17 without hard-coding a zig-zag.
         self.eyeball_frames += 1
-        self.wx = (self.wx + self.evx) % C.MAP_W_PX
-        self.wy = (self.wy - C.EYEBALL_SPEED // 2) % C.VSCROLL_WRAP
-        if self.eyeball_frames % 24 == 0:                # phase flips
-            self.evx = -self.evx
-        if self.eyeball_frames >= C.EYEBALL_LIFE_FRAMES:
-            self.manager.despawn_eyeball(self)           # ROM 0x2EBB
+        self.eyeball_frame_in_state += 1
+        st = self.eyeball_state
+
+        if st == self.EB_S16:
+            # transition frame: no movement, promote to 0x1B on the next frame
+            if self.eyeball_frame_in_state >= C.EYEBALL_S16_FRAMES:
+                self.eyeball_state = self.EB_S1B
+                self.eyeball_frame_in_state = 0
+            return
+
+        if st == self.EB_S1B:
+            # one movement step with the 0x10 velocity, then promote to 0x17
+            self._eb_step(self._eb_vx, self._eb_vy)
+            if self.eyeball_frame_in_state >= C.EYEBALL_S1B_FRAMES:
+                self.eyeball_state = self.EB_S17
+                self.eyeball_frame_in_state = 0
+            return
+
+        if st == self.EB_S17:
+            # ROM 0x2E30: the phase counts down and the object moves while
+            # phase>0; on the frame the phase hits 0 the type flips to 0x18
+            # with NO movement (measured f2230->f2231: X,Y unchanged).
+            if self.eyeball_frame_in_state >= C.EYEBALL_S17_FRAMES:
+                self.eyeball_state = self.EB_S18
+                self.eyeball_frame_in_state = 0
+                self._eb_vx_acc = 0
+                self._eb_vy_acc = 0
+                self.eb_s18_init = True      # first 0x18 frame = init only
+                return
+            self._eb_step(C.EYEBALL_S17_VX, C.EYEBALL_S17_VY)
+            return
+
+        if st == self.EB_S18:
+            if self.eb_s18_init:
+                # ROM 0x2ECB (first type-0x18 frame, `bit 0,(ix+1); jp z`):
+                # snap onto the bar sprite - Y = 0xB0 (176), X = bar_byte + 8
+                # (measured f2231->f2232: Y 173->176, X 148 = 0x8C+8) - and
+                # seed the bite phase/timer.  No countdown on this frame.
+                self.eb_s18_init = False
+                self.wy = C.EYEBALL_BAR_Y
+                self._init_eyeball_bite()
+                return
+            # ROM 0x2E82: +0x1D counts down from 0x0A; when it hits 0 the
+            # handler decrements the bite phase +0x16 and, if that is still
+            # non-zero, reloads +0x1D = 0x0A and calls 0x149B - the SHARED
+            # TIME-bar routine - which drops the visible bar by one pixel.
+            # When +0x16 reaches 0 the eyeball despawns (0x2EBB: C047--,
+            # C041++).  The object's X is pinned to the bar sprite and only
+            # drifts 1 px left per bite (measured k10 X 148->147->146 at
+            # f2242/f2252); Y stays clamped at the bar's Y=176.
+            # Measured: two live eyeballs drop the bar 140->136 over
+            # f2242-2253 while the normal drain (1 px / 128 f) contributes
+            # nothing in that window.
+            self._eb_descend(C.EYEBALL_S18_VY, C.EYEBALL_BAR_Y)
+            self.eb_bite_timer -= 1
+            if self.eb_bite_timer <= 0:
+                self.eb_bite_phase -= 1
+                if self.eb_bite_phase <= 0:
+                    self.manager.despawn_eyeball(self)       # ROM 0x2EBB
+                    return
+                self.eb_bite_timer = C.EYEBALL_S18_BITE_FRAMES   # 0x0A
+                self.wx = (self.wx - 1) % C.MAP_W_PX   # measured X drift
+                self.manager.bite_timer()              # ROM 0x149B
+            return
+
+        # st == EB_S10: initial fly-away, duration = the spawn phase
+        self._eb_step(self._eb_vx, self._eb_vy)
+        if self.eyeball_frame_in_state >= self.eyeball_phase:
+            self.eyeball_state = self.EB_S16
+            self.eyeball_frame_in_state = 0
+
+    def _init_eyeball_bite(self):
+        """ROM 0x2ECB (type 0x18 init): phase +0x16 = (min(C048,8)+1)/2+1,
+        +0x1D = 0x0A.  With 3 live eyeballs (C048=3) the phase is 3 -> two
+        bites then a despawn on the third tick (measured k10 f2242/2252/2262)."""
+        total = self.manager.eyeballs_total if self.manager else 0
+        phase = (min(total, 8) + 1) // 2 + 1
+        self.eb_bite_phase = phase
+        self.eb_bite_timer = C.EYEBALL_S18_BITE_FRAMES      # 0x0A
+
+    def _eb_descend(self, vy_8_8, clamp_y):
+        """Descend toward the TIME bar (ROM type-0x18 handler 0x2E82).  Only
+        the Y axis moves; X is pinned to the bar and drifts per bite."""
+        self._eb_vy_acc = (self._eb_vy_acc + vy_8_8) & 0xFFFF
+        dy = self._eb_vy_acc >> 8
+        self._eb_vy_acc &= 0xFF
+        ny = self.wy + dy
+        if ny >= clamp_y:
+            ny = clamp_y
+        self.wy = ny % SAT_WRAP
+
+    def _eb_step(self, vx_8_8, vy_8_8, clamp_y=None):
+        """Advance the eyeball by one frame of 8.8 velocity.
+
+        The ROM adds the velocity to the object's position accumulator each
+        frame and moves by the integer (high byte) part; the low byte carries.
+        This reproduces the measured X/Y cadence (e.g. vy=0x0148 -> +1,+1,+2).
+        ``clamp_y`` pins the descent at the TIME bar (state 0x18).
+
+        Both axes are SAT bytes, so both wrap at 256 (SAT_WRAP), not at the
+        224-row name-table height: a negative 8.8 velocity carries as a byte
+        (vy = 0xFE00 gives dy = 0xFE, i.e. -2 through the wrap) and k8's
+        screen Y runs 229 -> 195 -> 193 ... inside one 256-byte field."""
+        self._eb_vx_acc = (self._eb_vx_acc + vx_8_8) & 0xFFFF
+        self._eb_vy_acc = (self._eb_vy_acc + vy_8_8) & 0xFFFF
+        dx = self._eb_vx_acc >> 8
+        dy = self._eb_vy_acc >> 8
+        self._eb_vx_acc &= 0xFF
+        self._eb_vy_acc &= 0xFF
+        self.wx = (self.wx + dx) % C.MAP_W_PX
+        ny = self.wy + dy
+        if clamp_y is not None and ny >= clamp_y:
+            ny = clamp_y
+        self.wy = ny % SAT_WRAP
 
     # --------------------------------------------------------------- queries
     def can_collect(self):
@@ -209,8 +392,31 @@ class DiceMonster(Enemy):
         return self.state == Enemy.SHRUNK
 
     def is_lethal(self):
-        """Contact with a full-sized monster or an eyeball bug kills (0x066B)."""
-        return self.active and self.state in (Enemy.ALIVE, self.EYEBALL)
+        """Only a FULL-SIZED monster kills on contact.
+
+        ROM 0x066B is reached from the species handlers (0x2020/0x2198/0x2285/
+        0x2367/0x2424/0x25A2/0x2847/0x28BE and the bonus 0x3F01) only - the
+        eyeball chain handlers (0x2CF2 / 0x2DC1 / 0x2EFA / 0x2E30 / 0x2E82)
+        never call it, so an eyeball bug is HARMLESS.  Measured: shoot3 has
+        direct eyeball/player SAT overlaps at f2196-2231 (dx 0..10, dy 1..22)
+        and C016 stays 0x82 (playing) throughout - the player never dies."""
+        return self.active and self.state == Enemy.ALIVE
+
+    # -------------------------------------------------------------- geometry
+    def screen_pos(self, cam, vscroll=C.VSCROLL_Y):
+        """Screen position for drawing / contact.
+
+        The eyeball bug lives in SCREEN space: ROM 0x2D43/0x2D4B overwrite the
+        object's +9/+0xB with the SAT bytes and the fly-away handlers add the
+        8.8 velocity to those bytes (the sprite writer at sub_053dh then adds
+        C022 back).  So during the EYEBALL state wx/wy already ARE the screen
+        bytes - subtracting cam/vscroll here would double-convert.
+
+        The % 224 on Y is not a conversion: it is sub_049dh's +0x20 bias for
+        rows 192..223 (a stored row >= 224 is drawn at row-0x20)."""
+        if self.state == self.EYEBALL:
+            return (int(self.wx) % C.MAP_W_PX, int(self.wy) % C.VSCROLL_WRAP)
+        return super().screen_pos(cam, vscroll)
 
     # ------------------------------------------------------------------ draw
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
@@ -222,9 +428,11 @@ class DiceMonster(Enemy):
                       (x - 1, y + 1))    # SAT = (X-1, Y) + the SMS +1 rule
             return
         if self.state == self.EYEBALL:
-            # eyeball bug: 8x8, patterns 0x2DBF/0x2DBC -> BG tile 0x16D
-            surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | C.EYEBALL_TILE,
-                                    spr_pal), (x, y + 1))
+            # eyeball bug: 8x8 sprite pattern 0x0C (circular eyeball with
+            # pupil, verified against SAT slot 51 at shoot3 f2159).
+            # The old code drew BG tile 0x6D which rendered as a red square.
+            surf.blit(atlas.sprite_pattern(C.EYEBALL_SPRITE_PATTERN,
+                                          spr_pal), (x, y + 1))
             return
         if self.state == Enemy.SHRUNK:
             img = atlas.sprite_pattern(C.DIE_BLOB_PATTERN, spr_pal)
@@ -266,6 +474,13 @@ class DiceManager:
         # ---- eyeball counters (ROM 0xC047 live / 0xC048 total)
         self.eyeballs_alive = 0
         self.eyeballs_total = 0
+        # ---- TIME-bar bite integration (ROM 0x149B, called from 0x2E82)
+        self.hud = None                # set by PlayScene; None = no bar to bite
+        self.timer_bites = 0
+        # screen mapping for the eyeball spawn velocity (ROM 0x2D20 reads the
+        # object's SAT position); PlayScene updates these each frame.
+        self.cam = 0
+        self.vscroll = C.VSCROLL_Y
         self._build(level)
 
     # ---------------------------------------------------------------- setup
@@ -395,17 +610,85 @@ class DiceManager:
     def to_eyeball(self, monster):
         """Shrunk expiry (ROM 0x1EC4): type 0x10 eyeball bug.  NO timer refill
         on this path; the die's collected count still increments (0x1EE0) so
-        the round can clear without collecting everything."""
+        the round can clear without collecting everything.
+
+        ROM 0x2D20 (the type-0x10 first frame) re-anchors the eyeball to the
+        sprite-table slot and derives the fly-away velocity and the phase from
+        the SCREEN position relative to the screen centre (0x80,0x80):
+          dx = 0x80 - screenX, dy = 0x80 - screenY
+          phase (+0x16) = max(|dx|,|dy|)/2
+          the dominant axis gets 2 px/f (0x0200), the other gets a velocity
+          proportional to its share, both pointing AWAY from the centre.
+        Measured: k10 phase 46 vx 0x0200 vy 0x0148; k9 phase 39 vy 0x0183;
+        k4 phase 61 vx 0x0086; k8 phase 50 vx 0xFFA9 vy 0xFE00.
+
+        ``monster.wx/wy`` are WORLD coordinates here (object +9/+0xB before the
+        switch), so the screen position has to be mapped first: 0x2D3D reads
+        the object's SAT bytes, which the sprite writer built from the frame's
+        camera/vscroll (see SAT_WRAP above).  PlayScene refreshes
+        ``self.cam``/``self.vscroll`` BEFORE the entity update for this."""
         monster.state = DiceMonster.EYEBALL
+        monster.eyeball_state = DiceMonster.EB_S10
         monster.eyeball_frames = 0
-        monster.evx = C.EYEBALL_SPEED
+        monster.eyeball_frame_in_state = 0
         self.eyeballs_alive += 1                     # ROM 0xC047
         self.eyeballs_total += 1                     # ROM 0xC048
+        # ROM 0x2D3D/0x2D42: SAT X = (C022 + objX) & 0xFF, SAT Y = the same
+        # byte add on C023.  The engine camera is cam = -C022 (the world blits
+        # at -cam), so the object's SCREEN bytes are
+        #     screenX = (wx - cam) & 0xFF   screenY = (wy - vscroll) & 0xFF
+        # Using the raw world position here (the pre-merge bug) only happened
+        # to work for a camera at 0 / vscroll 16.
+        sx = (int(monster.wx) - int(self.cam)) % SAT_WRAP
+        sy = (int(monster.wy) - int(self.vscroll)) % SAT_WRAP
+        dx = 0x80 - sx
+        dy = 0x80 - sy
+        adx, ady = abs(dx), abs(dy)
+        major = max(adx, ady)
+        minor = min(adx, ady)
+        # phase (+0x16) = major/2 (ROM 0x2D64/0x2D90 `srl d` / `srl e`)
+        monster.eyeball_phase = major // 2
+        # the dominant axis gets exactly +-2 px/f (0x0200, sign away from the
+        # screen centre); the minor axis gets sub_03EEh(minor<<8, major/2),
+        # the ROM's 17-step restoring division = (minor<<8) // (major//2).
+        minor_vel = (minor << 8) // (major // 2) if major >= 2 else 0
+        if adx >= ady:
+            monster._eb_vx = C.EYEBALL_S10_VX * (1 if dx >= 0 else -1)
+            monster._eb_vy = minor_vel * (1 if dy >= 0 else -1)
+        else:
+            monster._eb_vy = C.EYEBALL_S10_VX * (1 if dy >= 0 else -1)
+            monster._eb_vx = minor_vel * (1 if dx >= 0 else -1)
+        # ROM 0x2D20 only rewrites the integer bytes +9/+0xB - the 8.8
+        # sub-pixel fractions at +8/+0xA survive the switch and keep carrying
+        # in the fly-away (measured k8: +8 = 0x40 at f2389, and the X step
+        # lands on f2393/f2396, not f2392/f2395).  Carry them over.
+        monster._eb_vx_acc = int(round(
+            (monster.wx - int(monster.wx)) * 256)) & 0xFF
+        monster._eb_vy_acc = int(round(
+            (monster.wy - int(monster.wy)) * 256)) & 0xFF
+        # ROM 0x2D43/0x2D4B store the SAT bytes back into +9/+0xB: from here on
+        # the object position IS the screen position (see screen_pos), so the
+        # fly-away runs in screen space and the sprite writer adds cam back.
+        # A SAT Y byte >= 0xE0 carries sub_049dh's +0x20 wrap bias; the object
+        # row it stands for is byte-0x20 (measured k8: SAT Y 229 at f2389 ->
+        # object Y 195 on the first moving frame f2390).
+        monster.wx = sx
+        monster.wy = sy - SAT_Y_BIAS if sy >= SAT_WRAP - SAT_Y_BIAS else sy
         die = monster.die
         die.collected += 1
         if die.collected >= die.required:
             die.done = True
         self.events.append((self.frame, 'eyeball die=%d' % die.index))
+
+    def bite_timer(self):
+        """ROM 0x149B (the shared TIME-bar routine, called from the eyeball's
+        type-0x18 handler 0x2E82 every 10 frames): drop the visible bar by one
+        pixel.  Measured: two live eyeballs take the bar from X=140 to X=136
+        over f2242-2253 while the normal 1 px/128 f drain contributes nothing
+        in that window."""
+        self.timer_bites += 1
+        if self.hud is not None:
+            self.hud.bite()
 
     def despawn_eyeball(self, monster):
         """Eyeball despawn (ROM 0x2EBB): C047--, and the scheduler budget

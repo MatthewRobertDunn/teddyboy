@@ -513,7 +513,7 @@ class BonusRoundScene(Scene):
         if self.eyeball is not None:
             ex = (self.eyeball[0] - self.cam) % C.MAP_W_PX
             ey = (self.eyeball[1] - self.player.vscroll) % C.VSCROLL_WRAP
-            surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | C.EYEBALL_TILE, spr),
+            surf.blit(atlas.sprite_pattern(C.EYEBALL_SPRITE_PATTERN, spr),
                       (ex, ey + 1))
         # player + bullets
         self.player.draw(surf, spr)
