@@ -52,7 +52,8 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
         audio.py         thin wrapper over audio/player.py (songs + sfx), mute
       assets/            the extracted asset pack copied from /workspace/assets
                          (bg_patterns*.json, sprite_patterns.json, glyphs.json,
-                         levels.json, rom_data.json, palettes.json, sprites/);
+                         levels.json, rom_data.json, palettes.json; every sprite
+                         block is composed at runtime, there are no PNG crops);
                          there is no assets.py - game/atlas.py loads the JSON
                          directly.  The pack was produced by the analysis agents
                          (no in-repo build script; tools/build_assets.py does not

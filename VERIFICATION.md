@@ -520,7 +520,7 @@ the hit lands on the wall tile directly. Dice/entity-block bytes
 * m13: `requirements.txt` pins `pygame-ce==2.5.8`; numpy commented out as
   optional (audio/psg.py only; without it audio silently no-ops).
 * m14: `game/atlas.py` logs once per key (warnings module) whenever a
-  file/pattern/glyph/PNG lookup falls back to a blank surface.
+  file/pattern/glyph lookup falls back to a blank surface.
 * nits: byte-identical `EnemyManager.__init__` branches collapsed,
   dead `EnemyManager.hit_test` and `Player.cols` deleted (no callers),
   `game/scoring.py` `_bcd_add` replaced by a correct ROM 0x34CF `bcd_add`,
@@ -541,3 +541,13 @@ the hit lands on the wall tile directly. Dice/entity-block bytes
   are named correctly — do not "fix" them; DESIGN.md no longer references
   the non-existent `assets/level_data.json`, `assets/animations.json`,
   `assets/assets.py` or `tools/build_assets.py`.
+* assets: the obsolete pre-rendered `assets/sprites/player_*.png` crops (two
+  of them visibly corrupt: `player_27_28_29_30_31_32.png`,
+  `player_33_34_35_36_37_38.png`) and the dead `atlas.extracted()` loader
+  (`_png_cache`, `SPRITES_DIR`) are gone.  Nothing has called `extracted()`
+  since 16d9380 (death/walk art moved to `atlas.sprite_pattern()` /
+  `atlas.death_pattern()`); `tools/package.py` no longer requires or ships
+  `assets/sprites/` (now a `DEAD_PREFIXES` exclusion), README/DESIGN no longer
+  list the folder, and `tools/test_assets.py` guards that every runtime-loaded
+  atlas file exists, no code references the removed directory/loader and the
+  packaged manifest stays free of it.

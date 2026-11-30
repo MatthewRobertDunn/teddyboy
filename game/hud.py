@@ -51,6 +51,24 @@ class Hud:
             self.bar_px = max(0, self.bar_px - px)
 
     @property
+    def bar_right(self):
+        """X of the visible TIME bar's right edge, in SCREEN pixels.
+
+        The ROM builds the bar in sub_145fh (0x145F): 7 (X, pattern) pairs at
+        0xC680+2k with X = 0x68, 0x70 ... 0x98 (104..152) and leaves 0xC044
+        pointing at the X byte of the rightmost VISIBLE cell.  0x149B bites the
+        bar by `dec (hl)` on that byte and steps the pointer back one cell when
+        the byte reaches a multiple of 8, so *(0xC044) = TIMER_X + bar_px - 8
+        and the visible bar covers TIMER_X .. TIMER_X+bar_px-1.  The type-0x18
+        eyeball init (0x2ECB: `ld hl,(0c044h); ld a,(hl); add a,8`) therefore
+        targets *(0xC044)+8 = TIMER_X + bar_px - the CURRENT right edge, which
+        is exactly what draw_time() paints (the partial cell shrinks from the
+        right).  Measured shoot3: (0xC044)=0x8A/140 at f2231 -> eyeball X 148;
+        0x88/136 at f2274 -> 144; 0x84/132 at f2511 -> 140.
+        """
+        return C.TIMER_X + self.bar_px
+
+    @property
     def time_fraction(self):
         return max(0.0, min(1.0,
                            self.bar_px / float(C.TIMER_CELLS * C.TILE)))

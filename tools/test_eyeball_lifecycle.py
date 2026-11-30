@@ -6,7 +6,8 @@ episode, object k9 (frames 2164-2261), extracted from the Gearsystem
 dumps in /workspace/dice/dyn/shoot3.  RAM base 0xC000; object k =
 0xC200 + 0x30*k; +0 type, +9 X, +0xB Y, +0x12/0x13 vx, +0x14/0x15 vy,
 +0x16 phase.  Timer: 0xC030 round unit, 0xC037 bar divider, 0xC041
-budget, 0xC047 live eyeballs, 0xC68C TIME bar sprite X.
+budget, 0xC047 live eyeballs, 0xC044 -> X byte of the currently visible
+rightmost TIME bar cell (0xC68C is the FULL-bar 7th cell and goes stale).
 
 Covers:
   (a) full 5-state chain 0x10->0x16->0x1B->0x17->0x18->despawn
@@ -20,6 +21,13 @@ Covers:
       position + that frame's cam/vscroll, at several vscroll values and with
       a wrapped camera - while the old world-coordinate formula fails.  A real
       PlayScene run proves cam/vscroll are refreshed before the entity update.
+  (g) the type-0x18 init (ROM 0x2ECB) snaps X to *(0xC044)+8, i.e. the LIVE
+      right edge TIMER_X+bar_px sampled on the ENTRY frame: k4 pulls the
+      arrival X 145 back to 144 (edge 136) and k8 141 back to 140 (edge 132),
+      so a stale/fixed/spawn-time endpoint is provably wrong.  Covered at many
+      bar widths, with the drain happening during the flight, with prior and
+      multiple eyeballs, in a real PlayScene and with wrapped cameras, plus the
+      Hud.bar_px <-> 0xC044 geometry (draw_time paints exactly that edge).
 
 Usage: SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
        python3 tools/test_eyeball_lifecycle.py
@@ -52,7 +60,12 @@ def fail(msg):
 
 
 # ---------------------------------------------------------------------------
-# ROM ground truth: (frame, type, X, Y, vx, vy, phase, C030, C037, C047, C041, HUDbarX)
+# ROM ground truth: (frame, type, X, Y, vx, vy, phase, C030, C037, C047, C041,
+#                    C68C)
+# The last column is the byte at 0xC68C, i.e. the FULL-bar 7th cell X (0x90).
+# It is NOT the live bar edge: 0xC044 is the pointer to the currently visible
+# rightmost cell and steps back one cell per eaten cell, leaving 0xC68C stale at
+# 0x90 (144).  The live edge, *(0xC044), is in ROM_BAR_EDGE below.
 # ---------------------------------------------------------------------------
 EYEBALL_ROM_K10 = [
     (2158, 0x10, 185, 213, 0x0000, 0xFF80, 0, 47, 55, 1, 0, 144),
@@ -267,8 +280,44 @@ EYEBALL_ROM_K9 = [
 # ---------------------------------------------------------------------------
 # Test helpers
 # ---------------------------------------------------------------------------
-def make_manager():
-    """A DiceManager on a synthetic level, with one die."""
+ROM_BAR_EDGE = [
+    # Every type-0x18 episode in shoot3, read out of the RAM dumps:
+    # (0xC044) is the pointer to the CURRENTLY VISIBLE rightmost bar cell, the
+    # entry frame is the first 0x18 frame (0x2ECB init), "arrival" is the X the
+    # fly-away left on the previous frame and "snap" is *(0xC044)+8.
+    #   k10 f2231/2232: pointer 0xC68A, edge 140, arrival 148 -> snap 148
+    #   k9  f2230/2231: pointer 0xC68A, edge 140, arrival 148 -> snap 148
+    #   k4  f2273/2274: pointer 0xC688, edge 136, arrival 145 -> snap 144 (!)
+    #   k8  f2510/2511: pointer 0xC688, edge 132, arrival 141 -> snap 140 (!)
+    # k4/k8 move X *backwards* onto the bar: the init really resamples the bar.
+    dict(label='k10', entry=2232, arrival=148, ptr=0xC68A, edge=140,
+         bar_px=44, snap=148),
+    dict(label='k9', entry=2231, arrival=148, ptr=0xC68A, edge=140,
+         bar_px=44, snap=148),
+    dict(label='k4', entry=2274, arrival=145, ptr=0xC688, edge=136,
+         bar_px=40, snap=144),
+    dict(label='k8', entry=2511, arrival=141, ptr=0xC688, edge=132,
+         bar_px=36, snap=140),
+]
+
+
+def make_hud(bar_px=None):
+    """A Hud on a stub player state; ``bar_px`` sets the visible bar width."""
+    from game.hud import Hud
+    state = type('S', (), {'score': 0, 'round': 1, 'lives': 3})()
+    hud = Hud(state)
+    if bar_px is not None:
+        hud.bar_px = bar_px
+    return hud
+
+
+def make_manager(bar_px=ROM_BAR_EDGE[0]['bar_px']):
+    """A DiceManager on a synthetic level, with one die and a live TIME bar.
+
+    The HUD is attached because the type-0x18 init (ROM 0x2ECB) reads the LIVE
+    bar edge; the default 44 px is the width the shoot3 bar has on the frame
+    the k10/k9 eyeballs enter 0x18 (*(0xC044) = 140 at f2231), which is what
+    the ROM trajectories below were recorded against."""
     pygame.init()
     pal = atlas.gameplay_palette(0)
     lv = Level(1)
@@ -279,6 +328,7 @@ def make_manager():
     from game.enemy import EnemyManager
     em = EnemyManager(lv)
     dm = DiceManager(lv, surf, pal[0], em)
+    dm.hud = make_hud(bar_px)
     return dm, em, lv
 
 
@@ -805,52 +855,57 @@ def test_spawn_bias_and_k8_flyaway():
         fail(f'k8 fly-away: {got}, ROM {rom}')
 
 
-def test_playscene_spawn_mapping():
-    """Real PlayScene: a shrunk monster whose timer runs out inside the scene
-    update must be mapped with THIS frame's camera/vscroll.  The manager is
-    pre-loaded with a stale pair (cam 0 / vscroll 16) to prove the update
-    order - PlayScene has to refresh them before the entity update."""
-    import scenes.play as play_mod
+class FakeInput:
+    """No buttons held / pressed."""
 
-    class FakeInput:
-        def down(self, name):
-            return False
+    def down(self, name):
+        return False
 
-        def pressed(self, name):
-            return False
+    def pressed(self, name):
+        return False
 
-    class FakeScorer:
-        def begin_round(self):
+
+class FakeScorer:
+    def begin_round(self):
+        pass
+
+    def add(self, amount):
+        return (0, False)
+
+
+class FakeState:
+    def __init__(self):
+        self.round = 1
+        self.lives = 3
+        self.score = 0
+        self.game_over = False
+        self.bonus = None
+        self.dice_bonus = False
+        self.scorer = FakeScorer()
+        self.next_scene = None
+        self.pending = {}
+
+    def add_score(self, n):
+        return (0, False)
+
+
+class FakeAudio:
+    def __getattr__(self, name):
+        def noop(*a, **k):
             pass
+        return noop
 
-        def add(self, amount):
-            return (0, False)
 
-    class FakeState:
-        def __init__(self):
-            self.round = 1
-            self.lives = 3
-            self.score = 0
-            self.game_over = False
-            self.bonus = None
-            self.dice_bonus = False
-            self.scorer = FakeScorer()
-            self.next_scene = None
-            self.pending = {}
+class FakeApp:
+    def __init__(self):
+        self.state = FakeState()
+        self.audio = FakeAudio()
 
-        def add_score(self, n):
-            return (0, False)
 
-    class FakeAudio:
-        def __getattr__(self, name):
-            def noop(*a, **k):
-                pass
-            return noop
-
-    class FakeApp:
-        def __init__(self):
-            self.state = FakeState()
-            self.audio = FakeAudio()
+def make_playscene(cam=0, vscroll=16, bar_px=None):
+    """A real PlayScene on round 1 with the player pinned (no input, no death,
+    vscroll held) so the entity/HUD frame can be stepped deterministically."""
+    import scenes.play as play_mod
 
     pygame.init()
     scene = play_mod.PlayScene(FakeApp())
@@ -859,11 +914,16 @@ def test_playscene_spawn_mapping():
     scene.player.update_vertical = lambda *a, **k: True   # hold vscroll
     scene.dice.round_clear = lambda: False
     scene.enemies.round_clear = lambda: False
-    scene.cam = 149                            # engine camera, C022 = 107
-    scene.player.vscroll = 144                 # C023
-    scene.dice.cam, scene.dice.vscroll = 0, 16  # stale pair from the last frame
+    scene.cam = cam % C.MAP_W_PX
+    scene.player.vscroll = vscroll % C.VSCROLL_WRAP
+    if bar_px is not None:
+        scene.hud.bar_px = bar_px
+    return scene
 
-    m = _place(scene.dice, scene.enemies, 185, 213)   # k10 world position
+
+def _timeout_eyeball(scene, world=(185, 213)):
+    """Place a shrunk monster that turns into an eyeball on the next update."""
+    m = _place(scene.dice, scene.enemies, world[0], world[1])
     m.shrink_timer = 1
     m.shrink_phase = 1                         # expires on the next update
     # keep the blob in place for the one frame (no bounce / slide), so the
@@ -871,7 +931,18 @@ def test_playscene_spawn_mapping():
     m._shrink_vx = 0.0
     m._shrink_vy_acc = 0
     m._shrink_ground_solid = lambda *a, **k: False
+    return m
 
+
+def test_playscene_spawn_mapping():
+    """Real PlayScene: a shrunk monster whose timer runs out inside the scene
+    update must be mapped with THIS frame's camera/vscroll.  The manager is
+    pre-loaded with a stale pair (cam 0 / vscroll 16) to prove the update
+    order - PlayScene has to refresh them before the entity update."""
+    scene = make_playscene(cam=149, vscroll=144)   # C022 = 107, C023 = 144
+    scene.dice.cam, scene.dice.vscroll = 0, 16  # stale pair from the last frame
+
+    m = _timeout_eyeball(scene)                # k10 world position
     seen = {}
     orig = scene.dice.to_eyeball
 
@@ -988,6 +1059,271 @@ def test_arrival_and_despawn():
 
 
 # ---------------------------------------------------------------------------
+# (g) ROM 0x2ECB: the type-0x18 init snaps X to the LIVE TIME-bar right edge
+# ---------------------------------------------------------------------------
+def _enter_s18(dm, lv, wx, wy=173):
+    """One update on the first type-0x18 frame (the 0x2ECB init)."""
+    m = make_eyeball(dm, wx, wy, phase=46, vx=0x0200, vy=0x0148, total=3)
+    m.eyeball_state = DiceMonster.EB_S18
+    m.eyeball_frame_in_state = 0
+    m.eb_s18_init = True
+    m.update(lv)
+    return m
+
+
+def test_s18_rom_snap_evidence():
+    """ROM 0x2ECB (`ld hl,(0c044h); ld a,(hl); add a,8; ld (ix+9),a`) resamples
+    the CURRENT bar edge on the first 0x18 frame.  In k4 and k8 the eyeball's
+    fly-away X is 1 px PAST the bar edge, so the ROM visibly pulls it back:
+    k4 f2273 X 145 -> f2274 X 144 with (0xC044)=136, k8 f2510 X 141 -> f2511
+    X 140 with (0xC044)=132.  A stale/fixed endpoint (the arrival X, the full
+    bar 160, or a spawn-time width) cannot reproduce those snaps."""
+    for case in ROM_BAR_EDGE:
+        dm, em, lv = make_manager(case['bar_px'])
+        m = _enter_s18(dm, lv, case['arrival'])
+        want = case['edge'] + 8
+        got = (int(m.wx), int(m.wy))
+        live = C.TIMER_X + dm.hud.bar_px     # *(0xC044)+8
+        if got == (want, C.EYEBALL_BAR_Y) and live == want == case['snap']:
+            ok(f"0x18-init {case['label']} f{case['entry']}: arrival "
+               f"X {case['arrival']} -> X {got[0]} = *(0xC044) 0x{case['edge']:02X}"
+               f"+8, Y {got[1]} (ROM match)")
+        else:
+            fail(f"0x18-init {case['label']}: got {got}, ROM (X {want}, "
+                 f"Y {C.EYEBALL_BAR_Y}); live bar_right {live}")
+        # the pre-fix value (whatever the fly-away left) has to be different
+        # for the two cases that prove the resample
+        if case['arrival'] != case['snap'] and got[0] != case['arrival']:
+            ok(f"0x18-init {case['label']}: the old arrival X {case['arrival']} "
+               f"(stale endpoint) is rejected - it is {case['arrival'] - want} "
+               f"px off the live edge")
+        elif case['arrival'] == case['snap']:
+            ok(f"0x18-init {case['label']}: arrival X already equals the live "
+               f"edge {want} (this episode cannot distinguish the two)")
+        else:
+            fail(f"0x18-init {case['label']}: stale arrival X {case['arrival']} "
+                 f"survived (expected {want})")
+
+
+def test_s18_live_edge_widths():
+    """Any current bar width: full, partly drained, heavily drained, 1 px.
+    The eyeball must land on TIMER_X + bar_px, never on the full-bar end 160
+    and never on the fly-away arrival X."""
+    arrival = 145
+    # 9 px is the ROM's floor: 0x149B ends the round (`ld a,l; cp 082h`) when
+    # the last-but-one cell is eaten, i.e. the pointer never leaves 0xC682 and
+    # the visible width never drops below 9 px.
+    for bar_px in (56, 44, 40, 36, 20, 9):
+        dm, em, lv = make_manager(bar_px)
+        m = _enter_s18(dm, lv, arrival)
+        want = C.TIMER_X + bar_px
+        if int(m.wx) == want:
+            ok(f'0x18-init bar {bar_px:2d} px: X {int(m.wx)} == TIMER_X+{bar_px}'
+               f' (the visible right edge; draw_time paints 104..{want - 1})')
+        else:
+            fail(f'0x18-init bar {bar_px:2d} px: X {int(m.wx)}, expected {want}')
+        full = C.TIMER_X + C.TIMER_CELLS * C.TILE
+        if want != full and int(m.wx) != full:
+            ok(f'0x18-init bar {bar_px:2d} px: the full-bar endpoint {full} is '
+               f'rejected')
+        if want != arrival and int(m.wx) != arrival:
+            ok(f'0x18-init bar {bar_px:2d} px: the stale arrival X {arrival} is '
+               f'rejected')
+
+
+def test_s18_samples_entry_frame_not_spawn():
+    """The bar is sampled when state 0x18 is ENTERED, not when the eyeball
+    spawned: a bar that shrinks during the ~104-frame flight (the normal
+    1 px/128 f drain, earlier eyeball bites, a shorter round) must be used at
+    its entry-frame width."""
+    dm, em, lv = make_manager(56)          # full bar at the spawn
+    m = make_eyeball(dm, 36, 69, phase=46, vx=0x0200, vy=0x0148, total=3)
+    for _ in range(C.EYEBALL_LIFE_FRAMES):
+        m.update(lv)
+        if m.eyeball_state == DiceMonster.EB_S18:
+            break
+    if not (m.eyeball_state == DiceMonster.EB_S18 and m.eb_s18_init):
+        fail('0x18 sampling: eyeball never reached the 0x18 init frame')
+        return
+    dm.hud.bar_px = 20                     # drained during the flight
+    m.update(lv)                           # the 0x2ECB init frame
+    if int(m.wx) == C.TIMER_X + 20:
+        ok(f'0x18 sampling: bar drained 56 -> 20 px during the flight; the '
+           f'entry frame snapped X to {int(m.wx)} = TIMER_X+20 (not the '
+           f'spawn-time {C.TIMER_X + 56})')
+    else:
+        fail(f'0x18 sampling: X {int(m.wx)}, expected {C.TIMER_X + 20} '
+             f'(spawn-time width would give {C.TIMER_X + 56})')
+
+
+def test_s18_bites_follow_the_edge():
+    """Each bite (0x2E82 -> 0x149B) removes one bar pixel AND moves the eyeball
+    1 px left (the 0xFF00 one-shot velocity), so the target tracks the edge:
+    measured k4 X 144->143->142 with the bar 136->135->134 (f2284/f2294) and
+    k8 X 140->139->138 with 132->131->130 (f2521/f2531)."""
+    dm, em, lv = make_manager(44)          # ROM k4/k10 entry width
+    m = _enter_s18(dm, lv, 148)
+    edge = lambda: C.TIMER_X + dm.hud.bar_px
+    seq = [(int(m.wx), edge())]
+    for _ in range(C.EYEBALL_S18_BITE_FRAMES * 2):
+        m.update(lv)
+        if m.state == Enemy.COLLECTED:
+            break
+        seq.append((int(m.wx), edge()))
+    if seq[0] == (148, 148):
+        ok(f'0x18 bites: entry X {seq[0][0]} == live edge {seq[0][1]}')
+    else:
+        fail(f'0x18 bites: entry {seq[0]}, expected (148, 148)')
+    biters = [s for i, s in enumerate(seq) if i and s != seq[i - 1]]
+    if biters == [(147, 147), (146, 146)]:
+        ok(f'0x18 bites: after each bite X == the new edge: {biters} '
+           f'(ROM k10 148->147->146, bar 140->138)')
+    else:
+        fail(f'0x18 bites: X/edge pairs {biters}, expected [(147,147),(146,146)]')
+
+
+def test_s18_multiple_eyeballs():
+    """Two eyeballs: the second one enters 0x18 AFTER the first has bitten, so
+    it must snap to the reduced edge (ROM 0x2ECB reads the pointer at ITS OWN
+    entry frame)."""
+    dm, em, lv = make_manager(44)
+    a = _enter_s18(dm, lv, 148)
+    for _ in range(C.EYEBALL_S18_BITE_FRAMES * 2):
+        a.update(lv)
+    bar_after_a = dm.hud.bar_px
+    b = _enter_s18(dm, lv, 148)            # same arrival X as the first
+    if bar_after_a == 42 and int(a.wx) == 146:
+        ok(f'0x18 multi: first eyeball bit the bar 44 -> {bar_after_a} px, '
+           f'X {int(a.wx)}')
+    else:
+        fail(f'0x18 multi: first eyeball left bar {bar_after_a}, X {int(a.wx)} '
+             f'(expected 42 / 146)')
+    if int(b.wx) == C.TIMER_X + bar_after_a:
+        ok(f'0x18 multi: second eyeball snapped to the CURRENT edge '
+           f'{int(b.wx)} = TIMER_X+{bar_after_a}, not the entry-of-first edge '
+           f'{C.TIMER_X + 44}')
+    else:
+        fail(f'0x18 multi: second eyeball X {int(b.wx)}, expected '
+             f'{C.TIMER_X + bar_after_a}')
+
+
+def test_s18_no_hud_full_bar():
+    """Without a HUD the bar stands at its 0x145F init width (7 full cells),
+    i.e. the edge is TIMER_X+56 - still not the fly-away arrival X."""
+    dm, em, lv = make_manager()
+    dm.hud = None
+    m = _enter_s18(dm, lv, 145)
+    full = C.TIMER_X + C.TIMER_CELLS * C.TILE
+    if int(m.wx) == full:
+        ok(f'0x18-init without HUD: X {int(m.wx)} = full-bar edge {full}')
+    else:
+        fail(f'0x18-init without HUD: X {int(m.wx)}, expected {full}')
+
+
+def test_hud_bar_geometry():
+    """Hud.bar_px <-> ROM 0xC044: the visible bar spans TIMER_X ..
+    TIMER_X+bar_px-1 (7 cells of 8 px), *(0xC044) is the rightmost visible
+    cell's X = TIMER_X+bar_px-8, and draw_time() really paints that run."""
+    class Rec:
+        def __init__(self):
+            self.calls = []
+
+        def blit(self, img, pos):
+            self.calls.append((pos[0], pos[1], img.get_width()))
+
+    spr_pal = atlas.gameplay_palette(0)[1]
+    # *(0xC044) = TIMER_X+bar_px-8 holds while a cell-aligned pointer is left
+    # (bar_px >= 9); below that the ROM's 0x149B takes the round-over path.
+    for bar_px in (56, 44, 40, 36, 20, 9):
+        hud = make_hud(bar_px)
+        rec = Rec()
+        hud.draw_time(rec, spr_pal)
+        left = min(c[0] for c in rec.calls)
+        right = max(c[0] + c[2] for c in rec.calls)
+        ys = {c[1] for c in rec.calls}
+        edge_byte = hud.bar_right - 8          # *(0xC044)
+        good = (hud.bar_right == C.TIMER_X + bar_px
+                and left == C.TIMER_X and right == hud.bar_right
+                and ys == {C.TIMER_Y + 1}      # SMS Y+1 rule
+                and edge_byte == C.TIMER_X + bar_px - 8
+                and sum(c[2] for c in rec.calls) == bar_px)
+        if good:
+            ok(f'HUD bar {bar_px:2d} px: drawn {left}..{right - 1} at Y '
+               f'{C.TIMER_Y + 1}, *(0xC044) = {edge_byte} -> eyeball target '
+               f'{hud.bar_right}')
+        else:
+            fail(f'HUD bar {bar_px} px: drawn {left}..{right - 1} at {ys}, '
+                 f'bar_right {hud.bar_right}, edge byte {edge_byte}')
+
+
+def test_playscene_live_bar_target():
+    """Real PlayScene, several bar widths and cameras (including a wrapped
+    camera): the eyeball must land on the CURRENT screen-space bar edge, and
+    the bar width at the spawn must not matter."""
+    cases = [
+        # (bar_px at spawn, cam, vscroll)
+        (56, 0, 16),        # full bar, no scroll
+        (44, 149, 144),     # ROM k10 frame's camera/vscroll
+        (20, 200, 48),      # heavily drained, wrapped camera
+        (8, 0, 16),         # nearly empty
+        (44, 255, 200),     # wrapped camera, high vscroll
+    ]
+    for bar_px, cam, vscroll in cases:
+        scene = make_playscene(cam=cam, vscroll=vscroll, bar_px=bar_px)
+        m = _timeout_eyeball(scene)
+        arrival = None
+        target = None
+        for _ in range(200):
+            scene.update(FakeInput())
+            if m.state != DiceMonster.EYEBALL:
+                continue
+            if m.eyeball_state == DiceMonster.EB_S17:
+                arrival = int(m.wx)
+            elif m.eyeball_state == DiceMonster.EB_S18 and not m.eb_s18_init:
+                target = int(m.wx)
+                break
+        want = C.TIMER_X + scene.hud.bar_px
+        sx, sy = m.screen_pos(scene.cam, scene.player.vscroll)
+        label = f'PlayScene bar {bar_px}px cam {cam} vscroll {vscroll}'
+        if target == want:
+            ok(f'{label}: 0x18-init X {target} == the live edge TIMER_X+'
+               f'{scene.hud.bar_px} (arrival was {arrival})')
+        else:
+            fail(f'{label}: 0x18-init X {target}, expected the live edge {want} '
+                 f'(arrival {arrival})')
+        if (sx, sy) == (want, C.EYEBALL_BAR_Y):
+            ok(f'{label}: screen_pos {(sx, sy)} is the bar edge (cam/vscroll '
+               f'not subtracted again)')
+        else:
+            fail(f'{label}: screen_pos {(sx, sy)}, expected {(want, C.EYEBALL_BAR_Y)}')
+        if arrival is not None and arrival != want:
+            ok(f'{label}: the stale fly-away arrival X {arrival} would be '
+               f'{arrival - want:+d} px off the visible edge')
+
+
+def test_playscene_drain_during_flight():
+    """Real PlayScene: the bar loses pixels WHILE the eyeball is in the air
+    (a longer round plus an earlier eyeball's bites).  The snap must use the
+    entry-frame width, not the width the round started with."""
+    scene = make_playscene(cam=149, vscroll=144, bar_px=56)
+    m = _timeout_eyeball(scene)
+    for f in range(200):
+        scene.update(FakeInput())
+        if f == 40:
+            scene.hud.bar_px = 30          # normal drain + an earlier bug
+        if m.state == DiceMonster.EYEBALL and \
+                m.eyeball_state == DiceMonster.EB_S18 and not m.eb_s18_init:
+            break
+    want = C.TIMER_X + 30
+    if int(m.wx) == want:
+        ok(f'PlayScene drain: bar 56 -> 30 px during the flight; the eyeball '
+           f'snapped to {int(m.wx)} = the current edge (spawn-time 160 would '
+           f'be wrong)')
+    else:
+        fail(f'PlayScene drain: X {int(m.wx)}, expected {want}')
+
+
+# ---------------------------------------------------------------------------
 def main():
     # k10: phase=46, vx=0x0200, vy=0x0148 (measured f2159)
     test_state_chain_transitions(EYEBALL_ROM_K10, 'k10', 46, 0x0200, 0x0148)
@@ -1005,6 +1341,16 @@ def main():
     test_playscene_contact()
     test_playscene_spawn_mapping()
     test_arrival_and_despawn()
+    # (g) 0x2ECB live TIME-bar edge targeting
+    test_s18_rom_snap_evidence()
+    test_s18_live_edge_widths()
+    test_s18_samples_entry_frame_not_spawn()
+    test_s18_bites_follow_the_edge()
+    test_s18_multiple_eyeballs()
+    test_s18_no_hud_full_bar()
+    test_hud_bar_geometry()
+    test_playscene_live_bar_target()
+    test_playscene_drain_during_flight()
     if fails:
         print(f'\n{len(fails)} FAILURES:')
         for f in fails:
