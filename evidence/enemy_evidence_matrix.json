@@ -13,8 +13,11 @@
    "round 1 contains species 5 only; enemy_jump1 is species 5, not species 1",
    "only species 5 uses the state-5 handler l2020h; species 1-4/6/7 have their own handlers",
    "/tmp/enemy_trace3 does have active objects (slots 4-10, state 0x11->5, species 5, from f466)",
-   "entity types 7-15 never occur; levels.json entities[] is over-parsed past the count byte"
-  ]
+   "entity types 7-15 never occur; levels.json entities[] is over-parsed past the count byte",
+   "the old enemy contact sheet was not ROM art: CRAM was parsed as 16-bit words with 5-bit channels and the background half was applied to sprite patterns; trace pattern IDs were used as atlas indices; the 0x30-0x67 enemy bank is reloaded per round, so sprite_patterns.json holds only the round-1 variant"
+  ],
+  "sprite_tool": "tools/capture_enemy_sprite_frames.py + tools/extract_enemy_sprites.py",
+  "sprite_detail_file": "evidence/enemy_sprite_frames.json"
  },
  "entity_types": [
   {

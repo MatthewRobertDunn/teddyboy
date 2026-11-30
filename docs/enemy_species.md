@@ -4,8 +4,9 @@
 **Branch:** `research-enemy-species` (based on `d1d4ec6`)
 **Method:** static disassembly (`/workspace/analysis/disasm/teddyboy.asm`),
 Gearsystem-based headless emulator with RAM pokes, level data decoded from the
-ROM entity streams, and frame dumps analysed by
-`tools/enemy_species_scan.py`.
+ROM entity streams, frame dumps analysed by `tools/enemy_species_scan.py`, and
+sprite art decoded from live VRAM/CRAM (`tools/capture_enemy_sprite_frames.py`,
+`tools/extract_enemy_sprites.py`, see §7).
 
 > Naming policy: the ROM contains **no name strings** for enemies. All names are
 > descriptive (`species_N`); no official names are invented.
@@ -125,10 +126,21 @@ sp7 384; sp1/sp2/sp6 never deassert bit7 once asserted in these traces.
 
 **Full per-species sprite set lists** (all animation/facing variants observed,
 with frame counts) are in `evidence/enemy_species_traces.json` →
-`species.N.sprite_sets`. Every set is drawn from the shared 0x38–0x67 block, so
+`species.N.sprite_sets`. Every set is drawn from the 0x38–0x67 block, and
 several species reuse the same 4-pattern tuples (e.g. `38 3A 3C 3E` appears for
 species 2, 4, 6 and 7). Sprites alone are therefore **not** a species
 fingerprint — the species field (`object+0x11`, i.e. the die's high nibble) is.
+
+Two sprite caveats verified while rebuilding the contact sheet:
+
+* The IDs above are **SAT/VRAM pattern numbers**, not indices into
+  `assets/sprite_patterns.json`. The atlas is not VRAM-ordered (atlas index 48
+  holds VRAM pattern 0x38, index 51 holds 0x3B, ...).
+* The art behind a pattern number is **reloaded per round**: the 0x30–0x67 bank
+  is static inside a round (checked at frames 480–840 in rounds 1, 2, 16 and 27)
+  but differs between rounds (e.g. VRAM 0x38 is the blue round-1 walker and the
+  black spider in round 16). `sprite_patterns.json` stores only the first-seen
+  variant per VRAM number, so it cannot be used as a per-species source. See §7.
 
 ### Behaviour differences that matter
 
@@ -177,6 +189,7 @@ which selects the per-species handler.
 | Hatch: 16 f emerging blob → species | `sub_079CH` | ✅ |
 | Shot → shrink 0x0F → collect/eyeball 0x10 | 0x1D69/0x1DC6/0x1E84/0x2CF2 | ✅ |
 | Species 1/2/3/4/6/7 handlers | 0x28BE/0x2367/0x2198/0x25A2/0x2285/0x2424 | ❌ not implemented — the engine has one walker behaviour and `ENEMY_SPEED` is a placeholder. Verified differences to implement: speed (2.0/1.25/1.19/1.0/0.5 px/f), sprite size (16×16 vs 16×24) and the per-species ground/air profile. |
+| Enemy sprite art in rounds > 1 | 0x30–0x67 bank reloaded per round (§7) | ❌ `game/atlas.py` draws the round-1 variant stored in `sprite_patterns.json`; the contact sheet uses the correct per-round blobs, but engine enemy art is only exact for round 1 |
 | `etype == 15` vertical mover | — | ❌ no ROM entity type 15 exists (§2); the placeholder should be dropped, not implemented |
 
 Gameplay code is intentionally unchanged in this branch.
@@ -222,7 +235,89 @@ as predicted by the loader's wrap rule.
 
 ---
 
-## 7. Remaining evidence-backed unknowns
+## 7. Sprite extraction / contact sheet correction
+
+`assets/enemy_contact_sheet.png` was visibly wrong (red/green/yellow/cyan
+stripes) and has been rebuilt from real emulator frames. Two independent bugs
+caused that, plus one asset limitation.
+
+**7.1 Palette (the stripes).** The old extractor parsed CRAM as big-endian
+16-bit words with 5-bit channels (`r=(word>>0)&0x1F`, `g=(word>>5)&0x1F`,
+`b=(word>>10)&0x1F`, each ×8) and applied the **background** half (CRAM[0..15])
+to sprite patterns. The SMS CRAM layout is one byte per colour: bits 0–1 red,
+2–3 green, 4–5 blue; sprite colours are CRAM[16..31]. The DAC levels are
+0/85/170/255 and the emulator framebuffer is RGB565, so the exact conversion is
+
+```
+r = ((v & 3) * 85) >> 3 << 3
+g = (((v >> 2) & 3) * 85) >> 2 << 2
+b = (((v >> 4) & 3) * 85) >> 3 << 3
+```
+
+This is the same as `tools/sms_dump.py:palette()` and
+`game/atlas.py:palette_rgb()`. The 15 non-transparent sprite colours are
+identical in all 50 rounds; only index 0 (the backdrop) changes per round.
+
+**7.2 Pattern indexing / atlas loss.** The old sheet used the trace's pattern
+IDs directly as `assets/sprite_patterns.json` atlas indices (`tiles[str(p)]`)
+and labelled the top grid by atlas index. The atlas is not VRAM-ordered
+(atlas index 48 = VRAM 0x38, 51 = 0x3B, 60 = 0x43, ...). Worse, it stores only
+one art variant per VRAM number (first seen, round 1) and has no entries at all
+for VRAM patterns 0x50–0x67, while the enemy bank is reloaded per round.
+Cross-check of the 30 pattern blobs used by the seven representative strips:
+**5 match the atlas, 25 differ, 0 are absent**.
+
+**7.3 Rebuild.** `tools/capture_enemy_sprite_frames.py` records one real
+emulator frame per species that displays its most frequent sprite set, with:
+
+* the 32-byte VRAM blobs for every 8×8 tile in the SAT block,
+* that frame's 32 CRAM bytes,
+* the SAT slot base, row count, pattern IDs and screen position,
+* a 16 × (8×rows) crop of the emulator framebuffer.
+
+`tools/extract_enemy_sprites.py` then decodes the 4bpp bitplanes, derives the
+sprite palette from CRAM, composes the block in SAT row-major order
+(TL,TR,BL,BR,...) and validates every opaque pixel against the crop. (The RAM
+staging and the framebuffer are sampled a little apart inside a frame, so a
+moving sprite is shifted by its per-frame step; `validation.crop_offset` records
+the shift. The pixel pattern still matches exactly.)
+
+| Species | Frame | Patterns (SAT order) | Opaque px | Mismatches |
+|---|---|---|---|---|
+| 1 | round 16, f900 | 38 39 / 3A 3B | 138 | 0 |
+| 2 | round 6, f630 | 43 41 / 47 45 | 158 | 0 |
+| 3 | round 11, f780 | 48 4A / 4C 4E | 196 | 0 |
+| 4 | round 46, f690 | 3B 39 / 3F 3D | 181 | 0 |
+| 5 | round 27, f510 | 3B 39 / 3F 3D / 43 41 | 198 | 0 |
+| 6 | round 2, f690 | 38 3A / 3C 3E | 179 | 0 |
+| 7 | round 11, f540 | 43 41 / 47 45 | 124 | 0 |
+
+Every representative blob is present verbatim in the ROM: 12 raw and 18
+bit-reversed per byte (species 2/4/5/7), recorded per pattern in
+`evidence/enemy_sprite_frames.json` (`rom_offset`, `rom_transform`).
+
+Artifacts:
+
+* `assets/enemy_contact_sheet.png` — seven species strips, each decoded panel
+  next to its emulator crop, labelled with species, handler, size, round/frame
+  and pattern IDs.
+* `evidence/enemy_sprite_frames.json` — raw blobs, CRAM, SAT geometry,
+  validation and ROM offsets.
+* `evidence/species_frames/sp<N>_r<R>_f<F>.png` — the emulator crops.
+
+Reproduce:
+
+```
+python3 tools/capture_enemy_sprite_frames.py \
+    --dumps /tmp/sp --out evidence/enemy_sprite_frames.json   # needs the §6 dumps
+python3 tools/extract_enemy_sprites.py                          # writes the sheet
+```
+
+Both tools are deterministic (byte-identical JSON / PNG on re-run).
+
+---
+
+## 8. Remaining evidence-backed unknowns
 
 1. **Exact per-frame step of species 1 and 6.** Their `vx` is a constant 8.8
    value (±0x0100, ±0x0140) but the observed x-deltas follow a 4-frame pattern
@@ -239,3 +334,12 @@ as predicted by the loader's wrap rule.
 3. **Per-species shot counts (type-nibble consumption).** The low nibble is
    decremented at hatch (`sub_079CH`), but which die class consumes how many
    shots is a gameplay rule outside this branch's scope and was not traced.
+4. **ROM source/encoding of the per-round enemy sprite bank.** The 30 blobs
+   used by the contact sheet are all in the ROM (12 raw, 18 bit-reversed per
+   byte), but the table/pointer that selects the bank for a round, and why some
+   blocks are stored raw while others are bit-reversed, were not isolated. The
+   live-VRAM decode used by the sheet is exact either way.
+5. **Engine enemy art for rounds > 1.** The ROM reloads the 0x30–0x67 sprite
+   bank per round; `game/atlas.py` still draws the round-1 variant from
+   `sprite_patterns.json`. Fixing that needs a per-round art table in the engine
+   (out of scope for this research branch; the contact sheet is correct).
