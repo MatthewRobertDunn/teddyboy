@@ -1,8 +1,9 @@
 """Focused headless test for player death/hurt/float sprite art.
 
-Verifies that the death/float states compose from atlas sprite patterns
-(not extracted PNGs), producing correctly-palette'd frames with no
-rainbow/corrupt-block artifacts.
+Verifies that the death/float states use the extracted ghost PNG block
+(player_21_22_23_24_25_26.png) - the ROM's ghost art for patterns 21-26,
+captured from the emulator at death time - and that walk/idle states still
+compose from atlas sprite patterns with no artifacts.
 
 Also generates before/after PNGs for visual comparison.
 """
@@ -91,59 +92,39 @@ def test_death_states():
     p = Player()
     errors = []
 
-    # Test STATE_HURT (hidden phase)
+    # Test STATE_HURT (hidden phase) - should return the ghost PNG name
     p.state = Player.STATE_HURT
     p.float_timer = 0
     p.anim_index = 0
     p.walk_anim_frame = 0
     name = p.sprite_name()
-    if not isinstance(name, tuple):
-        errors.append(f'STATE_HURT: expected tuple, got {type(name).__name__}: {name}')
+    if not isinstance(name, str):
+        errors.append(f'STATE_HURT: expected string, got {type(name).__name__}: {name}')
+    elif name != 'player_21_22_23_24_25_26':
+        errors.append(f'STATE_HURT: expected player_21_22_23_24_25_26, got {name}')
     else:
-        img = compose_sprite(name, spr_pal)
+        # Verify the PNG exists and can be loaded
+        img = atlas.extracted(name)
         issues = check_frame_artifacts(img, spr_pal)
         if issues:
             errors.append(f'STATE_HURT frame 0: {"; ".join(issues)}')
 
-    # Test STATE_FLOAT with anim_index=0 (pose A)
+    # Test STATE_FLOAT - should also return the ghost PNG name
     p.state = Player.STATE_FLOAT
     p.float_timer = 0
     p.anim_index = 0
     name = p.sprite_name()
-    if not isinstance(name, tuple):
-        errors.append(f'STATE_FLOAT anim=0: expected tuple, got {type(name).__name__}: {name}')
+    if not isinstance(name, str):
+        errors.append(f'STATE_FLOAT: expected string, got {type(name).__name__}: {name}')
+    elif name != 'player_21_22_23_24_25_26':
+        errors.append(f'STATE_FLOAT: expected player_21_22_23_24_25_26, got {name}')
     else:
-        img = compose_sprite(name, spr_pal)
+        img = atlas.extracted(name)
         issues = check_frame_artifacts(img, spr_pal)
         if issues:
-            errors.append(f'STATE_FLOAT anim=0: {"; ".join(issues)}')
+            errors.append(f'STATE_FLOAT frame 0: {"; ".join(issues)}')
 
-    # Test STATE_FLOAT with anim_index=1 (pose B)
-    p.anim_index = 1
-    name = p.sprite_name()
-    if not isinstance(name, tuple):
-        errors.append(f'STATE_FLOAT anim=1: expected tuple, got {type(name).__name__}: {name}')
-    else:
-        img = compose_sprite(name, spr_pal)
-        issues = check_frame_artifacts(img, spr_pal)
-        if issues:
-            errors.append(f'STATE_FLOAT anim=1: {"; ".join(issues)}')
-
-    # Verify the two death poses are different (animation)
-    p.anim_index = 0
-    name_a = p.sprite_name()
-    p.anim_index = 1
-    name_b = p.sprite_name()
-    if name_a == name_b:
-        errors.append('Death poses A and B are identical (no animation)')
-
-    # Verify death uses LEFT-facing patterns (measured from emulator)
-    if name_a != Player.LEFT_WALK_A:
-        errors.append(f'Death pose A should be LEFT_WALK_A {Player.LEFT_WALK_A}, got {name_a}')
-    if name_b != Player.LEFT_WALK_B:
-        errors.append(f'Death pose B should be LEFT_WALK_B {Player.LEFT_WALK_B}, got {name_b}')
-
-    # Verify walk/idle still works correctly
+    # Verify walk/idle still works correctly (returns pattern tuples)
     p.state = Player.STATE_GROUNDED
     p.walk_anim_frame = 1
     p.facing_left = True
@@ -204,7 +185,7 @@ def generate_pngs():
         p.state = Player.STATE_FLOAT
         p.anim_index = anim
         name = p.sprite_name()
-        img = compose_sprite(name, spr_pal)
+        img = atlas.extracted(name)
         path = os.path.join(out_dir, f'death_float_pose{anim}_after.png')
         pygame.image.save(img, path)
         print(f'Saved {path}')
@@ -213,7 +194,7 @@ def generate_pngs():
     p.state = Player.STATE_HURT
     p.anim_index = 0
     name = p.sprite_name()
-    img = compose_sprite(name, spr_pal)
+    img = atlas.extracted(name)
     path = os.path.join(out_dir, 'death_hurt_after.png')
     pygame.image.save(img, path)
     print(f'Saved {path}')

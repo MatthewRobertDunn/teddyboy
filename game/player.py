@@ -528,21 +528,21 @@ class Player:
             self.anim_index ^= 1
 
     def sprite_name(self):
-        """Pattern tuple (SAT slots 7-12) for the player's 2x3 sprite.
+        """Pattern tuple (SAT slots 7-12) or extracted block name for the
+        player's 2x3 sprite.
 
         The walk/idle poses are composed from the atlas sprite patterns so
         each facing uses its own art (the ROM keeps separate pattern data for
         each facing; SMS sprites cannot be flipped) - no runtime mirroring.
-
-        The death/float states use the LEFT-facing walk patterns (the ROM
-        selects the left-facing ghost art at death time; measured in d_idle
-        f710-f925: SAT patterns alternate between VRAM 33,35,37,39,41,43 and
-        21,23,25,27,29,31, identical to LEFT_WALK_A / LEFT_WALK_B).
+        The death/float states use the extracted ghost PNG block
+        (player_21_22_23_24_25_26.png - the ROM's ghost art for patterns
+        21-26, captured from the emulator at death time).
         """
         if self.state in (self.STATE_HURT, self.STATE_FLOAT):
-            # death sequence: always left-facing ghost art, animating
-            # between the two walk poses (measured in the emulator)
-            return (self.LEFT_WALK_A, self.LEFT_WALK_B)[self.anim_index]
+            # death sequence: the ROM rewrites patterns 21-26 with the
+            # ghost art; the extracted PNG has the correct white ghost
+            # with the proper SMS DAC palette
+            return 'player_21_22_23_24_25_26'
         if self.walk_anim_frame:
             return ((self.RIGHT_WALK_A, self.RIGHT_WALK_B)
                     if not self.facing_left
@@ -552,12 +552,16 @@ class Player:
 
     def draw(self, surf, spr_pal):
         name = self.sprite_name()
-        # compose the 2x3 sprite from the atlas sprite patterns,
-        # choosing the facing by the tuple (no mirroring)
-        img = pygame.Surface((16, 24), pygame.SRCALPHA)
-        for row in range(3):
-            for col in range(2):
-                img.blit(atlas.sprite_pattern(name[row * 2 + col], spr_pal),
-                         (col * 8, row * 8))
+        if isinstance(name, str):
+            # float/hurt: extracted death-float block (already correct art)
+            img = atlas.extracted(name)
+        else:
+            # walk/idle: compose the 2x3 sprite from the atlas sprite
+            # patterns, choosing the facing by the tuple (no mirroring)
+            img = pygame.Surface((16, 24), pygame.SRCALPHA)
+            for row in range(3):
+                for col in range(2):
+                    img.blit(atlas.sprite_pattern(name[row * 2 + col], spr_pal),
+                             (col * 8, row * 8))
         # the SMS VDP draws a sprite one scanline below its SAT Y value
         surf.blit(img, (self.x, self.y + 1))
