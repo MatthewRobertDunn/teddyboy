@@ -5,8 +5,10 @@ Reverse-engineered reimplementation of Sega's 1985 Master System game
 
 Run:  python3 main.py            (windowed 4x)
       python3 main.py --scale 3 --crt --fullscreen
+      python3 main.py --level 7 --infinite-lives    (CLI cheats)
       SDL_VIDEODRIVER=dummy python3 tools/replay.py ...
 """
+import argparse
 import json
 import os
 import sys
@@ -16,6 +18,7 @@ import pygame
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config
+import game.constants as C
 from input import Input
 
 
@@ -25,7 +28,12 @@ def load_options():
             "fullscreen": config.FULLSCREEN_DEFAULT, "mute": False}
     try:
         with open(os.path.join(config.USER_DIR, "options.json")) as f:
-            opts.update(json.load(f))
+            saved = json.load(f)
+        # only the presentation keys are read back - a stale cheat key in the
+        # file (or one written by an older build) must not resurrect itself
+        for k in config.PERSISTED_OPTIONS:
+            if k in saved:
+                opts[k] = saved[k]
     except Exception:
         pass
     return opts
@@ -35,7 +43,9 @@ def save_options(opts):
     try:
         os.makedirs(config.USER_DIR, exist_ok=True)
         with open(os.path.join(config.USER_DIR, "options.json"), "w") as f:
-            json.dump(opts, f)
+            # never persist --level / --infinite-lives: cheats are per-run
+            json.dump({k: opts[k] for k in config.PERSISTED_OPTIONS
+                       if k in opts}, f)
     except Exception:
         pass
 
@@ -57,6 +67,54 @@ def save_high_score(v):
         pass
 
 
+# ---------------------------------------------------------------------- CLI
+def round_arg(text):
+    """argparse type for --level: a round number the game can actually load.
+
+    The level data holds rounds 1..ROUNDS_MAX (game/constants.py) and the ROM's
+    own round-advance check ends the run at ROUNDS_MAX + 1, so anything outside
+    1..ROUNDS_MAX is rejected here instead of failing later in Level().
+    """
+    try:
+        n = int(text)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(
+            '%r is not a round number (expected an integer 1-%d)'
+            % (text, C.ROUNDS_MAX))
+    if not 1 <= n <= C.ROUNDS_MAX:
+        raise argparse.ArgumentTypeError(
+            'round %d out of range (the game has rounds 1-%d)'
+            % (n, C.ROUNDS_MAX))
+    return n
+
+
+def build_arg_parser():
+    """The command line: the presentation flags plus the two cheats."""
+    ap = argparse.ArgumentParser(
+        prog='main.py',
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--scale', type=int, metavar='N', default=None,
+                    help='window scale factor (default: saved, %d)'
+                         % config.DEFAULT_SCALE)
+    ap.add_argument('--crt', action='store_true', default=None,
+                    help='CRT scanline overlay')
+    ap.add_argument('-f', '--fullscreen', action='store_true', default=None,
+                    help='start fullscreen')
+    ap.add_argument('--windowed', action='store_true',
+                    help='start windowed (wins over --fullscreen)')
+    ap.add_argument('--mute', action='store_true', help='start muted')
+    ap.add_argument('--level', type=round_arg, metavar='N', default=None,
+                    help='start directly at round N (1-%d): skips the title '
+                         'screen and enters the normal round card -> play '
+                         'flow' % C.ROUNDS_MAX)
+    ap.add_argument('--infinite-lives', action='store_true',
+                    help='cheat: a death or a time-up never costs a life and '
+                         'never ends the run (the death animation and the '
+                         'round restart are unchanged; enemies still kill)')
+    return ap
+
+
 # --------------------------------------------------------------------- app
 class App:
     """Owns the window, the shared game state and the scene stack."""
@@ -68,6 +126,10 @@ class App:
         from scenes import GameState
         self.state = GameState(opts)
         self.state.top_score = load_high_score()
+        # --level N (see build_arg_parser): the round to boot into, or None
+        # for the normal title-screen start.  GameState owns the other cheat
+        # (infinite_lives), so both flags are explicit state - never a global.
+        self.start_level = opts.get('level')
         self._title_pal_i = 0
         self._pal_cache = {}
         self.scenes = None
@@ -99,7 +161,15 @@ class App:
         # was never requested at startup - the game began silent.  run() has
         # already created app.audio (and the mixer) before build_scenes(), so
         # the request reaches the mixer.
-        self.set_scene('title')
+        if self.start_level:
+            # --level N: no title screen.  Arm the round and enter the normal
+            # round-card -> play flow, so intro.enter() and play.enter() run
+            # exactly as after a death/clear (play.enter() then loads the
+            # level for state.round instead of being handed a round).
+            self.state.round = int(self.start_level)
+            self.set_scene('intro')
+        else:
+            self.set_scene('title')
 
     def set_scene(self, name):
         if name == 'pause':
@@ -219,24 +289,28 @@ def run(opts=None, headless=False, max_frames=None, scripted=None):
     return frames
 
 
-def main():
-    argv = sys.argv[1:]
+def main(argv=None):
+    """Parse the command line over the saved options and run the game."""
+    argv = sys.argv[1:] if argv is None else argv
+    args = build_arg_parser().parse_args(argv)
     opts = load_options()
-    while argv:
-        a = argv.pop(0)
-        if a == '--scale' and argv:
-            opts['scale'] = int(argv.pop(0))
-        elif a == '--crt':
-            opts['crt'] = True
-        elif a == '--fullscreen' or a == '-f':
-            opts['fullscreen'] = True
-        elif a == '--mute':
-            opts['mute'] = True
-        elif a == '--windowed':
-            opts['fullscreen'] = False
-        elif a in ('--help', '-h'):
-            print(__doc__)
-            return
+    # command line wins over the saved presentation options; a flag that was
+    # not given leaves the saved value alone (argparse default None)
+    if args.scale is not None:
+        opts['scale'] = args.scale
+    if args.crt is not None:
+        opts['crt'] = args.crt
+    if args.fullscreen is not None:
+        opts['fullscreen'] = args.fullscreen
+    if args.windowed:
+        opts['fullscreen'] = False
+    if args.mute:
+        opts['mute'] = True
+    # cheats: explicit, inspectable options read by App (level) and GameState
+    # (infinite_lives).  They are stripped again by save_options(), so they
+    # never become the default for the next launch.
+    opts['level'] = args.level
+    opts['infinite_lives'] = bool(args.infinite_lives)
     run(opts)
 
 

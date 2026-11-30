@@ -17,7 +17,8 @@ so the archive extracts into one directory tree and ``python3 main.py`` (or
 
 Included
     the playable source (main.py, config.py, input.py, run.sh, game/, scenes/),
-    assets/ (levels, tiles, sprites, music, SFX), audio/ (PSG docs),
+    assets/ (levels, bg/sprite pattern atlases, glyphs, palettes, music, SFX),
+    audio/ (PSG docs),
     tools/ (replay, comparisons, tests, this helper), the existing project
     docs (README.md, DESIGN.md, VERIFICATION.md, audio/FIX_NOTES.md,
     verification/play_vs_emulator.png), requirements.txt and the build files
@@ -27,7 +28,9 @@ Excluded
     .git/ (and other VCS dirs), __pycache__/, *.pyc / *.pyo, .pytest_cache/ and
     the other tool caches, build/ and dist/ output, temporary captures/traces
     (verification/ except the committed comparison screenshot, *trace*.json,
-    *_trace.csv, *.wav), other *.zip archives and the output zip itself.
+    *_trace.csv, *.wav), other *.zip archives and the output zip itself, plus
+    the obsolete ``assets/sprites/`` PNG crops (DEAD_PREFIXES: dead art that
+    nothing loads any more, so stray copies are never shipped).
 
 Usage
     python3 tools/package.py                    # -> ../teddyboy_final.zip
@@ -74,12 +77,16 @@ REQUIRED_FILES = (
 REQUIRED_DIRS = (
     'assets/',
     'assets/audio/',
-    'assets/sprites/',
     'audio/',
     'game/',
     'scenes/',
     'tools/',
 )
+
+# Repo-relative path prefixes that must never be packaged: dead assets that no
+# runtime/test code loads (the corrupt pre-rendered sprite crops).  Kept as a
+# rule so a stray copy in a working tree cannot slip into a release.
+DEAD_PREFIXES = ('assets/sprites/',)
 
 # Directory names skipped at any depth.
 SKIP_DIRS = {
@@ -129,6 +136,8 @@ def should_include(rel, extra_excludes=(), output_rel=None):
     for part in parts[:-1]:
         if part in SKIP_DIRS or part.endswith(CLEAN_DIR_SUFFIXES):
             return False
+    if rel.startswith(DEAD_PREFIXES):
+        return False                      # dead/corrupt art, nothing loads it
     if parts[0] == 'verification':
         return rel in VERIFICATION_KEEP or name.lower().endswith('.md')
     if name.startswith('.') and name not in ('.gitignore',):

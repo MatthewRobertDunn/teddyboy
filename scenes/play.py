@@ -202,12 +202,13 @@ class PlayScene(Scene):
             self._update_play(inp)
         elif self.mode == 'dying':
             if self.player.update_death():
-                if self.state.lives > 1:
-                    self.state.lives -= 1
-                    return 'intro'
-                self.state.lives -= 1
-                self.state.game_over = True
-                return 'gameover'
+                # the death animation has finished: charge the life and either
+                # restart the round or end the run.  state.lose_life() is the
+                # one place the counter drops (and honours --infinite-lives).
+                if self.state.lose_life():
+                    self.state.game_over = True
+                    return 'gameover'
+                return 'intro'
         elif self.mode == 'clearing':
             # m9: self.timer is already incremented once per frame in
             # update() - incrementing it again here made the clear pause
@@ -237,12 +238,11 @@ class PlayScene(Scene):
                 return 'intro'
         elif self.mode == 'timeup':
             if self.timer >= 60:
-                if self.state.lives > 1:
-                    self.state.lives -= 1
-                    return 'intro'
-                self.state.lives -= 1
-                self.state.game_over = True
-                return 'gameover'
+                # same life accounting as a death (ROM time-up -> card)
+                if self.state.lose_life():
+                    self.state.game_over = True
+                    return 'gameover'
+                return 'intro'
         # animation timers advance in update(), not in draw() (a headless run
         # that never draws must not freeze the walk/idle cycle)
         self.player.update_anim()
