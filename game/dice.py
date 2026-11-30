@@ -83,10 +83,14 @@ class Die:
         self.col = col % C.MAP_COLS
         self.row = row % (C.VSCROLL_WRAP // C.TILE)
         self.map_offset = map_offset
-        # +7 required: the pip count the block art shows at placement.  Types
-        # 1-4 map 1:1 onto the measured face groups; 5/6 reuse the 3/4 groups
-        # (SEEDED: no traced round exercises them).
-        self.required = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 3, 6: 4}.get(etype, 4)
+        # +7 required (0x0C2C-0x0C2D): the ROM copies b0 & 0x0F (the PIPS
+        # nibble, parked with ``ex af,af'`` at 0x0C01/0x0C04) straight into
+        # +7, so required == pips == the block-art index 1:1 for 0-6.  The
+        # preset path (0x0C39-0x0C60) confirms it: ``pips = required - collected``
+        # (0x0C54).  Types 5/6 are NOT aliased to 3/4 - the ROM's 3x3 art
+        # table 0x529D+9*pips has its own groups at 0x52CA (5 pips) and 0x52D3
+        # (6 pips), and 80 of the 227 shipped dice carry pips 6.
+        self.required = etype if etype <= 6 else 0
         # +0 pips = required - collected (ROM 0x0C54 at level preset)
         self.pips = self.required
         self.collected = 0                  # +1 (0xCB83+16k)

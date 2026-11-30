@@ -44,8 +44,15 @@ class BonusDie:
                 (self.col + 1, self.row + 2), (self.col + 2, self.row + 2)]
 
     def block_tiles(self):
-        """The 9 block tiles, row-major [07 08 09 / 0A f1 f2 / 0D f3 f4]."""
-        face = C.DIE_FACE_TILES.get(self.pips, C.DIE_FACE_TILES[4])
+        """The 9 block tiles, row-major [07 08 09 / 0A f1 f2 / 0D f3 f4].
+
+        ``self.pips`` is the record's pips nibble, which is also the block-art
+        index (ROM 0x529D + 9*pips), so every pip count 1-6 has its own face
+        group - no fallback to the 4-pip group (the old default).
+        """
+        face = C.DIE_FACE_TILES.get(self.pips)
+        if face is None:                    # erased / empty die
+            return None
         return [0x07, 0x08, 0x09, 0x0A, face[0], face[1],
                 0x0D, face[2], face[3]]
 
@@ -180,6 +187,8 @@ class BonusRoundScene(Scene):
     def _stamp_block(self, die):
         """Paint the 3x3 die block into block_bytes + the world surface."""
         tiles = die.block_tiles()
+        if tiles is None:                    # erased / empty die
+            return
         for i, t in enumerate(tiles):
             c = (die.col + i % 3) % C.MAP_COLS
             r = (die.row + i // 3) % C.MAP_ROWS

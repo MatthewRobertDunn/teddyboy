@@ -131,11 +131,19 @@ TIMER_START_UNITS = 0x32                 # ROM 0x1E90: RAM 0xC030 starts at 50
 
 # ------------------------------------------------------------------ dice
 # DICE / hatch / shrink / eyeball-bug (dice_mechanic.md; sess1 + shoot1..3).
-# Face tile groups by pip count (f1..f4 at (r+1,c+1),(r+1,c+2),(r+2,c+1),(r+2,c+2)):
-DIE_FACE_TILES = {4: (0x90, 0x91, 0x92, 0x8F),
-                  3: (0x8C, 0x8D, 0x8E, 0x8F),
-                  2: (0x88, 0x89, 0x8A, 0x8B),
-                  1: (0x84, 0x85, 0x86, 0x87)}
+# Face tile groups by pip count (f1..f4 at (r+1,c+1),(r+1,c+2),(r+2,c+1),(r+2,c+2)).
+# Each group is the ROM 3x3 block-art entry 0x529D + 9*pips (entity art table
+# 0x0CEE = 0x529D,0x52A6,0x52AF,0x52B8,0x52C1,0x52CA,0x52D3): the 9 bytes are
+# [07 08 09 / 0A f1 f2 / 0D f3 f4], so f1..f4 = art[4],art[5],art[7],art[8].
+# All six pip groups exist in the ROM (5 pips = 0x52CA, 6 pips = 0x52D3) and the
+# block-art index IS the record's pips nibble, so 5- and 6-pip dice show their
+# own face groups - they are not aliased to the 3/4 groups.
+DIE_FACE_TILES = {1: (0x84, 0x85, 0x86, 0x87),   # 0x52A6
+                  2: (0x88, 0x89, 0x8A, 0x8B),   # 0x52AF
+                  3: (0x8C, 0x8D, 0x8E, 0x8F),   # 0x52B8
+                  4: (0x90, 0x91, 0x92, 0x8F),   # 0x52C1
+                  5: (0x8C, 0x93, 0x94, 0x8F),   # 0x52CA
+                  6: (0x95, 0x96, 0x97, 0x98)}   # 0x52D3
 DIE_TICK_BUDGET_INIT = 8                 # ROM 0xC041 at round init (8 ticks in
                                          # the passive sess1 run: f671..f951)
 DIE_TICK_FIRST_FRAMES = 30               # ROM 0xC042 init 0x1E (set at 0x1E8B)
