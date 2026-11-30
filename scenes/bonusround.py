@@ -131,7 +131,11 @@ class BonusRoundScene(Scene):
     # ------------------------------------------------------------- set-up
     def enter(self):
         """(Re)initialise the bonus round. Called by the app on every entry."""
-        self.level = Level(C.BONUS_ROUND_LEVEL)               # BONUSROUND
+        # BONUSROUND: the bonus round runs the ROM's bonus pattern RELOAD -
+        # tiles 352-375 hold the item icons here, not the title logo - so the
+        # whole playfield is painted from atlas.BG_BANK_BONUS.
+        self.level = Level(C.BONUS_ROUND_LEVEL,
+                           bg_bank=atlas.BG_BANK_BONUS)       # BONUSROUND
         self.pal = atlas.gameplay_palette(self.level.backdrop_color)
         self.level_surface = self.level.build_surface(self.pal[0])
         # player: sprite fixed at screen (120, 86), world scrolled so the
@@ -190,7 +194,8 @@ class BonusRoundScene(Scene):
             if rr >= C.VSCROLL_WRAP // C.TILE:
                 break
             self.level_surface.blit(
-                atlas.bg_tile(C.NAMETABLE_TILE_BASE | tile_byte, self.pal[0]),
+                atlas.bg_tile(C.NAMETABLE_TILE_BASE | tile_byte, self.pal[0],
+                              bank=atlas.BG_BANK_BONUS),
                 (col * C.TILE, rr * C.TILE))
 
     def _erase_die(self, die):
@@ -558,7 +563,8 @@ class BonusRoundScene(Scene):
             icon = C.BONUS_ITEM_ICONS.get(e + 1)   # BONUSROUND
             if icon:
                 for i, t in enumerate(icon):
-                    surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | t, bg),
+                    surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | t, bg,
+                                            bank=atlas.BG_BANK_BONUS),
                               (x_icon + (i % 2) * 8, y_icon + (i // 2) * 8))
             atlas.text_right(surf, '%d' % self.per_item[e],
                              C.BONUS_TALLY_SCORE_RIGHT[col], y_icon + 8, bg,

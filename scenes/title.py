@@ -113,10 +113,14 @@ class TitleScene(Scene):
         atlas.text(surf, '%d' % self.state.top_score, 152, 8, bg)
         atlas.text(surf, '2UP', 184, 0, bg)
         atlas.text(surf, '0', 240, 8, bg)          # 2P score (2P = TODO)
-        # logo (17x4 block at (56, 32))
+        # logo (17x4 block at (56, 32)) - the ROM's BOOT pattern set, i.e.
+        # atlas.BG_BANK_DEFAULT: tiles 352-380 are the TEDDY BOY logo here.
+        # The bonus round reloads those same tile numbers with the item icons
+        # (atlas.BG_BANK_BONUS), so this call must name the default bank.
         for r, row in enumerate(LOGO_ROWS):
             for i, t in enumerate(row):
-                surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | t, bg),
+                surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | t, bg,
+                                        bank=atlas.BG_BANK_DEFAULT),
                           (56 + i * 8, 32 + r * 8))
         # menu text (ROM rows 12/14/16 = y 96/112/128, x = col*8 = 32/120/32)
         # the ROM blinks the prompt by cycling its CRAM
