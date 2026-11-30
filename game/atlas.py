@@ -498,7 +498,7 @@ def enemy_block(round_no, patterns, spr_pal, flip=False):
     matches the round's reloaded bank.  ``flip`` mirrors the block and swaps
     the columns, exactly like :func:`sprite_block`.
     """
-    key = ('enemy', round_no, patterns, tuple(spr_pal), flip)
+    key = ('enemy', round_no, tuple(patterns), tuple(spr_pal), flip)
     c = _spr_cache.setdefault(('eblock',), {})
     if key not in c:
         h = 8 * ((len(patterns) + 1) // 2)
@@ -515,52 +515,64 @@ def enemy_block(round_no, patterns, spr_pal, flip=False):
     return c[key]
 
 
-# ------------------------------------------------ species-1 base-set art
-# The ROM art loader (0x1572) copies a static 0x20-pattern base set from
-# 0x5B7C into VRAM whenever the per-round descriptor list contains a
-# count-1 entry.  tools/extract_enemy_banks.py does not model that base set,
-# so the bank pattern numbers are relative to the descriptor sequence only.
-# Species 1's sprite script (0xD200) uses both ranges: poses 2/3 are base-set
-# patterns and poses 0/1/4/5 are descriptor chunks.  assets/
-# species1_base_set.json holds the decoded base set (species-1-specific
-# asset; the shared bank extractor is left untouched and the general bug is
-# reported in docs/enemy_species.md).
-_SPECIES1_BASE = None
+# ------------------------------------------------ per-round RAM scripts
+# The 0x1572 loader also copies each species' sprite script into RAM
+# (species 1 -> 0xD200 with a transient/hit segment at 0xD21B, species 6 ->
+# 0xD2CC, ...).  tools/extract_enemy_banks.py decodes those scripts per round
+# and stores them in assets/enemy_sprite_banks.json under
+# ``rounds[R].scripts["<hex dest>"]`` as parsed ``poses[pose][frame]`` lists of
+# VRAM pattern numbers.  These are the single source of truth for the enemy
+# pattern sets -- there are no hardcoded pattern tables in constants.
+def enemy_script(round_no, dest):
+    """Parsed RAM sprite script at ``dest`` for ``round_no`` (or None).
+
+    Returns ``{'width','height','frames','poses','hex','species'}`` where
+    ``poses[pose][frame]`` is the list of VRAM pattern numbers, exactly as the
+    ROM's load_command/copy_patterns (0x0597/0x05EB) index them.
+    """
+    if round_no is None:
+        return None
+    r = int(round_no)
+    if r < 1:
+        return None
+    if r > 50:
+        r = ((r - 1) % 50) + 1
+    entry = enemy_bank().get(str(r))
+    if not entry:
+        return None
+    return entry.get('scripts', {}).get('%x' % dest)
 
 
-def species1_base():
-    global _SPECIES1_BASE
-    if _SPECIES1_BASE is None:
-        _SPECIES1_BASE = _json('species1_base_set.json').get('patterns', {})
-    return _SPECIES1_BASE
+def species1_walk_poses(round_no):
+    """Species-1 walk poses 0-5 (frame_count 1) for a round."""
+    sc = enemy_script(round_no, 0xD200)
+    return sc['poses'] if sc else None
+
+
+def species1_transient_poses(round_no):
+    """Species-1 transient/hit poses 0-8 (frame_count 2) for a round."""
+    sc = enemy_script(round_no, 0xD21B)
+    return sc['poses'] if sc else None
+
+
+def species6_poses(round_no):
+    """Species-6 poses 0/1 (frame_count 1) for a round."""
+    sc = enemy_script(round_no, 0xD2CC)
+    return sc['poses'] if sc else None
 
 
 def species1_pattern(round_no, pattern, spr_pal):
     """8x8 species-1 sprite surface for a VRAM pattern of ``round_no``.
 
-    Maps the script's absolute VRAM pattern number to the static base set
-    (patterns ``base .. base+0x1F``) or to the per-round descriptor chunks
-    (``enemy_pattern`` with the base-set shift removed).
+    The corrected bank already stores every loaded pattern at its absolute VRAM
+    number (including the count-1 base set), so this is a straight bank lookup.
     """
-    import game.constants as C
-    base = C.SPECIES1_BASE_OFFSET.get(round_no,
-                                      C.SPECIES1_BASE_OFFSET_DEFAULT)
-    if base <= pattern < base + 0x20:
-        rel = pattern - base
-        entry = species1_base().get('%02x' % rel)
-        if entry is not None:
-            key = ('sp1base', rel, tuple(spr_pal))
-            if key not in _enemy_cache:
-                _enemy_cache[key] = _surface(entry['pixels'], spr_pal,
-                                             transparent_first=True)
-            return _enemy_cache[key]
-    if pattern >= base + 0x20:
-        pattern -= 0x20
     return enemy_pattern(round_no, pattern, spr_pal)
 
 
 def species1_block(round_no, patterns, spr_pal, flip=False):
     """Compose the 16x16 species-1 block from a pose's 4 pattern numbers."""
+    patterns = tuple(patterns)
     key = ('sp1', round_no, patterns, tuple(spr_pal), flip)
     c = _spr_cache.setdefault(('sp1block',), {})
     if key not in c:

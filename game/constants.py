@@ -424,46 +424,12 @@ SPECIES1_BOX_TABLE = (
     (0x00, 0x0F, 0x02, 0x0D),   # FLAGS3 2/3 (move down/up)
     (0x00, 0x0F, 0x01, 0x0E),   # FLAGS3 4/5 (fall)
 )
-# Sprite-script pose -> VRAM pattern numbers (2x2 block).  The script at
-# 0xD200 is loaded per round from ROM 0x1658 with a per-round pattern base
-# (0x38 round 16/39, 0x48 round 35, 0x50 round 45); species 1 only appears
-# in those four rounds (14 of 227 shipped records), so the table is complete
-# for shipped data.  Poses 0-5 are the six walk/climb poses; the hit reaction
-# uses the second script command at 0xD21B (pose_stride 2).
-SPECIES1_PATTERNS = {
-    16: ((0x63, 0x61, 0x67, 0x65), (0x60, 0x62, 0x64, 0x66),
-         (0x44, 0x45, 0x46, 0x47), (0x38, 0x39, 0x3A, 0x3B),
-         (0x74, 0x76, 0x78, 0x7A), (0x77, 0x75, 0x7B, 0x79)),
-    35: ((0x73, 0x71, 0x77, 0x75), (0x70, 0x72, 0x74, 0x76),
-         (0x54, 0x55, 0x56, 0x57), (0x48, 0x49, 0x4A, 0x4B),
-         (0x84, 0x86, 0x88, 0x8A), (0x87, 0x85, 0x8B, 0x89)),
-    39: ((0x63, 0x61, 0x67, 0x65), (0x60, 0x62, 0x64, 0x66),
-         (0x44, 0x45, 0x46, 0x47), (0x38, 0x39, 0x3A, 0x3B),
-         (0x74, 0x76, 0x78, 0x7A), (0x77, 0x75, 0x7B, 0x79)),
-    45: ((0x7B, 0x79, 0x7F, 0x7D), (0x78, 0x7A, 0x7C, 0x7E),
-         (0x5C, 0x5D, 0x5E, 0x5F), (0x50, 0x51, 0x52, 0x53),
-         (0x8C, 0x8E, 0x90, 0x92), (0x8F, 0x8D, 0x93, 0x91)),
-}
-SPECIES1_PATTERNS_DEFAULT = SPECIES1_PATTERNS[16]
-# VRAM pattern where the static base set (ROM 0x5B7C, 0x20 patterns) lands for
-# each round.  The art loader copies the base set when the per-round list
-# contains a count-1 descriptor; the descriptors processed before it fill the
-# patterns below this offset.  Species 1 appears in rounds 16/35/39/45 only.
-SPECIES1_BASE_OFFSET = {16: 0x38, 35: 0x48, 39: 0x38, 45: 0x50}
-SPECIES1_BASE_OFFSET_DEFAULT = 0x38
-# ROM 0xD21B hit-reaction script command (cols=2, rows=2, pose_stride=2):
-# pose 0/1 x frame 0/1.  Poses read from the same per-round RAM script.
-SPECIES1_HIT_PATTERNS = {
-    16: ((0x6B, 0x69, 0x6F, 0x6D), (0x70, 0x71, 0x72, 0x73),
-         (0x68, 0x6A, 0x6C, 0x6E), (0x70, 0x71, 0x72, 0x73)),
-    35: ((0x7B, 0x79, 0x7F, 0x7D), (0x80, 0x81, 0x82, 0x83),
-         (0x78, 0x7A, 0x7C, 0x7E), (0x80, 0x81, 0x82, 0x83)),
-    39: ((0x6B, 0x69, 0x6F, 0x6D), (0x70, 0x71, 0x72, 0x73),
-         (0x68, 0x6A, 0x6C, 0x6E), (0x70, 0x71, 0x72, 0x73)),
-    45: ((0x83, 0x81, 0x87, 0x85), (0x88, 0x89, 0x8A, 0x8B),
-         (0x80, 0x82, 0x84, 0x86), (0x88, 0x89, 0x8A, 0x8B)),
-}
-SPECIES1_HIT_PATTERNS_DEFAULT = SPECIES1_HIT_PATTERNS[16]
+# Sprite-script pose -> VRAM pattern numbers are decoded into the bank
+# asset (assets/enemy_sprite_banks.json: round scripts at 0xD200 walk /
+# 0xD21B transient) by tools/extract_enemy_banks.py and exposed via
+# atlas.species1_walk_poses / species1_transient_poses.  They are NOT
+# duplicated here; tools/test_enemy_banks.py validates them byte-exactly
+# against the native emulator VRAM+RAM dumps.
 # ------------------------------------------------------- species 6 (0x2285)
 # Continuous arc/bounce mover.  Init 0x233F: +0x1C = 0x10, script 0xD2CC,
 # ANIM_MODE = 7 (one-shot reload), VX = +-0x0140 (1.25 px/f, 8.8 big-endian
@@ -477,12 +443,9 @@ SPECIES6_HOP_VY_STUCK_8_8 = -0x0500  # ROM 0x22D9: hop vy after 6 frames stuck =
 SPECIES6_STUCK_FRAMES = 6          # ROM 0x22D1: TIMER_A threshold before big hop
 SPECIES6_DELAY_INIT = 1            # ROM 0x2334: first delay band value
 SPECIES6_DELAY_STEP = 4            # ROM 0x2338: delay band increment
-# Sprite pattern sets (VRAM numbers) from evidence/enemy_species_traces.json
-# species 6 sprite_sets: walk pose x facing (the two most frequent sets).
-SPECIES6_PATTERNS = {
-    (0, 0): (0x38, 0x3A, 0x3C, 0x3E),   # walk, facing right
-    (0, 1): (0x3B, 0x39, 0x3F, 0x3D),   # walk, facing left
-}
+# Sprite pattern numbers live in the per-round RAM script (0xD2CC), decoded
+# by tools/extract_enemy_banks.py and exposed via atlas.species6_poses; the
+# numbers differ per round (0x38.. in round 2, 0x98.. in round 24).
 
 # ------------------------------------------------------------- ENEMYPHYS
 # Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1D94 shrink init,

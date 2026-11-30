@@ -356,12 +356,15 @@ def test_wall_bounce():
 # 2b. frame-exact replay of a real round-2 trace
 # ---------------------------------------------------------------------------
 def test_round2_trace():
-    """Replay evidence/species6_trace.json (round 2, slot 4, f487..f594).
+    """Replay evidence/species6_trace.json (round 2, slot 4, f487..f720).
 
     The trace starts on the pre-init frame (VX still 0x0100, vy the emerge
-    leftover 0x0150); the engine's first update produces f488.  Every frame
-    up to the first mid-air direction flip (f596) must match X, Y, VX and the
-    8.8 vy exactly - that covers the init, three full hops and the arcs.
+    leftover 0x0150); the engine's first update produces f488.  EVERY frame to
+    the end (f720) must match X, Y, the 8.8 vy and the signed vx (the engine
+    keeps |vx| in _vx_8_8 and the sign in dir, so vx = _vx_8_8 * dir).  This
+    now covers the five mid-air direction flips (f596/617/638/667/668) that the
+    old test stopped before, which exercise l1ef4h's rising-bounce branch
+    (l1fcc/l1fef) that the shared flight model used to skip.
     """
     import json
     ev = json.load(open(os.path.join(BASE, 'evidence',
@@ -377,26 +380,48 @@ def test_round2_trace():
     e._vy_acc = trace[0]['vy']
     bad = 0
     checked = 0
+    flips = 0
+    prev_sign = -1 if trace[0]['vx'] & 0x8000 else 1
     for i in range(1, len(trace)):
         e.update(lv)
-        # Stop before the first mid-air direction flip (f596): the engine's
-        # shared flight model does not reproduce l1ef4h's 9-row ground scan,
-        # so the flip frame and everything after it diverge.
-        if trace[i]['vx'] & 0x8000 and trace[i - 1]['vx'] & 0x8000 == 0:
-            break
         t = trace[i]
-        got = (int(e.wx), int(e.wy), e._vx_8_8 & 0xFFFF,
+        sign = -1 if t['vx'] & 0x8000 else 1
+        if sign != prev_sign and (t['f17'] & 0x80):
+            flips += 1
+        prev_sign = sign
+        got = (int(e.wx), int(e.wy), (e._vx_8_8 * e.dir) & 0xFFFF,
                e._vy_acc & 0xFFFF)
         exp = (t['x'], t['y'], t['vx'], t['vy'])
         checked += 1
         if got != exp:
             bad += 1
-            if bad <= 3:
+            if bad <= 5:
                 fail('round-2 trace f%d: engine %s != ROM %s'
                      % (t['frame'], got, exp))
     if not bad:
-        ok('round-2 trace: %d frames X/Y/VX/vy exact (init + 3 hops + arcs)'
-           % checked)
+        ok('round-2 trace: %d frames X/Y/signed-VX/vy exact (f487..f720, '
+           'past the first flip)' % checked)
+    else:
+        fail('round-2 trace: %d/%d frames differ' % (bad, checked))
+    if flips < 5:
+        fail('round-2 trace only covered %d mid-air direction flips (want 5)'
+             % flips)
+    else:
+        ok('round-2 trace covers %d mid-air direction flips (l1fef bounce)'
+           % flips)
+    # Terrain contacts: species 6 stays airborne almost the whole trace
+    # (232/234 frames), so its terrain contacts are the mid-air ledge bounces
+    # (the 5 direction flips above) plus the single grounded->airborne hop
+    # launch at f489.  Make sure the replay covered the launch transition.
+    launches = 0
+    for i in range(1, len(trace)):
+        if not (trace[i - 1]['f17'] & 0x80) and (trace[i]['f17'] & 0x80):
+            launches += 1
+    if launches < 1:
+        fail('round-2 trace never covered a grounded->airborne hop launch')
+    else:
+        ok('round-2 trace covers %d hop launch(es) + %d mid-air ledge '
+           'bounces (terrain contacts)' % (launches, flips))
 
 
 # ---------------------------------------------------------------------------
@@ -542,10 +567,39 @@ def test_art_round24_native():
            'emulator framebuffer (offset %d,%d)' % (opaque, dx, dy))
 
 
+def test_selector_uses_script():
+    """The handler reads the per-round 0xD2CC script, not a fixed pattern set.
+
+    Round 2 loads 0x38../0x3b.. while round 24 loads 0x98../0x9b.., and the
+    transient rounds 16/27/35 load 0xc6../0xbe../0x50...  All are decoded from
+    the native RAM script (ROM 0x1572 descriptor part 2), so a fixed
+    ``SPECIES6_PATTERNS`` table would be wrong for every round but 2.
+    """
+    cases = {
+        2: ((0x38, 0x3A, 0x3C, 0x3E), (0x3B, 0x39, 0x3F, 0x3D)),
+        24: ((0x98, 0x9A, 0x9C, 0x9E), (0x9B, 0x99, 0x9F, 0x9D)),
+        16: ((0xC6, 0xC8, 0xCA, 0xCC), (0xC9, 0xC7, 0xCD, 0xCB)),
+        27: ((0x50, 0x52, 0x54, 0x56), (0x53, 0x51, 0x57, 0x55)),
+        35: ((0xBE, 0xC0, 0xC2, 0xC4), (0xC1, 0xBF, 0xC5, 0xC3)),
+    }
+    for rnd, (right, left) in cases.items():
+        e = make_sp6(dir_=1)
+        e.round = rnd
+        got_r = tuple(e._species6_patterns())
+        e.dir = -1
+        got_l = tuple(e._species6_patterns())
+        if got_r != right or got_l != left:
+            fail('round %d selector: right=%s left=%s (want %s / %s)'
+                 % (rnd, got_r, got_l, right, left))
+        else:
+            ok('round %d selector: right 0x%02x.. / left 0x%02x.. (script)'
+               % (rnd, right[0], left[0]))
+
+
 def test_art_rounds_differ():
     """Round 2 and round 24 must draw different art at the same pattern numbers."""
     pal = [(i * 16, 0, 0) for i in range(16)]
-    pats = C.SPECIES6_PATTERNS[(0, 0)]
+    pats = tuple(atlas.species6_poses(2)[0][0])
     s2 = atlas.enemy_block(2, pats, pal)
     s24 = atlas.enemy_block(24, pats, pal)
     diff = sum(1 for y in range(16) for x in range(16)
@@ -573,7 +627,7 @@ def test_draw_uses_round_bank():
     e.round = 2
     surf = pygame.Surface((C.NATIVE_W, C.NATIVE_H), pygame.SRCALPHA)
     e.draw(surf, 0, pal, 0)
-    ref = atlas.enemy_block(2, C.SPECIES6_PATTERNS[(0, 0)], pal)
+    ref = atlas.enemy_block(2, tuple(atlas.species6_poses(2)[0][0]), pal)
     x, y = e.screen_pos(0, 0)
     bad = 0
     for yy in range(16):
@@ -605,6 +659,7 @@ def main():
     test_species6_lifecycle()
     test_art_round2_evidence()
     test_art_round24_native()
+    test_selector_uses_script()
     test_art_rounds_differ()
     test_draw_uses_round_bank()
     print('')

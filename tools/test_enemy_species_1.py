@@ -314,6 +314,83 @@ def test_ground_hit_bounce():
            % e.sp1_flags)
 
 
+def test_pose8_transient_art():
+    """POSE 8 (0x2B6D) draws the real transient script art, not POSE 2.
+
+    The 0x1572 loader copies the species-1 transient/hit script to RAM 0xD21B
+    (``02 02 02`` + poses).  Poses 6/7/8 come from that script, not from
+    ``pose % 6`` (which used to draw POSE 2 for POSE 8).  Validates both the
+    handler's pattern selection and the rendered pixels against the native
+    emulator VRAM at a real round-16 frame where the object is at POSE 8.
+    """
+    # 1. handler selection: pose 8 -> transient pose 8 (frame 0/1)
+    e = Enemy(1, 0, 0, species=1)
+    e.round = 16
+    e.dir = 1
+    e.anim = 0
+    e.anim_reload = 0x0A
+    e.sp1_state = 0x12
+    e.pose = 8
+    p0 = tuple(e._species1_patterns())
+    e.anim = 10                                   # second animation frame
+    p1 = tuple(e._species1_patterns())
+    trans = atlas.species1_transient_poses(16)
+    want0 = tuple(trans[8][0])
+    want1 = tuple(trans[8][1])
+    if p0 != want0 or p1 != want1:
+        fail('POSE 8 draws %s/%s (want transient %s/%s)'
+             % (p0, p1, want0, want1))
+    else:
+        ok('POSE 8 selects the transient script art 0x%02x../0x%02x.. (not '
+           'POSE 2)' % (want0[0], want1[0]))
+    # POSE 6/7 (0x2B89 floor transition) likewise use transient poses 6/7
+    e.anim = 0
+    e.pose = 6
+    p6 = tuple(e._species1_patterns())
+    e.pose = 7
+    p7 = tuple(e._species1_patterns())
+    if p6 != tuple(trans[6][0]) or p7 != tuple(trans[7][0]):
+        fail('POSE 6/7 transient selection wrong: %s / %s' % (p6, p7))
+    else:
+        ok('POSE 6/7 use transient poses 6/7 (0x2B89 floor transition)')
+
+    # 2. pixel check at a real native round-16 frame with POSE 8
+    import glob as _glob
+    frame = None
+    vram = None
+    for fn in sorted(_glob.glob('/tmp/sp/g_r16/f*.bin')):
+        fr = int(os.path.basename(fn)[1:6])
+        if fr < 491 or fr > 950:
+            continue
+        ram = _load_ram(fn)
+        b = 0xC2C0                                 # slot 4 object
+        if _ram8(ram, b) and _ram8(ram, b + 0x11) == 1 and \
+                _ram8(ram, b + 0x07) == 8:
+            frame = fr
+            vram = open(fn, 'rb').read()[:0x4000]
+            break
+    if frame is None:
+        print('SKIP POSE-8 pixel check (no native POSE-8 frame)')
+        return
+    pal = [(i * 16, 0, 0) for i in range(16)]
+    surf = atlas.species1_block(16, want0, pal)
+    got = _surface_indices(surf)
+    bad = 0
+    for i, p in enumerate(want0):
+        exp = _vram_pattern(vram, p)
+        ox, oy = (i % 2) * 8, (i // 2) * 8
+        for y in range(8):
+            for x in range(8):
+                if got[oy + y][ox + x] != exp[y][x]:
+                    bad += 1
+    if bad:
+        fail('POSE-8 block: %d px differ from native VRAM at frame %d'
+             % (bad, frame))
+    else:
+        ok('POSE-8 block: 256 px pixel-exact vs native VRAM at frame %d '
+           '(transient art)' % frame)
+
+
 # ---------------------------------------------------------------------------
 # 4. shot routing + hit reaction
 # ---------------------------------------------------------------------------
@@ -444,15 +521,18 @@ def test_per_round_art():
             print('SKIP round %d art (no %s)' % (rnd, path))
             continue
         vram = open(path, 'rb').read()[:0x4000]
-        for table in (C.SPECIES1_PATTERNS[rnd], C.SPECIES1_HIT_PATTERNS[rnd]):
-            for pats in table:
-                for p in pats:
-                    surf = atlas.species1_pattern(rnd, p, pal)
-                    got = _surface_indices(surf)
-                    exp = _vram_pattern(vram, p)
-                    total += 1
-                    if got != exp:
-                        bad += 1
+        # Every pattern in the walk (0xD200) and transient (0xD21B) scripts.
+        for table in (atlas.species1_walk_poses(rnd),
+                      atlas.species1_transient_poses(rnd)):
+            for pose in table:
+                for pats in pose:
+                    for p in pats:
+                        surf = atlas.species1_pattern(rnd, p, pal)
+                        got = _surface_indices(surf)
+                        exp = _vram_pattern(vram, p)
+                        total += 1
+                        if got != exp:
+                            bad += 1
         ok('species 1 round %d: all pose patterns match native VRAM'
            % rnd)
     if bad:
@@ -465,13 +545,15 @@ def test_per_round_art():
     # pattern numbers differ per round (0x63 in 16/39, 0x73 in 35, 0x7B in
     # 45).  Resolving round-16 numbers on round 45 must give different art -
     # that is what proves the per-round bank is actually wired.
-    if C.SPECIES1_PATTERNS[16][0] == C.SPECIES1_PATTERNS[45][0]:
+    w16 = atlas.species1_walk_poses(16)[0][0]
+    w45 = atlas.species1_walk_poses(45)[0][0]
+    if w16 == w45:
         fail('species-1 script pattern numbers must differ per round')
     else:
         ok('species-1 script pattern numbers differ per round (16: 0x63, '
            '35: 0x73, 45: 0x7B)')
-    correct = atlas.species1_block(45, C.SPECIES1_PATTERNS[45][0], pal)
-    wrong = atlas.species1_block(45, C.SPECIES1_PATTERNS[16][0], pal)
+    correct = atlas.species1_block(45, w45, pal)
+    wrong = atlas.species1_block(45, w16, pal)
     diff = sum(1 for y in range(16) for x in range(16)
                if correct.get_at((x, y)) != wrong.get_at((x, y)))
     if diff == 0:
@@ -527,7 +609,7 @@ def test_draw_uses_round_bank():
     e.pose = 3
     surf = pygame.Surface((C.NATIVE_W, C.NATIVE_H), pygame.SRCALPHA)
     e.draw(surf, 0, pal, 0)
-    ref = atlas.species1_block(16, C.SPECIES1_PATTERNS[16][3], pal)
+    ref = atlas.species1_block(16, atlas.species1_walk_poses(16)[3][0], pal)
     x, y = e.screen_pos(0, 0)
     bad = 0
     for yy in range(16):
@@ -594,6 +676,7 @@ def main():
     test_transition_timing()
     test_floor_transition_sets_mode3()
     test_ground_hit_bounce()
+    test_pose8_transient_art()
     test_shot_front_shrinks()
     test_shot_back_enters_hit_reaction()
     test_shot_vertical_branches()

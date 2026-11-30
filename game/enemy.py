@@ -145,6 +145,12 @@ class Enemy:
         self.sp1_hit_timer = 0         # ROM ix+0x1D during the hit reaction
         self._species1_initialised = False
         self._species6_initialised = False
+        # FLAGS3 (ix+0x17) bit2: the l1fefh rising-bounce suppress latch.
+        # Walkers (species 3/5/7) emerge with it set (native f17 = 0x6/0x86/
+        # 0xC6..) so the rising bounce only stops (vy = 0); species 6 emerges
+        # with it clear (native f17 = 0x82/0x83) so vy = -DY, a real mid-air
+        # bounce off a ledge.
+        self._f17_bit2 = True
         self._hit_frame = False        # the frame a shot landed (no movement)
         # species-6 group-spawn delay band (ROM 0xD000, 4 bytes per record).
         # Shared across all enemies of a round, like the ROM's global RAM
@@ -318,13 +324,17 @@ class Enemy:
         landed = False
         cols = [self._col(x0 + off) for off in C.ENEMY_FLIGHT_PROBE_COLS]
         if not falling:
-            # l1fcch: body row Y+9 (ix+0x21 == 0 keeps b=9); a solid cell means
-            # the body is pressed into a wall/ceiling -> vy = 0 (l1fefh, bit2
-            # of ix+0x17 is always set for walkers so there is no -vy bounce)
+            # l1fcch (bit1 clear = still rising): probe the body row Y+9
+            # (ix+0x21 == 0 keeps b=9).  A solid cell runs l1fefh: DY = 0 and
+            # vy = -DY -- UNLESS FLAGS3 bit2 is set (0x2001 `bit 2,a`), in
+            # which case the bounce is suppressed and vy = 0.  Species 5/3
+            # emerge with bit2 set (native f17 = 0x6/0x86/0xC6..), so they
+            # only stop; species 6 emerges with bit2 clear (native f17 =
+            # 0x82/0x83), so it genuinely bounces down off the ledge.
             if any(level.solid(c, self._row(y0 + C.ENEMY_FLIGHT_CEIL_OFF))
                    for c in cols):
                 move = 0.0
-                self._vy_acc = 0
+                self._vy_acc = 0 if self._f17_bit2 else -vy
         else:
             feet = y0 + self.body_h                # l1f38h: d = Y + ix+0x1c
             if any(level.solid(c, self._row(feet)) for c in cols):
@@ -860,6 +870,7 @@ class Enemy:
         self.anim_reload = 0
         self.timer_b = 1                            # ROM 0x079C spawner: TIMER_B = 1
         self.flags1 |= 0x01                         # 0x05C0 shape-reload "initialised"
+        self._f17_bit2 = False                      # species 6 emerges with FLAGS3 bit2 clear
         self._species6_initialised = True
 
     def _update_species6(self, level):
@@ -1192,32 +1203,48 @@ class Enemy:
         return C.SPECIES3_PATTERNS.get(key, C.SPECIES3_PATTERNS[(0, 0)])
 
     def _species1_patterns(self):
-        """(patterns) for the current species-1 pose/facing (ROM script 0xD200).
+        """(patterns) for the current species-1 pose/facing, from the RAM script.
 
-        Poses 0-5 are the six walk/climb poses (0 walk-left, 1 walk-right,
-        2 move-down, 3 move-up, 4 fall-left, 5 fall-right).  The hit
-        reaction uses the second script command at 0xD21B with pose_stride
-        2, so the pattern set advances every ANIM_RELOAD frames.
+        The 0x1572 loader copies the species-1 script to RAM 0xD200 (six walk
+        poses, frame_count 1) and a transient/hit segment to 0xD21B
+        (frame_count 2).  Poses 0-5 are the six walk/climb poses (0 walk-left,
+        1 walk-right, 2 move-down, 3 move-up, 4 fall-left, 5 fall-right); the
+        transient poses 6/7/8 (0x2B89 floor transition -> pose 6/7, 0x2B6D
+        ground hit -> pose 8) and the state-0x13/0x14 hit reaction all come
+        from the 0xD21B segment, where the pose stride is 2 frames.
         """
         rnd = self.round
+        frame = (self.anim // max(1, self.anim_reload)) % 2
+        trans = atlas.species1_transient_poses(rnd)
         if self.sp1_state in (0x13, 0x14):
-            table = C.SPECIES1_HIT_PATTERNS.get(
-                rnd, C.SPECIES1_HIT_PATTERNS_DEFAULT)
-            frame = (self.anim // max(1, self.anim_reload)) % 2
-            idx = ((self.pose & 0x01) * 2 + frame) % 4
-            return table[idx]
-        table = C.SPECIES1_PATTERNS.get(rnd, C.SPECIES1_PATTERNS_DEFAULT)
-        return table[self.pose % 6]
-    def _species6_patterns(self):
-        """(patterns) for the current species-6 pose/facing (evidence sets).
+            # hit reaction: transient pose 0/1 (facing) with 2-frame stride
+            if trans is not None:
+                return trans[self.pose & 0x01][frame]
+        if self.pose >= 6:
+            # transient poses 6/7/8 from the 0xD21B segment
+            if trans is not None and self.pose < len(trans):
+                return trans[self.pose][frame]
+        walk = atlas.species1_walk_poses(rnd)
+        if walk is not None:
+            return walk[self.pose % len(walk)][0]     # frame_count 1
+        return (0x38, 0x3A, 0x3C, 0x3E)               # last-resort fallback
 
-        Species 6 has a single walk pose (no walking animation); the pose byte
-        (ix+0x07) is 0 or 1 based on the direction bit, exactly like the ROM's
-        pattern writer at 0x05EB.
+    def _species6_patterns(self):
+        """(patterns) for the current species-6 pose/facing, from the RAM script.
+
+        The 0x1572 loader copies the species-6 script to RAM 0xD2CC
+        (``02 02 01`` + 8 pattern bytes = two frame_count-1 poses).  The pose
+        byte (ix+0x07) is 0 for facing right / 1 for facing left, so pose 0/1
+        selects the pose.  The pattern numbers differ per round (0x38.. in
+        round 2, 0x98.. in round 24) because C054 accumulates across the
+        round's descriptors.
         """
-        facing = 1 if self.dir < 0 else 0
-        key = (0, facing)
-        return C.SPECIES6_PATTERNS.get(key, C.SPECIES6_PATTERNS[(0, 0)])
+        poses = atlas.species6_poses(self.round)
+        pose = 0 if self.dir > 0 else 1
+        if poses is not None and pose < len(poses):
+            return poses[pose][0]                     # frame_count 1
+        return (0x38, 0x3A, 0x3C, 0x3E) if pose == 0 \
+            else (0x3B, 0x39, 0x3F, 0x3D)             # last-resort fallback
 
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         if self.state == self.COLLECTED:
