@@ -523,7 +523,13 @@ class BonusRoundScene(Scene):
         self.hud.draw_time(surf, spr)
 
     def _draw_message_screen(self, surf):
-        """The tally / snail message screen (ROM 0x37D3, state 6 tally)."""
+        """The tally / snail message screen (ROM 0x37D3, state 6 tally).
+
+        ROM layout (verified against /tmp/br8/f01300.ppm): 2 columns x 3 rows
+        of 16x16 item icons with per-item scores, no item-name labels, then
+        BONUS <total> centred below.  The previous single-column layout with
+        labels overlapped the score column for the 11-12 char names.
+        """
         bg, spr = self.app.palette('round_intro')
         surf.fill((0, 0, 0))
         if self.mode == 'message':
@@ -533,18 +539,27 @@ class BonusRoundScene(Scene):
             atlas.text(surf, "BUT DON'T TOUCH THE DENDEN!", 16, 96, bg)
             return
         # tally: 6 item icons + per-item values + BONUS <total>
+        # ROM layout (verified /tmp/br8/f01300.ppm): 2 columns x 3 rows,
+        # icons at x=64/128, scores at x=160/224, no item-name labels.
+        # Scores are variable-width (ROM prints BCD value + trailing 0,
+        # i.e. displayed = 10 x stored, no zero-padding).  The SMS font is
+        # 6 px wide, so we use spacing=6 to keep the right column inside
+        # the 256 px active area.
         atlas.text(surf, 'BONUS GAME', 88, 24, bg)
         y = 56
         for e in range(6):
+            col = e // 3          # 0 = left, 1 = right
+            row = e % 3
+            x_icon = 64 + col * 64
+            x_score = 160 + col * 64
+            yy = y + row * 24
             icon = C.BONUS_ITEM_ICONS.get(e + 1)   # BONUSROUND
             if icon:
-                cells = [(0, 0), (1, 0), (0, 1), (1, 1)]
                 for i, t in enumerate(icon):
                     surf.blit(atlas.bg_tile(C.NAMETABLE_TILE_BASE | t, bg),
-                              (64 + (i % 2) * 8, y + (i // 2) * 8))
-            atlas.text(surf, C.BONUS_ITEM_NAMES[e + 1], 88, y, bg)  # BONUSROUND
-            atlas.text(surf, '%06d' % self.per_item[e], 176, y, bg)
-            y += 24
-        atlas.text(surf, 'BONUS %06d' % self.total, 72, y + 8, bg)
+                              (x_icon + (i % 2) * 8, yy + (i // 2) * 8))
+            # ROM tally screen has NO item-name labels (verified /tmp/br8/f01300)
+            atlas.text(surf, '%d' % self.per_item[e], x_score, yy, bg, spacing=6)
+        atlas.text(surf, 'BONUS %d' % self.total, 72, y + 72 + 8, bg, spacing=6)
         if self.perfect:
-            atlas.text(surf, 'PERFECT BONUS', 72, y + 28, bg)
+            atlas.text(surf, 'PERFECT BONUS', 72, y + 72 + 28, bg, spacing=6)
