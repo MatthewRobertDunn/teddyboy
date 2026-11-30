@@ -100,6 +100,10 @@ DEATH_HIDDEN_FRAMES = 30                 # MEASURED: state 0xC026 0 for ~30f
                                          # before the float starts
 DEATH_FLOAT_FRAMES = 180                 # MEASURED: float runs ~137f to Y=0,
                                          # then off-screen at ~f924 (~180f)
+DEATH_POSE_FRAMES = 7                    # MEASURED (d_play f869-f1044, state
+                                         # 0xC026=1): SAT slots 7-12 cycle
+                                         # FLOAT_A -> FLOAT_B -> FLOAT_C every
+                                         # 7 frames while the ghost rises
 ROUND_CARD_FRAMES = 130                  # MEASURED: card visible ~130 frames
 
 # ------------------------------------------------------------------- bullets
@@ -170,6 +174,13 @@ PLAYER_PATTERNS_WALK_B = (36, 34, 40, 38, 44, 42)
 PLAYER_PATTERNS_FLOAT_A = (21, 22, 23, 24, 25, 26)
 PLAYER_PATTERNS_FLOAT_B = (27, 28, 29, 30, 31, 32)
 PLAYER_PATTERNS_FLOAT_C = (33, 34, 35, 36, 37, 38)
+# Death float poses (SAT slots 7-12 while 0xC026 = 1).  At the hidden->float
+# transition the ROM REWRITES VRAM sprite patterns 21-38 with the white ghost
+# art (measured d_play f00868: VRAM 21-38 change, patterns use only palette
+# index 4 = white; the pre-rewrite walk art is what patterns 21-38 hold during
+# play).  These tuples name the rewritten patterns; atlas.death_pattern()
+# resolves them to the ghost copies (atlas indices 77-94, pixel-identical to
+# the float-time emulator VRAM).
 # Enemy blocks (MEASURED from SAT slots 13+/51+ in d_play, 2x3 of 8x8, same
 # TL,TR,ML,MR,LL,LR order as the player).  Walk frame B is the player's walk
 # frame A shifted by +0x2F (24,22,28,26,32,30 -> 71,69,75,73,79,77); walk

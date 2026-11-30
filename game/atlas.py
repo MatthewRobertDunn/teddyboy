@@ -155,9 +155,18 @@ _spr_index = None         # vram pattern number -> atlas index
 # VRAM pattern k-1) but a few patterns were re-extracted twice: the first copy
 # is garbage, the second is the real art.  Verified pixel-exact against the
 # emulator VRAM (d_play/f00618): for these vram numbers the second copy is the
-# one that matches the SMS VDP.  (The 24 junk entries at atlas indices 74-97
-# duplicate vram 21-38/63/76 and are wrong; first-copy-wins ignores them.)
+# one that matches the SMS VDP.
 _SPR_DUPLICATE_FIX = {24: 26, 36: 39, 61: 54, 75: 69, 76: 70}
+
+# The ROM REWRITES VRAM sprite patterns 21-38 with the white ghost art when the
+# death state machine goes 0 (hidden) -> 1 (float) - measured in d_play: at
+# f00868 (0xC026 0->1) VRAM 21-38 change from the walk art to patterns whose
+# pixels use only palette index 4 (white).  sprite_patterns.json holds those
+# rewritten (death-time) patterns as SECOND copies at atlas indices 77-94;
+# each was verified pixel-identical to the float-time emulator VRAM
+# (d_play/f00880.bin, sprite base 0x0000, 32 bytes/pattern, bit-plane 4bpp).
+# Walk/idle rendering keeps using the first copies via _spr_index.
+_SPR_DEATH_INDEX = {vn: 77 + (vn - 21) for vn in range(21, 39)}
 
 
 def _build_spr_index():
@@ -239,6 +248,33 @@ def sprite_pattern(pattern, spr_pal):
             s = _surface(d['pixels'], spr_pal, transparent_first=True)
         _spr_cache[key] = s
     return _spr_cache[key]
+
+
+_spr_death_cache = {}
+
+
+def death_pattern(pattern, spr_pal):
+    """Sprite pattern as the ROM rewrote it into VRAM at death time.
+
+    ``pattern`` is the VRAM pattern number (21-38 during the death float).
+    The atlas stores the death-time (white ghost) copy separately from the
+    walk-time copy; this resolves to the death-time one (atlas indices
+    77-94, pixel-identical to float-time emulator VRAM) and renders it with
+    the given sprite palette, exactly like :func:`sprite_pattern`.
+    """
+    key = (pattern, tuple(spr_pal))
+    if key not in _spr_death_cache:
+        idx = _SPR_DEATH_INDEX.get(pattern)
+        d = None if idx is None else \
+            _json('sprite_patterns.json')['tiles'].get(str(idx))
+        if d is None:
+            _warn_once('spr-death:%d' % pattern,
+                       'no death art for sprite pattern %d' % pattern)
+            s = pygame.Surface((TILE, TILE), pygame.SRCALPHA)
+        else:
+            s = _surface(d['pixels'], spr_pal, transparent_first=True)
+        _spr_death_cache[key] = s
+    return _spr_death_cache[key]
 
 
 def glyph(ch, pal):

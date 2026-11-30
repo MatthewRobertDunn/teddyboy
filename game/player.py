@@ -87,8 +87,15 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
   frame right after the press, f461 of c4_left/c5_walkL/walk_b, and
   f464-f471 of walk_b under the ceiling) and restarts a fresh 5 px / 4 f
   cadence on the next free step.
-* Death float is unchanged and is the only thing that moves the sprite
-  vertically: enemy contact -> hidden ~30 f -> float up at 0.625 px/frame.
+* Death (0xC026 machine: 3 -> 0 hidden -> 1 float): the hidden phase draws
+  nothing; at the 0 -> 1 transition the ROM REWRITES VRAM sprite patterns
+  21-38 with the white ghost art (measured d_play f00868: VRAM 21-38 change,
+  pixels use only palette index 4 = white), then the SAT slots 7-12 cycle
+  (21..26) -> (27..32) -> (33..38) every 7 frames while the ghost floats up
+  at 0.625 px/frame (5 px per 8 frames, measured idle2 f747-f883).  The
+  engine composes the same three poses from atlas.death_pattern() (the
+  death-time VRAM copies), so the rendered ghost is pixel-identical to the
+  emulator (verified 0/130 px mismatch vs d_play/f00880.ppm).
 """
 import pygame
 
@@ -527,22 +534,31 @@ class Player:
             self.anim_timer = 0
             self.anim_index ^= 1
 
-    def sprite_name(self):
-        """Pattern tuple (SAT slots 7-12) or extracted block name for the
-        player's 2x3 sprite.
+    # Death float poses: the SAT slots 7-12 cycle these three tuples every
+    # DEATH_POSE_FRAMES (7) frames while 0xC026 = 1 (measured d_play
+    # f869-f1044).  The pattern NUMBERS are the same 21-38 that hold walk art
+    # during play; at death the ROM rewrites their VRAM data to the white
+    # ghost, which atlas.death_pattern() resolves.
+    DEATH_POSES = (C.PLAYER_PATTERNS_FLOAT_A,
+                   C.PLAYER_PATTERNS_FLOAT_B,
+                   C.PLAYER_PATTERNS_FLOAT_C)
 
-        The walk/idle poses are composed from the atlas sprite patterns so
-        each facing uses its own art (the ROM keeps separate pattern data for
-        each facing; SMS sprites cannot be flipped) - no runtime mirroring.
-        The death/float states use the extracted ghost PNG block
-        (player_21_22_23_24_25_26.png - the ROM's ghost art for patterns
-        21-26, captured from the emulator at death time).
+    def sprite_name(self):
+        """Pattern tuple (SAT slots 7-12) for the player's 2x3 sprite.
+
+        Walk/idle poses are composed from the atlas sprite patterns so each
+        facing uses its own art (the ROM keeps separate pattern data for each
+        facing; SMS sprites cannot be flipped) - no runtime mirroring.
+
+        Death states (HURT hidden / FLOAT visible) return the death-float
+        pose tuples; during the float the pose cycles A -> B -> C every
+        DEATH_POSE_FRAMES frames (measured on the ROM SAT).  The HURT phase
+        is never drawn (scenes/play.py skips the blit), matching the ROM's
+        hidden phase.
         """
         if self.state in (self.STATE_HURT, self.STATE_FLOAT):
-            # death sequence: the ROM rewrites patterns 21-26 with the
-            # ghost art; the extracted PNG has the correct white ghost
-            # with the proper SMS DAC palette
-            return 'player_21_22_23_24_25_26'
+            pose = (self.float_timer // C.DEATH_POSE_FRAMES) % len(self.DEATH_POSES)
+            return self.DEATH_POSES[pose]
         if self.walk_anim_frame:
             return ((self.RIGHT_WALK_A, self.RIGHT_WALK_B)
                     if not self.facing_left
@@ -552,16 +568,15 @@ class Player:
 
     def draw(self, surf, spr_pal):
         name = self.sprite_name()
-        if isinstance(name, str):
-            # float/hurt: extracted death-float block (already correct art)
-            img = atlas.extracted(name)
-        else:
-            # walk/idle: compose the 2x3 sprite from the atlas sprite
-            # patterns, choosing the facing by the tuple (no mirroring)
-            img = pygame.Surface((16, 24), pygame.SRCALPHA)
-            for row in range(3):
-                for col in range(2):
-                    img.blit(atlas.sprite_pattern(name[row * 2 + col], spr_pal),
-                             (col * 8, row * 8))
+        # death states use the ROM's death-time (rewritten, white ghost) VRAM
+        # patterns; walk/idle use the regular atlas sprite patterns
+        death = self.state in (self.STATE_HURT, self.STATE_FLOAT)
+        img = pygame.Surface((16, 24), pygame.SRCALPHA)
+        for row in range(3):
+            for col in range(2):
+                p = name[row * 2 + col]
+                tile = (atlas.death_pattern(p, spr_pal) if death
+                        else atlas.sprite_pattern(p, spr_pal))
+                img.blit(tile, (col * 8, row * 8))
         # the SMS VDP draws a sprite one scanline below its SAT Y value
         surf.blit(img, (self.x, self.y + 1))
