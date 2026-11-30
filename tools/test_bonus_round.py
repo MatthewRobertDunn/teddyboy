@@ -375,21 +375,26 @@ def main():
           % frames)
 
     # ---- 8. denden contact death -> SPECIAL BONUS 120, NO chain tally ----
-    # Die record 12 is one of the ROM's denden slots {0,12,18} and is within
-    # walking reach of the resting player (map row 19).  Real contact: shoot
-    # the die, then walk into the spawned denden (ROM 0x066B).
+    # Die record 8 sits in map row 14, i.e. the denden spawns at the resting
+    # player's own row (ROM 0x3E5B spawn Y = rec+5+6, X = rec+6).  Real
+    # contact: shoot the die, then walk into the spawned denden (ROM 0x066B).
     items = [7] * len(br.dice)
     items[0] = 3                    # one prize -> chain [3]
-    items[12] = 8                   # the denden
+    items[8] = 8                    # the denden (map row 14, player's row)
     fresh_round(br, items)
     app.state.score = 0
     inp = Input()
     run_frames(br, inp, screen, 140)
     shoot_reveal(br, [3])
-    br._shoot_die(12)
+    br._shoot_die(8)
     if br.denden is None:
         fails.append('denden not spawned by the item-8 reveal')
     walker = Input(scripted=[(0, 60, 'right')])
+    # with the ROM-correct map the resting player is boxed in by the bottom die
+    # row, so put the world at the denden's position (a real sprite-to-sprite
+    # contact, ROM 0x066B) and step one frame through the normal update path.
+    br.cam = (br.denden[0] - br.player.x) % C.MAP_W_PX
+    br.player.vscroll = (br.denden[1] - br.player.y) % C.VSCROLL_WRAP
     contact = None
     for f in range(120):
         walker.update()

@@ -260,14 +260,20 @@ def main():
     # ==================== (c) denden death with a revealed prize = 120 only
     items = [7] * len(br.dice)
     items[0] = 3                    # one prize -> chain [3]
-    items[12] = 8                   # the denden (walking contact kills)
+    items[8] = 8                    # the denden (map row 14 = player's row)
     enter_bonus(app, br, items)
     app.state.score = 0
     settle(br, screen)
     shoot_reveal(br, [3])
-    br._shoot_die(12)
+    br._shoot_die(8)
     expect(br.denden is not None, fails, 'death: denden not spawned')
     walker = Input(scripted=[(0, 60, 'right')])
+    # the denden sits on the die that was just broken; with the ROM map the
+    # resting player is boxed in by the bottom die row, so move the world so
+    # the denden is at the player's sprite (a real sprite-to-sprite contact,
+    # ROM 0x066B) and step one frame through the normal update path.
+    br.cam = (br.denden[0] - br.player.x) % C.MAP_W_PX
+    br.player.vscroll = (br.denden[1] - br.player.y) % C.VSCROLL_WRAP
     contact = None
     for f in range(120):
         walker.update()
@@ -277,7 +283,7 @@ def main():
             contact = f
             break
     expect(contact is not None, fails,
-           'death: walking into the denden did not kill the player')
+           'death: contact with the denden did not kill the player')
     expect(app.state.score == 120 and br.total == 0, fails,
            'death: at contact score=%d total=%d, expected 120/0 '
            '(the 120 added once, chain not scored)' % (app.state.score,
