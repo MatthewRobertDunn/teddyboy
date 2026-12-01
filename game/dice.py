@@ -13,8 +13,13 @@ The mechanic, one frame-exact loop per round:
   cycle 0x90-group -> 0x8C-group -> 0x88-group -> 0x84-group -> erased.
 * ONE global scheduler (ROM 0xC041 budget / 0xC042 frames-to-next-tick) is
   shared by every die in the round: init budget 8, first tick after 30 frames,
-  then one tick every 40 frames.  A tick decrements the FIRST die record with
-  pips>0, hatches one monster from it and repaints its face on the same frame.
+  then one tick every 40 frames.  A tick finds the FIRST die record with pips>0
+  and hatches its whole batch: species 6/7 hatch all remaining pips at once
+  (batch = etype), species 1-5 and 8 hatch one monster.  The budget must cover
+  the batch (0x076C), then decrements once per copy (0x0792).  Each copy gets
+  the record index (+0x1F), a per-copy ordinal (+0x20, batch..1) and
+  TIMER_B (+0x1D, (batch-ordinal)*4+1 -> 1/5/9/13).  The face is re-stamped or
+  erased on the NEXT frame (0xC032 -> VBlank 0x0D3B), not the spawn frame.
 * The hatched monster wobbles in place as an 8x8 blob (ROM type 0x11) for
   exactly 16 frames, then promotes to its species (types 1-7) and patrols using
   the shared Enemy code.
@@ -79,6 +84,10 @@ class Die:
     def __init__(self, index, etype, species, col, row, map_offset):
         self.index = index
         self.etype = etype                  # entity type = block art (0-6)
+        # +2 species: keep the RAW level-data value (1-8) for the scheduler's
+        # batch filter (ROM 0x075F tests it before the 0x07B0 remap) and the
+        # remapped dispatch value for the object latch.
+        self.level_species = species
         self.species = 7 if species == 8 else species   # ROM 0x07B0 remap
         self.col = col % C.MAP_COLS
         self.row = row % (C.VSCROLL_WRAP // C.TILE)
@@ -157,7 +166,7 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
     # Eyeball state-chain types (ROM object +0x00, measured shoot3 k10)
     EB_S10, EB_S16, EB_S1B, EB_S17, EB_S18 = 0x10, 0x16, 0x1B, 0x17, 0x18
 
-    def __init__(self, die, manager, variant=0):
+    def __init__(self, die, manager, variant=0, spawn_batch=1, timer_b=1):
         super().__init__(die.species, die.col, die.row, variant,
                          species=die.species)
         self.round = getattr(manager.level, 'index', None)
@@ -165,15 +174,17 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
         # docstring): object +9 = X, +0xB = Y, SAT = (X-1, Y-vscroll)
         self.wx = die.spawn_x % C.MAP_W_PX
         self.wy = die.spawn_y % C.VSCROLL_WRAP
-        # ROM sub_079CH spawner fields: +0x1F = the die record index and
-        # +0x1D = TIMER_B = (L-B)*4+1 (at least 1).  The engine spawns one
-        # monster per scheduler tick, so every monster is a batch-of-1 with
-        # its own 4-byte 0xD000 record and the spawner's minimum TIMER_B = 1
-        # (the ROM batches species 6/7, but the one-per-tick model keeps the
-        # spawn count and per-die band record instead of the batch stagger).
+        # ROM sub_079CH spawner fields: +0x1F = the die record index,
+        # +0x20 = per-copy ordinal (the Z80 B loop counter, running from the
+        # batch size down to 1), +0x1D = TIMER_B = (batch - ordinal)*4 + 1.
+        # Native round-2/round-11 spawns confirm ordinal 4/3/2/1 paired with
+        # TIMER_B 1/5/9/13.  Species 6/7 dice hatch their whole remaining-pip
+        # count as one batch on a single scheduler tick (ROM 0x071D/0x079C);
+        # species 1-5 and 8 hatch one monster per tick (batch=1, ordinal=1,
+        # TIMER_B=1).
         self._spawn_rec = die.index
-        self._spawn_batch = 1
-        self.timer_b = 1
+        self._spawn_batch = spawn_batch
+        self.timer_b = timer_b
         self.die = die
         self.manager = manager
         self.type = die.species          # object type = the species (1-7)
@@ -522,6 +533,12 @@ class DiceManager:
         self.budget = C.DIE_TICK_BUDGET_INIT          # 8 (measured sess1)
         self.frames_to_tick = C.DIE_TICK_FIRST_FRAMES  # 0x1E (ROM 0x1E8B)
         self.spawns = 0                                # facing alternation
+        # ---- pending block stamp (ROM 0xC032 consumed by VBlank 0x0D3B).
+        # The scheduler parks the record whose 3x3 block must be re-stamped
+        # and blitted; the next frame's VBlank path performs the repaint, so
+        # the die face/erase lands one frame after the spawn (native round-2:
+        # spawn frame 471 still shows the 4-pip face, frame 472 is erased).
+        self._pending_die = None
         # ---- round timer unit (ROM 0xC030=0x32, 0xC031 counter)
         self.timer_unit = C.TIMER_UNIT_INIT
         self.unit_expired = False
@@ -587,9 +604,21 @@ class DiceManager:
 
     # ---------------------------------------------------------------- update
     def update(self):
-        """One frame: scheduler tick, timer unit.  Returns the event log."""
+        """One frame: pending block stamp, timer unit, scheduler tick."""
         self.frame += 1
         ev = []
+        # pending block stamp (ROM 0x0142 VBlank -> 0x0D3B pending_place):
+        # the record parked by the previous scheduler tick is re-stamped
+        # (remaining pips) or erased (pips == 0) and blitted to VRAM here,
+        # one frame after the spawn.
+        if self._pending_die is not None:
+            die = self._pending_die
+            self._pending_die = None
+            if die.pips == 0:
+                self._erase_die(die)
+                ev.append((self.frame, 'die %d erased' % die.index))
+            else:
+                self._stamp_block(die, die.pips)
         # timer unit (ROM 0x1EEB): dec per frame, refill 0x32 per collect.
         # Nothing visible happens on expiry in the traced sessions (the TIME
         # bar is the authoritative timer), so it is an internal counter.
@@ -598,40 +627,89 @@ class DiceManager:
             self.unit_expired = True
             self.unit_expiry_count += 1
             ev.append((self.frame, 'timer_unit_expired'))
-        # scheduler: every frame dec frames-to-next-tick; on 0 reload 40, dec
-        # the budget and fire ONE tick (ROM 0x071D/0x079C)
-        if self.budget > 0:
-            self.frames_to_tick -= 1
-            if self.frames_to_tick <= 0:
-                self.frames_to_tick = C.DIE_TICK_PERIOD_FRAMES   # 0x28
-                self.budget -= 1
-                ev.extend(self._tick())
+        # scheduler: every frame dec frames-to-next-tick; on 0 reload 40 and
+        # fire one tick (ROM 0x071D/0x079C).  The budget is decremented
+        # INSIDE _tick() once per created monster (the ROM's djnz loop at
+        # 0x078B does `mem[0xC041] -= 1` per init_object call), and the
+        # budget-vs-batch check happens there too.
+        self.frames_to_tick -= 1
+        if self.frames_to_tick <= 0:
+            self.frames_to_tick = C.DIE_TICK_PERIOD_FRAMES   # 0x28
+            ev.extend(self._tick())
         self.events.extend(ev)
         return ev
 
     def _tick(self):
-        """One hatch tick: dec the FIRST die with pips>0, spawn one monster,
-        repaint its face (ROM 0x079C + 0x07D3)."""
+        """One hatch tick: dec the FIRST die with pips>0, spawn its batch,
+        repaint its face (ROM 0x071D/0x079C/0x07D3).
+
+        Batch size: raw level-data species 6/7 use the die's remaining pips
+        (the etype = copies to hatch); species 1-5 and 8 use 1.  The budget
+        must cover the whole batch before starting (ROM 0x076C `cp (hl);
+        jr c`), then decrements once per created monster (0x0792).  Each
+        copy gets a per-copy ordinal (+0x20): the first-spawned copy
+        receives the batch size, the last receives 1, so the 0xD000
+        delay-band index ``rec*4 + ordinal - 1`` walks backward through the
+        band and TIMER_B (+0x1D) = (batch - ordinal)*4 + 1 -> 1/5/9/13.
+        """
         die = next((d for d in self.dice if d.pips > 0), None)
         if die is None:
             return []
-        die.pips -= 1
-        ev = [(self.frame, 'tick die=%d pips=%d' % (die.index, die.pips))]
-        if die.pips == 0:
-            self._erase_die(die)
-            ev.append((self.frame, 'die %d erased' % die.index))
+
+        # ---- batch size (ROM 0x075F-0x076A) -------------------------------
+        # The ROM tests the RAW level-data species at 0x0762: species 6/7
+        # batch their remaining pips, species 1-5 AND 8 spawn one.  Species 8
+        # is remapped to 7 later in init_object (0x07B0), so the batch filter
+        # must use level_species, not the latched die.species.
+        if die.level_species in (6, 7):
+            batch = die.pips                 # remaining pips = etype
         else:
-            self._stamp_block(die, die.pips)
-        # spawn: skipped when the 8 monster slots are full, but the pip is
-        # still spent (ROM scans k4-k11 for a free record)
-        if die.species > 0 and self._live_monsters() < C.DIE_MONSTER_SLOTS:
-            m = DiceMonster(die, self, variant=self.spawns)
-            self.spawns += 1
-            self.enemies.enemies.append(m)
-            ev.append((self.frame, 'hatch die=%d species=%d at (%d,%d)'
-                       % (die.index, die.species, die.spawn_x, die.spawn_y)))
-        elif die.species > 0:
-            ev.append((self.frame, 'hatch skipped (object list full)'))
+            batch = 1                        # species 1-5, 8
+
+        # ---- budget must cover the whole batch (ROM 0x076C) ---------------
+        if self.budget < batch:
+            return []                        # insufficient budget: no spawn,
+                                             # no pip consumption, no repaint
+
+        # ---- consume pips; defer the face repaint/erase to next frame ----
+        # ROM 0x0776 parks the record pointer in 0xC032; the VBlank path
+        # (0x0142 -> 0x0D3B) re-stamps the block one frame later.  Native
+        # round 2: spawn frame 471 still shows the 4-pip face, frame 472 is
+        # erased.
+        die.pips -= batch
+        self._pending_die = die
+        ev = [(self.frame, 'tick die=%d pips=%d batch=%d'
+               % (die.index, die.pips, batch))]
+
+        # ---- spawn the batch ----------------------------------------------
+        if die.species > 0:
+            live = self._live_monsters()
+            slots_free = C.DIE_MONSTER_SLOTS - live
+            spawned = 0
+            for i in range(batch):
+                if spawned >= slots_free:
+                    ev.append((self.frame,
+                               'hatch skipped (object list full)'))
+                    break
+                # Per-copy ordinal: the Z80 B loop counter runs from the
+                # batch size down to 1, so the first-spawned copy gets
+                # ordinal `batch` and the last gets 1.  TIMER_B is
+                # (batch - ordinal)*4 + 1 -> 1, 5, 9, 13 for a batch of 4
+                # (native round-2/round-11 object dumps).
+                ordinal = batch - i
+                copy_timer_b = (batch - ordinal) * 4 + 1
+                m = DiceMonster(die, self, variant=self.spawns,
+                                spawn_batch=ordinal,
+                                timer_b=copy_timer_b)
+                self.enemies.enemies.append(m)
+                self.budget -= 1            # ROM 0x0792: budget-- per copy
+                self.spawns += 1
+                spawned += 1
+                ev.append((self.frame,
+                           'hatch die=%d species=%d at (%d,%d) ordinal=%d '
+                           'timer_b=%d'
+                           % (die.index, die.species, die.spawn_x,
+                              die.spawn_y, ordinal, copy_timer_b)))
         return ev
 
     def _live_monsters(self):
