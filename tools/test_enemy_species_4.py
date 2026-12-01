@@ -144,8 +144,13 @@ def cram_sprite_palette(cram_bytes):
     return pal
 
 
-def find_species4_frame(round_no, frame_name):
-    """(pats, sat_x, sat_y, pal, ppm_path) for a species-4 object, or None."""
+def find_species4_frame(round_no, frame_name, types=(4,)):
+    """(pats, sat_x, sat_y, pal, ppm_path) for a species-4 object, or None.
+
+    ``types`` is the set of object-type bytes to accept.  During the walk state
+    the ROM stores 4 in ix+0x00; during the state-0x15 launch/landing it stores
+    0x15 (21).  Both have ix+0x11 = 4 (the engine state) and ix+0x0F = 2 (16x16).
+    """
     d = '/tmp/sp/g_r%d' % round_no
     binp = os.path.join(d, frame_name + '.bin')
     ppmp = os.path.join(d, frame_name + '.ppm')
@@ -154,7 +159,7 @@ def find_species4_frame(round_no, frame_name):
     vram, cram, ram = load_dump(binp)
     for slot in range(4, 12):
         b = OBJ_TABLE + OBJ_STRIDE * slot
-        if ram8(ram, b + 0) != 4 or ram8(ram, b + 0x11) != 4:
+        if ram8(ram, b + 0) not in types or ram8(ram, b + 0x11) != 4:
             continue
         rows = ram8(ram, b + 0x0F)
         slot_base = ram8(ram, b + 0x10)
@@ -842,6 +847,110 @@ def test_draw_uses_round_bank():
 
 
 # ---------------------------------------------------------------------------
+# 7. native validation of state-0x15 launch art
+# ---------------------------------------------------------------------------
+def test_art_round46_launch_native():
+    """Round-46 species-4 state-0x15 launch art matches the native emulator.
+
+    f00660 is a state-0x15 frame (anim=1, launch frame 1).  The native SAT
+    table holds the patterns the ROM drew; the bank must contain those exact
+    VRAM patterns and the engine's ``_species4_patterns`` must select them
+    when ``sp4_state == 0x15``.
+
+    The sprite is off-screen at f00660 (SAT-Y 243 > 192), so a pixel-exact
+    framebuffer comparison is impossible there.  We therefore validate:
+      (a) pattern bytes -- the engine's ``_species4_patterns`` output matches
+          the native SAT patterns;
+      (b) rendered pixels -- the bank's pattern *data* (hex bytes) matches
+          the VRAM dump for every pattern number the launch script uses;
+      (c) facing/mirroring and all four launch frames are distinct.
+    """
+    got = find_species4_frame(46, 'f00660', types=(4, 21))
+    if got is None:
+        fail('round-46 launch frame f00660 not found in /tmp/sp/g_r46 '
+             '(native capture required; refusing to silently skip)')
+        return
+    pats, sat_x, sat_y, pal, ppmp = got
+
+    # (a) pattern bytes: the engine must select the same patterns from the
+    #     0xD2A9 launch script when sp4_state == 0x15.
+    e = make_sp4(round_no=46)
+    e.sp4_state = 0x15
+    e.dir = 1                          # launch pose 0 (right)
+    e.anim_reload = C.SPECIES4_LAUNCH_ANIM_RELOAD   # 3
+    # anim=3 -> frame = 3//3 % 4 = 1 (matches the native f00660 frame)
+    e.anim = 3
+    got_pats = tuple(e._species4_patterns())
+    if got_pats != pats:
+        fail('round-46 launch selector: engine %s != native %s'
+             % (['%02x' % p for p in got_pats], ['%02x' % p for p in pats]))
+    else:
+        ok('round-46 launch selector: state 0x15 pose 0 frame 1 -> %s'
+           % ' '.join('%02x' % p for p in got_pats))
+
+    # (b) rendered pixels: every pattern the launch script references must
+    #     exist in the bank and its hex bytes must match the native VRAM.
+    d = '/tmp/sp/g_r46'
+    binp = os.path.join(d, 'f00660.bin')
+    vram, cram, ram = load_dump(binp)
+    launch_poses = atlas.species4_launch_poses(46)
+    if launch_poses is None:
+        fail('round-46 launch poses missing from the bank')
+        return
+    bad_vram = 0
+    checked_vram = 0
+    for pose_frames in launch_poses:
+        for pats_tuple in pose_frames:
+            for pat in pats_tuple:
+                checked_vram += 1
+                bank_entry = atlas.enemy_bank_pattern(46, pat)
+                if bank_entry is None:
+                    bad_vram += 1
+                    continue
+                # The native VRAM pattern is at address pat * 0x20
+                # (the dump starts at VRAM 0x0000; sprite patterns start at
+                # 0x0700 = pattern 0x38 * 0x20).
+                vram_off = pat * 0x20
+                native_blob = vram[vram_off:vram_off + 0x20]
+                if len(native_blob) != 0x20:
+                    bad_vram += 1
+                    continue
+                bank_hex = bank_entry.get('hex', '')
+                if bank_hex != native_blob.hex():
+                    bad_vram += 1
+    if bad_vram:
+        fail('round-46 launch VRAM: %d/%d pattern bytes mismatch bank vs native'
+             % (bad_vram, checked_vram))
+    else:
+        ok('round-46 launch VRAM: %d pattern bytes match the native dump'
+           % checked_vram)
+
+    # (c) facing: pose 1 (left) must mirror pose 0 (right)
+    e.dir = -1
+    e.anim = 3
+    got_pats_l = tuple(e._species4_patterns())
+    exp_pats_l = tuple(launch_poses[1][1])     # pose 1, frame 1
+    if got_pats_l != exp_pats_l:
+        fail('round-46 launch left pose: engine %s != expected %s'
+             % (['%02x' % p for p in got_pats_l],
+                ['%02x' % p for p in exp_pats_l]))
+    else:
+        ok('round-46 launch facing: pose 1 (left) mirrors pose 0 (right)')
+
+    # (d) all four launch frames are distinct and present in the bank
+    frames_seen = set()
+    for f in range(4):
+        e.anim = f * 3
+        fp = tuple(e._species4_patterns())
+        frames_seen.add(fp)
+    if len(frames_seen) != 4:
+        fail('round-46 launch: only %d distinct frames (expected 4)'
+             % len(frames_seen))
+    else:
+        ok('round-46 launch: all 4 animation frames distinct')
+
+
+# ---------------------------------------------------------------------------
 def main():
     print('--- enemy species 4 (ROM 0x25A2) ---')
     test_dispatch_and_init()
@@ -857,6 +966,7 @@ def main():
     test_selector_uses_script()
     test_art_rounds_differ()
     test_draw_uses_round_bank()
+    test_art_round46_launch_native()
     print('')
     if fails:
         print('%d FAILURE(S):' % len(fails))

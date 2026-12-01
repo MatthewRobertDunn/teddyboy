@@ -94,6 +94,7 @@ SPECIES_SCRIPT_DEST = {
     5: 0xD328, 6: 0xD2CC, 7: 0xD315,
 }
 SPECIES1_TRANSIENT = 0xD21B     # ROM 0x2BB3: hit/transient script pointer
+SPECIES4_LAUNCH_SCRIPT = 0xD2A9  # ROM 0x288D: state-0x15 launch/landing script
 
 
 def load_rom(path=ROM_PATH):
@@ -316,6 +317,17 @@ def build(rom, only=None):
                         'hex': tblob.hex(),
                         **tparsed,
                     }
+            if sp == 4 and SPECIES4_LAUNCH_SCRIPT in seg_by_dest:
+                # species-4 second segment: the state-0x15 launch/landing script
+                td = SPECIES4_LAUNCH_SCRIPT
+                tblob = _script_from_ram(ram, td, seg_by_dest[td])
+                tparsed = parse_script(tblob)
+                if tparsed is not None:
+                    scripts['%x' % td] = {
+                        'species': 4,
+                        'hex': tblob.hex(),
+                        **tparsed,
+                    }
         rounds[str(r)] = {
             'descriptors': [c - 1 for c in species],   # legacy: descriptor idx
             'species': species,                        # raw count stream
@@ -338,6 +350,10 @@ def build(rom, only=None):
                               '(bit-reversed); VDP address set once at 0x0700'),
             'script_dest': {str(k): '0x%X' % v
                             for k, v in SPECIES_SCRIPT_DEST.items()},
+                'script_dest_extra': {
+                    '0xD21B': 'species-1 transient/hit poses (ROM 0x2BB3)',
+                    '0xD2A9': 'species-4 state-0x15 launch/landing poses (ROM 0x288D)',
+                },
             'validated_against': ('native Gearsystem VRAM+RAM dumps '
                                   '/tmp/sp/g_r<N>/f00700.bin, all 50 rounds'),
             'validated_rounds': 'all 1..50 (VRAM patterns + 0xD200..0xD340 RAM)',

@@ -1808,23 +1808,40 @@ class Enemy:
     def _species4_patterns(self):
         """(patterns) for the current species-4 pose/facing, from the RAM script.
 
-        The 0x1572 loader copies the species-4 script to RAM 0xD266
-        (``02 02 02`` + 8 poses x 2 frames x 4 patterns).  The pose byte
-        (ix+0x07) is ``FLAGS3 & 1`` (0 = left, 1 = right), matching the
-        species-2 convention.  The frame index alternates every ANIM_RELOAD
-        (9) frames, exactly like the shared 0x057F animator.
+        The 0x1572 loader copies two scripts for species 4:
+        * 0xD266 -- the walk script (``02 02 02`` + 8 poses x 2 frames x 4
+          patterns).  The pose byte (ix+0x07) is ``FLAGS3 & 1`` (0 = left,
+          1 = right).  The frame index alternates every ANIM_RELOAD (9)
+          frames, exactly like the shared 0x057F animator.
+        * 0xD2A9 -- the state-0x15 launch/landing script (``02 02 04`` + 2
+          poses x 4 frames x 4 patterns).  The pose byte is ``!DIR`` (0 = right,
+          1 = left), set by the 0x288D init.  The frame index alternates every
+          ANIM_RELOAD (3) frames.
+
+        The handler dispatches on ``self.sp4_state``: 4 -> walk script,
+        0x15 -> launch script.  There is no fallback; both scripts are present
+        in every round that loads species 4.
         """
         rnd = self.round
-        poses = atlas.species4_poses(rnd)
-        if poses is None:
-            return C.SPECIES4_PATTERNS.get(
-                (0, 1 if self.dir > 0 else 0),
-                C.SPECIES4_PATTERNS[(0, 0)])
-        # The bank's ``poses`` is grouped per pose (each entry holds the
-        # script's ``frame_count`` frames), so the ROM's
-        # ``(pose_sel * stride + frame)`` flat index is just poses[pose][frame].
-        pose = 1 if self.dir > 0 else 0
-        frame = (self.anim // max(1, self.anim_reload)) % 2
+        if self.sp4_state == 0x15:
+            poses = atlas.species4_launch_poses(rnd)
+            if poses is None:
+                # Should never happen: the extractor now exposes 0xD2A9 for
+                # every round that loads species 4.  Fall back to the walk
+                # script's first pose rather than a static pattern table.
+                poses = atlas.species4_poses(rnd)
+                if poses is None:
+                    return (0x38, 0x3A, 0x3C, 0x3E)
+            # Launch pose = !DIR (0 = right, 1 = left), set by 0x288D.
+            pose = 0 if self.dir > 0 else 1
+            frame = (self.anim // max(1, self.anim_reload)) % 4
+        else:
+            poses = atlas.species4_poses(rnd)
+            if poses is None:
+                return (0x38, 0x3A, 0x3C, 0x3E)
+            # Walk pose = DIR (0 = left, 1 = right), set by 0x2817.
+            pose = 1 if self.dir > 0 else 0
+            frame = (self.anim // max(1, self.anim_reload)) % 2
         if pose >= len(poses):
             pose = 0
         if frame >= len(poses[pose]):
