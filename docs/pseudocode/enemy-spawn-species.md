@@ -440,10 +440,15 @@ def spawn_scheduler():                      # 0x071D
     mem[0xC032] = ix                        # 0x0776  pending record for VBlank 0x0D3B
     mem[0xC043] += 1                        # 0x077A
     parity = mem[0xC043] & 1                # 0x0780
-    for i in range(batch):                  # 0x078B  djnz loop
+    l = batch                               # 0x0783  L = the ORIGINAL batch size;
+                                            #        kept constant across the loop
+    for ordinal in range(batch, 0, -1):     # 0x078B  djnz loop: B runs batch..1
         iy = find_free_object()             # 0x07D3  (section 8)
-        init_object(iy, ix, parity, batch, c)   # 0x079C
-        mem[0xC041] -= 1                    # 0x0792  budget--
+        # 0x079C is called with L = the constant batch size and B = the
+        # per-copy ordinal (the loop counter); it decrements the record's
+        # pips, and the loop decrements the budget afterwards.
+        init_object(iy, ix, parity, l, ordinal, c)
+        mem[0xC041] -= 1                    # 0x0792  budget-- per created copy
     mem[0xC080] = 0x8B                      # sound
 ```
 
@@ -524,12 +529,16 @@ The first candidate is `0xC2C0` (object record 4) and the last usable is
 player/bullet objects.
 
 ```python
-def init_object(iy, ix, parity, batch, c):   # 0x079C
+def init_object(iy, ix, parity, l, ordinal, c):   # 0x079C
     mem[ix+0] -= 1                          # consume one monster from the record
     mem[iy+0x17] = parity                   # direction/parity toggle
     mem[iy+0x1F] = c                        # record index from the scheduler scan
-    mem[iy+0x20] = batch
-    mem[iy+0x1D] = (L - B)*4 + 1            # L==B in this call path -> always 1
+    mem[iy+0x20] = ordinal                  # +0x20 = per-copy ordinal (B, batch..1)
+    # +0x1D = TIMER_B = (l - ordinal)*4 + 1, where l is the ORIGINAL batch size
+    # (the L register, constant across the loop) and ordinal is the per-copy
+    # B loop counter running batch..1.  So for a batch of 4 the four copies
+    # get TIMER_B 1, 5, 9, 13 (ordinal 4, 3, 2, 1) - NOT always 1.
+    mem[iy+0x1D] = (l - ordinal) * 4 + 1
     species = mem[ix+2]
     if species == 8: species = 7            # 0x07B0..0x07B7  the 0x07B0 remap
     mem[iy+0x11] = species                  # species latch
@@ -540,7 +549,17 @@ def init_object(iy, ix, parity, batch, c):   # 0x079C
 
 `[EMULATOR-CONFIRMED]` round 1, object 4 right after its spawn: `+0x00 = 0x11`,
 `+0x11 = 5`, `+0x09 = 0x20` (32), `+0x0B = 0x28` (40), `+0x1F = 0`, `+0x20 = 1`,
-`+0x10 = 0x9C`.
+`+0x10 = 0x9C`.  (Round 1 is single-spawn, so `+0x20 = 1` and `+0x1D = 1`.)
+
+The whole-group stagger is visible on the batch rounds.  Native round 2
+(dump `/tmp/sp/g_r2`, species-6 4-pip record) and round 11
+(`/tmp/sp/g_r11`, species-7 4-pip record) both spawn four monsters on one tick,
+and the four copies carry `+0x20` = 4, 3, 2, 1 paired with `+0x1D` = 1, 5, 9,
+13 respectively - the first-spawned copy gets the highest ordinal and the
+lowest TIMER_B, exactly `(batch - ordinal)*4 + 1` with the B loop counter
+running batch..1.  Round 11 additionally shows the band stagger bit
+(`0xD000`, ROM `0x2569-0x257C`) set only on the TIMER_B==1 (ordinal 4) copy,
+and the four members jumping in sequence.
 
 ## 9. Emerge / hatch — state `0x11` at `0x1CF2` `[STATIC]`
 
@@ -878,7 +897,7 @@ loaded here, not from a static ROM copy.
 | Descriptor packing inside the 8-byte entries at `0x15D4` (destination + second length) | `[UNKNOWN]` — bytes listed in 13.3. Same open item as the origin of the RAM sprite scripts at `0xD2xx` in `enemy-locomotion.md` Appendix C |
 | Meaning of the 11 bytes copied to object `+0x10` for records 1–3 (`0x9A`, `0xCC`, `0xFE` → sprite slots 13, 38, 63) | `[PARTIAL]` — the slot arithmetic is proven (`0x80+2·slot`), why those slots were chosen is not |
 | Behaviour of species 1–4, 6, 7 | `[STATIC]` handler addresses and constants proven; no capture reaches those rounds, so no `[EMULATOR-CONFIRMED]` |
-| Purpose of object `+0x1D` (always 1 on the spawn path) | `[PARTIAL]` — `(L-B)*4+1` with `L==B` in the only caller |
+| Purpose of object `+0x1D` | `[EMULATOR-CONFIRMED]` — `TIMER_B = (L - B)*4 + 1`, where L is the ORIGINAL batch size (constant across the DJNZ loop, the `L` register set at `0x0783`) and B is the per-copy ordinal (the `B` loop counter running batch..1, stored at `+0x20`).  A batch of 4 therefore yields `+0x1D` = 1, 5, 9, 13 (paired with `+0x20` = 4, 3, 2, 1); it is NOT always 1.  Native rounds 2 and 11 (`/tmp/sp/g_r2`, `/tmp/sp/g_r11`) confirm the pairing, and round 11 shows the `0xD000` band stagger bit set only on the TIMER_B==1 copy. |
 | `0xD080` (2P preset source) has no writer | `[STATIC]` — recorded as an original-game quirk |
 | Rounds 51–100 | pointer table entries exist but the loader wraps (`idx -= 0x32`), so rounds 51–100 reuse the data of rounds 1–50 |
 
@@ -893,3 +912,4 @@ loaded here, not from a static ROM copy.
 | `mechanics.md`: "objects live in 32-byte records at `0xCC088+0x20·k`" | Those are the 6 HUD/score-popup records at **`0xC088`**, stride **0x20**, walked by the VBlank HUD updater `0x4D3A`/`0x4D3D` (`ld ix,0xC088 / ld b,6 / bit 7,(ix+0) / add ix,0x20`). Monster objects are 0x30-stride at **`0xC200`** (`0x18E8`); the sound-effect dispatcher is the separate `0x4D54`, indexed by `0xC080`. |
 | "second table at `0xCC2F0` with AI records" | The AI/delay band is at **`0xD000`** (4 bytes per record, written by species 6/7 at `0x2326`/`0x2547`). |
 | `enemy.py`: "spawn rows 24–27 are the ROM's pre-wrapped band" | No entity in rounds 1–50 is placed in rows 26–27 or columns 30–31, so the 3×3 block never wraps in shipped data. The two "pre-wrapped" structures that do exist are the continue image (`0xD100`) and the `0xD000` delay band. |
+| `enemy-spawn-species.md` §8: "`mem[iy+0x1D] = (L-B)*4+1`, L==B in this call path -> always 1" | **Wrong.**  In `sub_079CH` `L` is the ORIGINAL batch size (set once at `0x0783`, constant across the loop) and `B` is the per-copy loop counter running **batch..1** (stored at `+0x20`).  So `+0x1D = (batch - ordinal)*4 + 1` = 1, 5, 9, 13 for a batch of 4, paired with `+0x20` = 4, 3, 2, 1.  Native rounds 2 and 11 (`/tmp/sp/g_r2`, `/tmp/sp/g_r11`) confirm the pairing; round 11 also shows the `0xD000` stagger bit only on the TIMER_B==1 copy.  The per-copy pip decrement (`dec (ix+0)` at `0x079C`) and budget decrement (`dec (hl)` at `0x0792`) both happen **per copy**, not once before the loop. |

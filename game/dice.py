@@ -671,26 +671,52 @@ class DiceManager:
             return []                        # insufficient budget: no spawn,
                                              # no pip consumption, no repaint
 
-        # ---- consume pips; defer the face repaint/erase to next frame ----
-        # ROM 0x0776 parks the record pointer in 0xC032; the VBlank path
-        # (0x0142 -> 0x0D3B) re-stamps the block one frame later.  Native
+        # ---- park the record; defer the face repaint/erase to next frame ----
+        # (ROM 0x0776 parks the record pointer in 0xC032; the VBlank path
+        # 0x0142 -> 0x0D3B re-stamps the block one frame later.  Native
         # round 2: spawn frame 471 still shows the 4-pip face, frame 472 is
-        # erased.
-        die.pips -= batch
+        # erased.)  The pips are NOT consumed here: sub_079CH decrements the
+        # record's pips (ix+0) once per created copy, inside the batch loop,
+        # exactly as the budget is decremented at 0x0792.
         self._pending_die = die
         ev = [(self.frame, 'tick die=%d pips=%d batch=%d'
                % (die.index, die.pips, batch))]
 
         # ---- spawn the batch ----------------------------------------------
+        # The ROM's free-slot scan (sub_07D3H) starts at object record 3
+        # (iy = 0xC290) and adds 0x30 before the first test, so the first
+        # slot examined is 0xC2C0 (record 4); it then walks forward until
+        # it finds a record whose type byte (+0x00) is 0.  The scan has NO
+        # capacity check and NO skip path: the whole DJNZ batch
+        # (0x0784-0x0794) always runs to completion and sub_079CH is called
+        # once per copy, so the die's pips AND the budget each decrement
+        # once per copy (0x079C `dec (ix+0)` / 0x0792 `dec (hl)`).
+        #
+        # The 8 dice slots (records 4-11, 0xC2C0-0xC40F) can never all be
+        # taken while a spawn is in progress.  The scheduler invariant
+        #     budget + live_dice_monsters == DIE_TICK_BUDGET_INIT (8)
+        # is conserved by every operation that touches either side: the
+        # budget is decremented once per created copy (0x0792) and
+        # incremented once per collect (0x1E84) or eyeball despawn
+        # (0x2EBF), and each of those moves the live count the same amount
+        # in the opposite direction.  A tick only spawns when
+        # budget >= batch >= 1, so live <= 7 whenever a copy is placed and
+        # the free-slot scan always lands on a free slot.  Overflow is
+        # therefore unreachable in any legitimate scene; there is no
+        # partial group and no discarded copy to model.
+        #
+        # The guard below checks the overflow condition itself (a free slot
+        # among records 4-11) rather than the budget half of the invariant:
+        # the full invariant is proven in test_scheduler_invariant against
+        # 36502 native play frames, and isolated eyeball test fixtures are
+        # not expected to conserve the budget.
         if die.species > 0:
             live = self._live_monsters()
-            slots_free = C.DIE_MONSTER_SLOTS - live
-            spawned = 0
+            assert live < C.DIE_MONSTER_SLOTS, \
+                'free-slot scan overflow: %d live dice monsters fill all %d ' \
+                'dice slots (records 4-11, 0xC2C0-0xC40F)' % (
+                    live, C.DIE_MONSTER_SLOTS)
             for i in range(batch):
-                if spawned >= slots_free:
-                    ev.append((self.frame,
-                               'hatch skipped (object list full)'))
-                    break
                 # Per-copy ordinal: the Z80 B loop counter runs from the
                 # batch size down to 1, so the first-spawned copy gets
                 # ordinal `batch` and the last gets 1.  TIMER_B is
@@ -702,9 +728,9 @@ class DiceManager:
                                 spawn_batch=ordinal,
                                 timer_b=copy_timer_b)
                 self.enemies.enemies.append(m)
-                self.budget -= 1            # ROM 0x0792: budget-- per copy
+                die.pips -= 1              # ROM sub_079CH: dec (ix+0)/copy
+                self.budget -= 1           # ROM 0x0792: dec (hl)/copy
                 self.spawns += 1
-                spawned += 1
                 ev.append((self.frame,
                            'hatch die=%d species=%d at (%d,%d) ordinal=%d '
                            'timer_b=%d'

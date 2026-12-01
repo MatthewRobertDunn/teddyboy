@@ -33,7 +33,9 @@ This file covers:
   3. round 11 real-scene: species-7 whole-group timing + band coordination
   4. round 47 real-scene: species-8 dice stay batch=1 before dispatching as 7
   5. insufficient budget: no spawn, pips/map unchanged
-  6. object capacity: batch respects the 8 monster slots
+  6. scheduler invariant: budget + live == 8 is conserved, the free-slot
+   scan never overflows the 8 dice slots, and every tick spawns its full
+   batch (no partial group, no discarded copy)
   7. multiple dice: first record exhausted before the next is touched
   8. collection re-arm: +1 budget and a 30-frame first-tick reload
   9. die completion: pips==0 -> erase + done flag on collect
@@ -570,10 +572,27 @@ def test_round47_native_evidence():
 # 5. insufficient budget
 # ---------------------------------------------------------------------------
 def test_insufficient_budget():
-    """A tick whose batch exceeds the budget spawns nothing/spends no pips."""
+    """A tick whose batch exceeds the budget spawns nothing/spends no pips.
+
+    The budget is only ever moved together with the live count
+    (budget + live == 8, see test_scheduler_invariant), so the two scenes
+    below are built with dummy live monsters that keep the sum at 8 - states
+    the ROM can actually reach (round 2 is at budget 3 / live 5 after its
+    first two ticks, and at budget 4 / live 4 after one collect).
+    """
     lv, dm, em = make_manager(2)
-    die0 = dm.dice[0]
-    dm.budget = 3                 # < batch 4
+    die0 = dm.dice[0]                      # 4-pip species-6, batch 4
+
+    def dummy_live(n):
+        for _ in range(n):
+            m = DiceMonster(die0, dm, variant=0, spawn_batch=1, timer_b=1)
+            m.active = True
+            m.state = Enemy.ALIVE
+            em.enemies.append(m)
+
+    # ---- budget 3 < batch 4: nothing happens ---------------------------
+    dummy_live(5)                          # budget 3 + live 5 == 8
+    dm.budget = 3
     pips0 = die0.pips
     blk0 = block_bytes_at(lv, die0)
     events = tick_until(dm, 1)
@@ -597,8 +616,13 @@ def test_insufficient_budget():
     else:
         ok('insufficient budget leaves the budget at 3')
 
-    # exactly enough budget succeeds
-    dm.budget = 4
+    # ---- exactly enough budget (4 == batch 4) spawns the whole group ----
+    # collect one dummy: budget 3->4, live 5->4 (still budget+live == 8)
+    victim = next(m for m in em.enemies
+                  if isinstance(m, DiceMonster) and m.state == Enemy.ALIVE)
+    victim.state = Enemy.SHRUNK
+    dm.collect(victim)
+    dm.budget = 4                          # budget 4 + live 4 == 8
     events = tick_until(dm, 1)
     spawns = [e for e in events if e[1].startswith('hatch ')]
     if len(spawns) != 4:
@@ -613,47 +637,202 @@ def test_insufficient_budget():
 
 
 # ---------------------------------------------------------------------------
-# 6. object capacity
+# 6. scheduler invariant
 # ---------------------------------------------------------------------------
-def test_object_capacity():
-    """A batch respects the 8 monster slots without partial groups."""
+def _live_slots(ram):
+    """Dice monsters alive = object records 4-11 with a non-zero type byte."""
+    return sum(1 for s in range(4, 12)
+               if ram8(ram, OBJ_TABLE + OBJ_STRIDE * s) != 0)
+
+
+def _scan_native_invariant(round_no, max_frame=1300):
+    """Walk a native /tmp/sp/g_rN dump and return (frames, violations,
+    overflow_events, bad_clear_events).
+
+    ``frames`` counts the ACTIVE play frames (state 0x82 or 0x85, i.e. the
+    states the scheduler runs in); ``violations`` is how many of those have
+    budget + live != 8; ``overflow_events`` is how many frames wrote an
+    object into a record past the 12-record table (slot >= 12);
+    ``bad_clear_events`` is how many state-0x83 frames (the round-cleared /
+    bonus state) have budget + live != 8 AND are NOT the cleared pair
+    (budget == 0, live == 0).
+    """
+    d = os.path.join('/tmp/sp', 'g_r%d' % round_no)
+    if not os.path.isdir(d):
+        return None
+    frames = violations = overflow = bad_clear = 0
+    started = False
+    for name in sorted(os.listdir(d)):
+        if not name.endswith('.bin'):
+            continue
+        frame = int(name[1:6])
+        if frame > max_frame:
+            break
+        _vram, _cram, ram = load_dump(os.path.join(d, name))
+        budget = ram8(ram, 0xC041)
+        if not started and budget == 8:
+            started = True          # round began
+        if not started:
+            continue
+        state = ram8(ram, 0xC016)
+        live = _live_slots(ram)
+        if state in (0x82, 0x85):        # scheduler is running
+            frames += 1
+            if budget + live != 8:
+                violations += 1
+        elif state == 0x83 and budget + live != 8 \
+                and not (budget == 0 and live == 0):
+            bad_clear += 1
+        for s in range(12, 16):
+            if ram8(ram, OBJ_TABLE + OBJ_STRIDE * s) != 0:
+                overflow += 1
+    return frames, violations, overflow, bad_clear
+
+
+def test_scheduler_invariant():
+    """The ROM scheduler invariant budget + live == 8 is conserved by every
+    operation, so the free-slot scan (sub_07D3H) never runs past the 8 dice
+    slots and every tick spawns its FULL batch.
+
+    Static proof (teddyboy.asm sub_071DH / sub_079CH / sub_07D3H):
+
+      * 0xC041 budget starts at 8 (round init) and is decremented once per
+        created copy (0x0792 `dec (hl)` inside the DJNZ batch loop).
+      * it is incremented once per collect (0x1E84 `inc (hl)`) and once per
+        eyeball despawn (0x2EBF `inc (hl)`).
+      * each of those three operations moves the live dice-monster count the
+        same distance in the opposite direction (a copy is added; a copy is
+        removed), so budget + live is conserved at 8.
+      * a tick only spawns when budget >= batch >= 1 (0x076C `cp (hl); jr c`),
+        so live <= 7 whenever a copy is placed and the scan (which starts at
+        record 4, 0xC2C0, and walks forward to the first type-0 record) always
+        lands on a free slot among records 4-11.
+
+    Evidence: the native /tmp/sp dumps for rounds 2/11/47 (and all 50
+    scanned rounds) show budget + live == 8 on every active play frame and
+    never a non-zero byte in records 12-15.
+    """
+    # ---- 1. invariant in the Python model, driven by the real round-2
+    #         scene plus synthetic collect/despawn cycles -----------------
     lv, dm, em = make_manager(2)
-    die0 = dm.dice[0]
-    # fill 6 of the 8 slots with dummy live monsters
-    for i in range(6):
-        dummy = DiceMonster(die0, dm, variant=0, spawn_batch=1, timer_b=1)
-        dummy.active = True
-        dummy.state = Enemy.ALIVE
-        em.enemies.append(dummy)
-    if dm._live_monsters() != 6:
-        fail('capacity setup: %d live monsters != 6' % dm._live_monsters())
+    if dm.budget + dm._live_monsters() != C.DIE_TICK_BUDGET_INIT:
+        fail('invariant: round-2 start budget %d + live %d != %d'
+             % (dm.budget, dm._live_monsters(), C.DIE_TICK_BUDGET_INIT))
         return
-    events = tick_until(dm, 1)
-    spawns = [e for e in events if e[1].startswith('hatch ')
-              and 'skipped' not in e[1]]
-    # 2 slots free -> 2 of the 4 spawned, then the rest reported skipped
-    if len(spawns) != 2:
-        fail('capacity: %d monsters spawned with 2 free slots (expected 2)'
-             % len(spawns))
-        return
-    ok('object capacity: 2 free slots -> 2 of 4 batch members spawned')
-    skipped = [e for e in events if 'skipped' in e[1]]
-    if not skipped:
-        fail('object capacity: no "skipped" event for the overflow members')
-    else:
-        ok('object capacity: overflow members reported as skipped (no '
-           'invented partial-group rule)')
-    # the record is still fully consumed (ROM consumes one pip per init
-    # attempt) and the budget charged per created monster
-    if die0.pips != 0:
-        fail('capacity: die pips %d != 0 (record not fully consumed)'
-             % die0.pips)
-    else:
-        ok('capacity: die record fully consumed (pips 4 -> 0)')
-    if dm.budget != 6:
-        fail('capacity: budget %d != 6 (8 - 2 created)' % dm.budget)
-    else:
-        ok('capacity: budget charged only for the 2 created copies (8 -> 6)')
+    ok('invariant: budget + live == %d at round start'
+       % C.DIE_TICK_BUDGET_INIT)
+
+    def check(tag):
+        if dm.budget + dm._live_monsters() != C.DIE_TICK_BUDGET_INIT:
+            fail('invariant: %s budget %d + live %d != %d'
+                 % (tag, dm.budget, dm._live_monsters(),
+                    C.DIE_TICK_BUDGET_INIT))
+
+    # drive the real round-2 scheduler: every tick must spawn its FULL batch
+    # (no partial group, no discarded copy) and keep the invariant.
+    total_hatch = 0
+    for _ in range(4):
+        before_live = dm._live_monsters()
+        events = tick_until(dm, 1)
+        ticks = [e for e in events if e[1].startswith('tick ')]
+        if not ticks:
+            break
+        batch = ticks[0][1].split('batch=')[1]
+        batch = int(batch) if batch.isdigit() else None
+        spawns = [e for e in events if e[1].startswith('hatch ')]
+        skipped = [e for e in events if 'skipped' in e[1]]
+        if skipped:
+            fail('invariant: tick emitted a "skipped" copy (%d); the ROM '
+                 'free-slot scan has no skip path' % len(skipped))
+        if batch is not None and len(spawns) != batch:
+            fail('invariant: tick spawned %d of %d batch copies (partial '
+                 'group)' % (len(spawns), batch))
+        total_hatch += len(spawns)
+        if dm._live_monsters() > C.DIE_MONSTER_SLOTS:
+            fail('invariant: %d live dice monsters exceed the %d slots'
+                 % (dm._live_monsters(), C.DIE_MONSTER_SLOTS))
+        check('after tick')
+
+    # collect cycles: each collect removes a monster and grants +1 budget,
+    # so the invariant must survive a full collect/spawn saw-tooth.
+    spawned = [m for m in em.enemies
+               if isinstance(m, DiceMonster) and m.state != Enemy.COLLECTED]
+    for m in spawned[:4]:
+        m.state = Enemy.SHRUNK
+        dm.collect(m)
+        check('after collect')
+    # eyeball-despawn cycle: to_eyeball keeps the monster live (it still
+    # occupies a slot, state EYEBALL != COLLECTED) and leaves the budget
+    # alone; despawn_eyeball frees the slot and grants +1 budget.
+    if len(spawned) >= 5:
+        m = spawned[4]                    # still ALIVE (not collected above)
+        dm.to_eyeball(m)
+        check('after eyeball (live unchanged, budget unchanged)')
+        dm.despawn_eyeball(m)
+        check('after eyeball despawn (budget+1, live-1)')
+    ok('invariant: survives collect and eyeball-despawn cycles')
+
+    # ---- 2. native ROM evidence: the scan never overflows the table ----
+    for round_no in (2, 11, 47):
+        got = _scan_native_invariant(round_no)
+        if got is None:
+            fail('invariant: native dump /tmp/sp/g_r%d missing' % round_no)
+            continue
+        frames, violations, overflow, bad_clear = got
+        if violations:
+            fail('invariant: round %d violated budget+live==8 on %d of %d '
+                 'active frames' % (round_no, violations, frames))
+        else:
+            ok('invariant: round %d budget+live==8 on all %d active frames'
+               % (round_no, frames))
+        if bad_clear:
+            fail('invariant: round %d left the cleared state with a non-zero '
+                 'monster count %d times' % (round_no, bad_clear))
+        else:
+            ok('invariant: round %d cleared state is always budget 0 / live 0'
+               % round_no)
+        if overflow:
+            fail('invariant: round %d wrote %d objects past the 12-record '
+                 'table (slot >= 12)' % (round_no, overflow))
+        else:
+            ok('invariant: round %d free-slot scan never used a record past '
+               'slot 11' % round_no)
+
+    # ---- 3. every scanned round, not just the three traced ones ---------
+    rounds_checked = 0
+    frames_total = 0
+    viol_total = 0
+    over_total = 0
+    clear_total = 0
+    for round_no in range(1, 51):
+        got = _scan_native_invariant(round_no)
+        if got is None:
+            continue
+        rounds_checked += 1
+        frames, violations, overflow, bad_clear = got
+        frames_total += frames
+        viol_total += violations
+        over_total += overflow
+        clear_total += bad_clear
+    if rounds_checked:
+        if viol_total:
+            fail('invariant: %d of %d active frames across %d rounds had '
+                 'budget+live != 8' % (viol_total, frames_total, rounds_checked))
+        else:
+            ok('invariant: budget+live==8 on all %d active frames across %d '
+               'scanned rounds' % (frames_total, rounds_checked))
+        if clear_total:
+            fail('invariant: %d cleared-state frames across %d rounds left a '
+                 'non-zero monster count' % (clear_total, rounds_checked))
+        else:
+            ok('invariant: every cleared-state frame is budget 0 / live 0 '
+               'across %d scanned rounds' % rounds_checked)
+        if over_total:
+            fail('invariant: %d object writes past slot 11 across %d rounds'
+                 % (over_total, rounds_checked))
+        else:
+            ok('invariant: no object record past slot 11 used across %d '
+               'scanned rounds' % rounds_checked)
 
 
 # ---------------------------------------------------------------------------
@@ -1079,7 +1258,7 @@ def main():
     test_round47_species8_batch_one()
     test_round47_native_evidence()
     test_insufficient_budget()
-    test_object_capacity()
+    test_scheduler_invariant()
     test_multiple_dice()
     test_collect_rearm()
     test_die_completion()

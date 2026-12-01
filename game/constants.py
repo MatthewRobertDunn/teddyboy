@@ -150,7 +150,15 @@ DIE_TICK_FIRST_FRAMES = 30               # ROM 0xC042 init 0x1E (set at 0x1E8B)
 DIE_TICK_PERIOD_FRAMES = 40              # ROM 0xC042 reload 0x28
 DIE_EMERGE_FRAMES = 16                   # type 0x11 -> species (measured
                                          # f671 0x11 -> f687 species 5)
-DIE_MONSTER_SLOTS = 8                    # ROM object records k4-k11 (0xC290+)
+DIE_MONSTER_SLOTS = 8                    # ROM object records 4-11: the
+                                         # free-slot scan (sub_07D3H) starts
+                                         # at iy=0xC290 and adds 0x30 before
+                                         # the first test, so it examines
+                                         # 0xC2C0..0xC40F (8 slots).  The
+                                         # scheduler invariant
+                                         # budget + live == 8 guarantees a
+                                         # free slot whenever a copy is
+                                         # placed (see dice._tick).
 DIE_BLOB_PATTERN = 20                    # emerging/shrunk 8x8 SAT pattern
                                          # (measured sess1 f00680: 1 slot, pat 20)
 EYEBALL_SPRITE_PATTERN = 0x0C             # 8x8 eyeball bug sprite (SAT pattern,
