@@ -637,6 +637,37 @@ def test_round47_species8_remap():
 # ---------------------------------------------------------------------------
 # 5. combat / lifecycle
 # ---------------------------------------------------------------------------
+def test_real_scene_jumps():
+    """A real-scene DiceMonster jumps promptly (not after the 255-frame stall)."""
+    pygame.init()
+    lv = make_round_level(11)
+    pal = atlas.gameplay_palette(lv.backdrop_color)
+    surf = lv.build_surface(pal[0])
+    dm = DiceManager(lv, surf, pal[0], None)
+    die = [d for d in dm.dice if d.species == 7][0]
+    m = DiceMonster(die, dm, variant=0)
+    m.active = True
+    m.state = Enemy.ALIVE
+    m.wx, m.wy = 80.0, 120.0
+    m.update(lv)                               # init
+    jumps = 0
+    prev = False
+    first_jump = None
+    for i in range(60):
+        m.update(lv)
+        if m.airborne and not prev:
+            jumps += 1
+            if first_jump is None:
+                first_jump = i
+        prev = m.airborne
+    if first_jump is None or first_jump > 20:
+        fail('real-scene species-7 monster did not jump promptly '
+             '(first jump frame %s, want <= 20)' % first_jump)
+    else:
+        ok('real-scene species-7 monster jumps at frame %d and %d time(s) in '
+           '60 frames (TIMER_B 1 + 4-frame latch)' % (first_jump, jumps))
+
+
 def test_player_contact_and_bullet():
     e = make_sp7()
     if not e.is_lethal():
@@ -667,10 +698,18 @@ def test_species7_lifecycle():
     m.active = True
     m.state = Enemy.ALIVE
     m.wx, m.wy = 8 * C.TILE, 15 * C.TILE - 20
+    # ROM sub_079CH spawner fields: the die record index and TIMER_B >= 1
+    if m._spawn_rec != die.index or m._spawn_batch != 1 or m.timer_b != 1:
+        fail('DiceMonster spawner fields rec=%d batch=%d timer_b=%d '
+             '(expected %d/1/1)' % (m._spawn_rec, m._spawn_batch,
+                                    m.timer_b, die.index))
+    else:
+        ok('DiceMonster spawner fields: rec = die index, batch 1, TIMER_B 1 '
+           '(ROM sub_079CH)')
     m.update(lv)                               # species-7 init frame
-    Enemy.DELAY_BAND[0] = 0                    # clear the init stagger
+    Enemy.DELAY_BAND[die.index * 4] = 0        # clear the init stagger
     m.on_shot(1)
-    if not (Enemy.DELAY_BAND[0] & C.SPECIES7_BAND_HIT):
+    if not (Enemy.DELAY_BAND[die.index * 4] & C.SPECIES7_BAND_HIT):
         fail('DiceMonster species-7 shot did not set the 0xD000 hit bit '
              '(0x2549)')
     else:
@@ -859,6 +898,7 @@ def main():
     test_round47_species8_remap()
     test_player_contact_and_bullet()
     test_species7_lifecycle()
+    test_real_scene_jumps()
     test_art_round11_evidence()
     test_art_round47_native()
     test_selector_uses_script()

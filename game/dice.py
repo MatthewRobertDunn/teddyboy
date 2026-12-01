@@ -165,6 +165,15 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
         # docstring): object +9 = X, +0xB = Y, SAT = (X-1, Y-vscroll)
         self.wx = die.spawn_x % C.MAP_W_PX
         self.wy = die.spawn_y % C.VSCROLL_WRAP
+        # ROM sub_079CH spawner fields: +0x1F = the die record index and
+        # +0x1D = TIMER_B = (L-B)*4+1 (at least 1).  The engine spawns one
+        # monster per scheduler tick, so every monster is a batch-of-1 with
+        # its own 4-byte 0xD000 record and the spawner's minimum TIMER_B = 1
+        # (the ROM batches species 6/7, but the one-per-tick model keeps the
+        # spawn count and per-die band record instead of the batch stagger).
+        self._spawn_rec = die.index
+        self._spawn_batch = 1
+        self.timer_b = 1
         self.die = die
         self.manager = manager
         self.type = die.species          # object type = the species (1-7)
