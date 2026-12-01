@@ -561,6 +561,12 @@ def species6_poses(round_no):
     return sc['poses'] if sc else None
 
 
+def species2_poses(round_no):
+    """Species-2 poses 0/1 (frame_count 2) for a round."""
+    sc = enemy_script(round_no, 0xD2D7)
+    return sc['poses'] if sc else None
+
+
 def species7_poses(round_no):
     """Species-7 poses 0-3 (frame_count 1) for a round.
 

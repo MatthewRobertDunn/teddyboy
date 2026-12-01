@@ -8,7 +8,7 @@ object ``+0x11`` into ``+0x00`` (ROM 0x1D39), so ``OBJECT_JUMPTABLE`` (ROM
     5 -> 0x2020   6 -> 0x2285   7 -> 0x2424
 
 Species 8 remaps to 7 at hatch (ROM 0x07B0).  This module implements the
-shared object machinery and five handlers:
+shared object machinery and six handlers:
 
   * **species 1** (0x28BE) - a terrain-following slider: a six-entry
     sub-dispatch on the FLAGS3 byte (walk L/R, move down/up, fall L/R) that
@@ -27,6 +27,13 @@ shared object machinery and five handlers:
     (1.25 px/frame) horizontal, 16x16 body, a 0xFD00 (-3 px/f) hop that
     becomes 0xFB00 (-5 px/f) after 6 stuck frames, 8.8 gravity, a mid-air
     direction flip, and the 0xD000 group-spawn delay band (1/5/9/13).
+  * **species 2** (0x2367) - a fast continuous arc/bounce mover: +-0x0200
+    (2.0 px/frame) horizontal, 16x16 body, species-2 probe offsets
+    (col A=1, col B=14, ceiling row Y+0), a 4-entry random hop table at
+    0x23B5 (0xFE00/0xFD00/0xFC00/0xFB00 = -2..-5 px/f) selected by R&6,
+    a 10-frame wall-bounce recovery that flips direction, and a genuine
+    ceiling bounce (FLAGS3 bit2 clear).  Verified frame-exact over 210
+    frames of a real round-6 trace (one wall bounce + 5 hops).
   * **species 7** (0x2424) - a medium walker/jumper at +-0x0130 (1.1875
     px/frame) with 16x16 body.  It has its own 0x2424 state machine: a
     TIMER_B latch, a per-monster byte in the 0xD000 group band, a re-jump
@@ -37,7 +44,7 @@ shared object machinery and five handlers:
     slots of a real round-11 group trace and 369 frames of the round-47
     species-8 remap.
 
-Species 2/4 are **not** implemented yet: they fall back to the species-5
+Species 4 is **not** implemented yet: it falls back to the species-5
 walker through :data:`game.constants.SPECIES_HANDLERS`.  A follow-up agent
 adds one entry plus one ``_update_speciesN`` method; spawn, emerging, shrink,
 collect and eyeball are already shared.
@@ -154,6 +161,13 @@ class Enemy:
         self.sp1_hit_timer = 0         # ROM ix+0x1D during the hit reaction
         self._species1_initialised = False
         self._species6_initialised = False
+        self._species2_initialised = False
+        # Per-species probe offsets (ROM ix+0x1A / ix+0x1E / ix+0x21).
+        # Species 5 defaults: col A=5, col B=10, ceil off=9.
+        # Species 2 init (0x23e8): col A=1, col B=14, ceil off=0 (Y+0).
+        self._probe_col_a = C.ENEMY_PROBE_COL_A
+        self._probe_col_b = C.ENEMY_PROBE_COL_B
+        self._probe_ceil_off = C.ENEMY_FLIGHT_CEIL_OFF
         # species-7 state (ROM 0x2424): FLAGS3 bit4 (+0x17) is the re-jump
         # latch, +0x1B is the walk/jump body offset, +0x1D is TIMER_B and the
         # 0xD000 band is the group-coordination array (shared with species 6).
@@ -327,6 +341,9 @@ class Enemy:
         ``move_x`` is False on the species-3-specific paths that end with
         ``ld hl,0 / ld (0xC028),hl`` (0x2215), which cancels the horizontal
         step the ROM's l1ef4h just committed.
+
+        Probe columns and ceiling offset are per-species (ROM ix+0x1A /
+        ix+0x1E / ix+0x21); species 2 uses col A=1, col B=14, ceil off=0.
         """
         y0, x0 = int(self.wy), int(self.wx)
         vy = self._vy_acc + C.ENEMY_JUMP_GRAVITY_8_8
@@ -338,16 +355,19 @@ class Enemy:
             self._vy_acc = vy
         move = vy / 256.0
         landed = False
-        cols = [self._col(x0 + off) for off in C.ENEMY_FLIGHT_PROBE_COLS]
+        # Per-species probe columns (ROM ix+0x1A / ix+0x1E).
+        ca, cb = self._probe_col_a, self._probe_col_b
+        cols = [self._col(x0 + ca), self._col(x0 + cb)]
         if not falling:
-            # l1fcch (bit1 clear = still rising): probe the body row Y+9
-            # (ix+0x21 == 0 keeps b=9).  A solid cell runs l1fefh: DY = 0 and
-            # vy = -DY -- UNLESS FLAGS3 bit2 is set (0x2001 `bit 2,a`), in
-            # which case the bounce is suppressed and vy = 0.  Species 5/3
-            # emerge with bit2 set (native f17 = 0x6/0x86/0xC6..), so they
-            # only stop; species 6 emerges with bit2 clear (native f17 =
-            # 0x82/0x83), so it genuinely bounces down off the ledge.
-            if any(level.solid(c, self._row(y0 + C.ENEMY_FLIGHT_CEIL_OFF))
+            # l1fcch (bit1 clear = still rising): probe the ceiling row.
+            # If ix+0x21 == 0 the row is Y+9; if non-zero (species 2) the
+            # row is Y+0.  A solid cell runs l1fefh: DY = 0 and vy = -DY --
+            # UNLESS FLAGS3 bit2 is set (0x2001 `bit 2,a`), in which case
+            # the bounce is suppressed and vy = 0.  Species 5/3 emerge with
+            # bit2 set (native f17 = 0x6/0x86/0xC6..), so they only stop;
+            # species 6/2 emerge with bit2 clear (native f17 = 0x82/0x83 /
+            # 0x80..), so they genuinely bounce off the ceiling.
+            if any(level.solid(c, self._row(y0 + self._probe_ceil_off))
                    for c in cols):
                 move = 0.0
                 self._vy_acc = 0 if self._f17_bit2 else -vy
@@ -356,18 +376,23 @@ class Enemy:
             if any(level.solid(c, self._row(feet)) for c in cols):
                 move = 0.0                         # l1f7eh: land, no movement
                 landed = True
-            elif any(level.solid(c, self._row(feet + C.ENEMY_FLIGHT_SNAP_OFF))
-                     for c in cols):
+            elif (level.solid(self._col(x0 + cb),
+                                  self._row(feet + C.ENEMY_FLIGHT_SNAP_OFF))
+                     or level.solid(self._col(x0 + ca),
+                                    self._row(feet + C.ENEMY_FLIGHT_SNAP_OFF))):
                 # l1f6dh: clamp to the last pixel row above the platform
                 a = 7 - ((feet + 1) & 7)
                 if a < (vy >> 8) + 1:
                     move = float(a)
                     landed = True
         # l1f89h: airborne wall probe (always runs, also after the ceiling
-        # hit).  Leading edge X+12 (dir 1) / X+3 (dir 0), sprite_rows rows
-        # starting at Y+9, +8 per row (3 rows: 9/17/25, 2 rows: 9/17).
-        lcol = self._col(x0 + (C.ENEMY_FLIGHT_WALL_LEAD[0] if self.dir > 0
-                               else C.ENEMY_FLIGHT_WALL_LEAD[1]))
+        # hit).  Leading edge is probe_col_B+2 (dir 1) / probe_col_A-2 (dir 0),
+        # sprite_rows rows starting at Y+9, +8 per row (3 rows: 9/17/25,
+        # 2 rows: 9/17).
+        if self.dir > 0:
+            lcol = self._col(x0 + cb + 2)
+        else:
+            lcol = self._col(x0 + ca - 2)
         wall_rows = tuple(9 + 8 * i for i in range(self.sprite_rows))
         self._wall_hit = any(level.solid(lcol, self._row(y0 + off))
                              for off in wall_rows)
@@ -1249,6 +1274,155 @@ class Enemy:
         self._begin_shrink(shot_dir)                   # 0x255E -> 0x1D69
         return True
 
+    # ------------------------------------------------------- species 2 (0x2367)
+    def _init_species2(self):
+        """ROM 0x23e8 first-entry init (FLAGS1 bit0 clear).
+
+        +0x1C = 0x10, probe cols +0x1A = 1 / +0x1E = 14, ceiling probe
+        row +0x21 = 1 (non-zero -> Y+0 in l1ef4h), ANIM_TIMER/RELOAD = 9,
+        script 0xD2D7, ANIM_MODE = 5 (reload script), VX = +-0x0200
+        (2.0 px/f, 8.8 big-endian at 0x2412/0x2416 or 0x241B/0x241F).
+        The script reload (sub_0471h at 0x05C0) sets FLAGS1 bit0 on the
+        same frame the init returns, so the next frame runs the handler body.
+        """
+        self.body_h = C.SPECIES2_BODY_H           # 0x23e8: +0x1C = 0x10
+        self._probe_col_a = C.SPECIES2_PROBE_COL_A  # 0x23EC: +0x1A = 1
+        self._probe_col_b = C.SPECIES2_PROBE_COL_B  # 0x23F0: +0x1E = 14
+        self._probe_ceil_off = 0                   # 0x23F4: +0x21 = 1 -> Y+0
+        self.anim_timer = C.SPECIES2_ANIM_TIMER    # 0x23F8: 9
+        self.anim_reload = C.SPECIES2_ANIM_TIMER   # 0x23FC: 9
+        self._vx_8_8 = C.SPECIES2_VX_8_8           # 0x2412/0x241B: +-0x0200
+        self._f17_bit2 = False                     # species 2 emerges with bit2 clear
+        self.flags1 |= 0x01                        # 0x05C0 script reload latch
+        self._species2_initialised = True
+
+    def _update_species2(self, level):
+        """ROM 0x2367 continuous arc/bounce mover (2.0 px/f).
+
+        Flow (all addresses static):
+          0x2367  FLAGS1 bit0 clear -> init (0x23e8) and return
+          0x236b  (init returns; script reload sets bit0 via 0x05C0)
+          0x236e  call sub_069dh (bullet hit); hit -> 0x1D69 shrink
+          0x2376  call sub_066bh (player hit test; engine: scene)
+          0x2379  FLAGS1 bit5 set? -> 0x23BD wall-bounce timer
+          0x2381  call l1ef4h (shared flight physics with species-2 probes)
+          0x2384  ld b,(ix+017h); bit 7 (airborne)?
+          0x2389  airborne -> 0x23A9 wall-bounce check
+          0x238C  grounded: R&6 (0,2,4,6) -> table 0x23B5 vy
+                   (0xFE00/0xFD00/0xFC00/0xFB00 = -2..-5 px/f),
+                   set bit7 (airborne), clear bit2, fall through to 0x23A9
+          0x23A9  bit 6 (wall hit)? -> set FLAGS1 bit5, TIMER_B = 10
+          0x23BD  wall-bounce timer: dec TIMER_B; ret nz
+          0x23C1  TIMER_B == 0: clear bit5, flip dir, pose = dir,
+                   ANIM_TIMER = 1, negate vx (sbc hl,de)
+        """
+        if not self._species2_initialised:
+            self._init_species2()
+            return
+        # 0x236E: bullet hit test (engine: scene runs on_shot before update)
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        # 0x2379: FLAGS1 bit5 = wall-bounce recovery latch
+        if self.flags1 & 0x20:
+            self._species2_wall_bounce_timer(level)
+            return
+        # 0x2381: shared flight physics (l1ef4h with species-2 probe offsets)
+        self._update_flight(level)
+        self.anim += 1
+        # 0x2384-0x2389: airborne?
+        if self.airborne:
+            # 0x23A9: wall-bounce check (bit 6 from l1ef4h)
+            if self._wall_hit:
+                self._species2_wall_bounce_init()
+            return
+        # 0x238C: grounded -> random hop from the R&6 table at 0x23B5
+        self._species2_hop()
+
+    def _species2_hop(self):
+        """ROM 0x238C..0x23A6: grounded hop setup.
+
+        Reads the Z80 R register, masks to 0/2/4/6, and indexes the 4-entry
+        vy table at 0x23B5 (0xFE00/0xFD00/0xFC00/0xFB00 = -2.0..-5.0 px/f).
+        Then sets bit7 (airborne), clears bit2 (ceiling bounce active), and
+        falls through to the wall-bounce check at 0x23A9.
+        """
+        r = self._rand8() & 0x06               # 0x238C: ld a,r; and 6
+        vy = C.SPECIES2_HOP_VY_TABLE_8_8[r >> 1]  # index 0..3
+        self._vy_acc = vy                       # signed 8.8 (-2..-5 px/f)
+        self.airborne = True                     # 0x23A1: or 0x80
+        self.flags1 &= ~0x04                     # 0x23A3: and 0xFD (clear bit2)
+        self._f17_bit2 = False                   # FLAGS3 bit2 clear -> ceiling bounces
+        # 0x23A9: wall-bounce check (b still holds modified FLAGS3)
+        if self._wall_hit:
+            self._species2_wall_bounce_init()
+
+    def _species2_wall_bounce_init(self):
+        """ROM 0x23AC-0x23B4: set the wall-bounce recovery latch.
+
+        Sets FLAGS1 bit5 and TIMER_B = 10.  The next 10 frames decrement
+        TIMER_B without moving; when it reaches 0 the direction flips and
+        vx is negated (0x23C1-0x23E7).
+        """
+        self.flags1 |= 0x20                      # 0x23AC: set 5,(ix+001h)
+        self.timer_b = C.SPECIES2_WALL_BOUNCE_TIMER  # 0x23B0: +0x1D = 10
+
+    def _species2_wall_bounce_timer(self, level):
+        """ROM 0x23BD..0x23E7: wall-bounce recovery countdown.
+
+        Decrements TIMER_B; while non-zero the enemy holds still (ret nz).
+        When it reaches 0: clears FLAGS1 bit5, flips the direction bit
+        (ix+0x17 bit0), sets pose = dir, ANIM_TIMER = 1, and negates vx
+        (sbc hl,de with HL=0 -> HL = -DE).
+        """
+        self.timer_b = (self.timer_b - 1) & 0xFF  # 0x23BD: dec (ix+01dh)
+        if self.timer_b != 0:
+            return                                 # 0x23C0: ret nz
+        # 0x23C1: end of wall-bounce recovery
+        self.flags1 &= ~0x20                     # res 5,(ix+001h)
+        # 0x23C5-0x23CF: flip direction, set pose.  The engine keeps |vx|
+        # in _vx_8_8 and applies dir for the sign, so the ROM's `sbc hl,de`
+        # negation at 0x23DF is this dir flip (the magnitude is unchanged).
+        self.dir = -self.dir                     # xor 001h on ix+017h
+        self.pose = 1 if self.dir > 0 else 0    # and 001h -> ix+007h
+        self.anim_timer = 1                      # 0x23D2: +0x05 = 1
+
+    def _shot_species2(self, shot_dir=None):
+        """ROM 0x236E/0x2373: bullet hit -> shrink (0x1D69).
+
+        Species 2 shrinks on the first hit (no multi-hit reaction like
+        species 3).  The 0x236E call to sub_069dh tests the bullet; if hit,
+        0x2373 jumps to l1d69h (the shared shrink handler).
+        """
+        self._begin_shrink(shot_dir)
+        return True
+
+    def _species2_patterns(self):
+        """(patterns) for the current species-2 pose/facing, from the RAM script.
+
+        The 0x1572 loader copies the species-2 script to RAM 0xD2D7
+        (``02 02 02`` + 8 pattern bytes per frame = two frame_count-2 poses).
+        The animation alternates between the two frames every ANIM_TIMER
+        (9) frames.
+        """
+        rnd = self.round
+        poses = atlas.species2_poses(rnd)
+        if poses is None:
+            # last-resort fallback (round-1 static atlas)
+            return (0x43, 0x41, 0x47, 0x45) if self.dir > 0 \
+                else (0x40, 0x42, 0x44, 0x46)
+        # ROM 0x23CF stores the direction bit directly into the pose byte:
+        # dir=1 (right) -> pose 1, dir=0 (left) -> pose 0.  The 0xD2D7
+        # script is stored in that order (pose 1 = 0x3B.. right-facing,
+        # pose 0 = 0x38.. left-facing) unlike the species-1/6 scripts.
+        pose_idx = 1 if self.dir > 0 else 0
+        if pose_idx >= len(poses):
+            pose_idx = 0
+        frame = (self.anim // max(1, self.anim_reload)) % 2
+        if frame >= len(poses[pose_idx]):
+            frame = 0
+        return tuple(poses[pose_idx][frame])
+
     # ------------------------------------------------------------- ENEMYPHYS
     def _shrink_body_rect(self):
         """The 8x8 shrunk blob's world rect inside the 16x24 record frame.
@@ -1438,6 +1612,8 @@ class Enemy:
             return self._shot_species3(shot_dir)
         if self.species == 6 and self.active:
             return self._shot_species6(shot_dir)
+        if self.species == 2 and self.active:
+            return self._shot_species2(shot_dir)
         if self.species == 7 and self.active:
             return self._shot_species7(shot_dir)
         self._begin_shrink(shot_dir)
@@ -1557,6 +1733,15 @@ class Enemy:
             # sets are the four 8x8 tiles of the 2x2 block; pose 0/1 selects
             # the facing direction.
             pats = self._species6_patterns()
+            img = atlas.enemy_block(self.round, pats, spr_pal)
+            surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
+            return
+        if self.species == 2:
+            # species 2: 16x16, per-round art bank (ROM 0x1572).  The pattern
+            # sets are the four 8x8 tiles of the 2x2 block; pose 0/1 selects
+            # the facing direction, and the animation alternates between the
+            # two frames of the 0xD2D7 script every ANIM_TIMER frames.
+            pats = self._species2_patterns()
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
             return
