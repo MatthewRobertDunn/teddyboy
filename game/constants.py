@@ -320,6 +320,8 @@ ENEMY_WALL_LEAD = (18, -2)                    # grounded wall probe col X+18 / X
 ENEMY_WALL_ROW_DOWN = (16, 24, 32)            # l20d3h leading-edge rows
 ENEMY_WALL_ROW_UP = (16, 8, 0, -8)            # l2123h rows probed upward, b=4,3,2,1
 ENEMY_FLIGHT_CEIL_OFF = 9                     # l1fcch `ld b,9` rising body row
+ENEMY_PROBE_COL_A = 5                         # ix+0x1A default probe column A
+ENEMY_PROBE_COL_B = 10                        # ix+0x1E default probe column B
 ENEMY_FLIGHT_PROBE_COLS = (5, 10)             # ix+0x1a / ix+0x1e probe columns
 ENEMY_FLIGHT_SNAP_OFF = 8                     # second falling probe row = feet+8
 ENEMY_FLIGHT_WALL_LEAD = (12, 3)              # l1f8a airborne lead X+12 / X+3
@@ -330,11 +332,12 @@ ENEMY_LAND_TURN_ODDS = 4                      # l2064h `ld a,r; and 3`: 1 in 4
 # Post-emerge dispatch follows ROM OBJECT_JUMPTABLE (0x1945): a hatched
 # walker's object state IS its species (0x1D39 copies +0x11 into +0x00), so
 # state 1..7 selects handlers 0x28BE/0x2367/0x2198/0x25A2/0x2020/0x2285/0x2424.
-# Species 8 remaps to 7 at hatch (ROM 0x07B0).  Species 1, 3, 5 and 6 are
-# implemented; 2/4/7 fall back to the species-5 walker until their
+# Species 8 remaps to 7 at hatch (ROM 0x07B0).  Species 1, 2, 3, 5 and 6 are
+# implemented; 4/7 fall back to the species-5 walker until their
 # per-species agents land (the dispatch table is the extension point).
 SPECIES_HANDLERS = {
     1: 'species1',          # ROM 0x28BE terrain-following slider (implemented)
+    2: 'species2',          # ROM 0x2367 continuous arc/bounce mover (implemented)
     3: 'species3',          # ROM 0x2198 slow hopper (implemented)
     5: 'species5',          # ROM 0x2020 walker (implemented, exact)
     6: 'species6',          # ROM 0x2285 continuous arc/bounce mover (implemented)
@@ -446,6 +449,28 @@ SPECIES6_DELAY_STEP = 4            # ROM 0x2338: delay band increment
 # Sprite pattern numbers live in the per-round RAM script (0xD2CC), decoded
 # by tools/extract_enemy_banks.py and exposed via atlas.species6_poses; the
 # numbers differ per round (0x38.. in round 2, 0x98.. in round 24).
+
+# ------------------------------------------------------- species 2 (0x2367)
+# Continuous arc/bounce mover.  Init 0x23e8: +0x1C = 0x10, probe cols
+# +0x1A = 1 / +0x1E = 14, ceiling probe row +0x21 = 1 (non-zero -> Y+0),
+# ANIM_TIMER/RELOAD = 9, script 0xD2D7, ANIM_MODE = 5, VX = +-0x0200
+# (2.0 px/f, 8.8 big-endian at 0x2412/0x2416 or 0x241B/0x241F).
+SPECIES2_VX_8_8 = 0x0200            # ROM 0x2412/0x241B: +-0x0200 = +-2.0 px/f
+SPECIES2_BODY_H = 0x10              # ROM 0x23e8: +0x1C = 0x10 (collision height)
+SPECIES2_SCRIPT = 0xD2D7            # ROM 0x2400/0x2404: sprite script pointer
+SPECIES2_ANIM_TIMER = 9             # ROM 0x23F8: ANIM_TIMER = 9
+SPECIES2_ANIM_RELOAD = 9            # ROM 0x23FC: ANIM_RELOAD = 9
+SPECIES2_ANIM_MODE_INIT = 5         # ROM 0x2408: ANIM_MODE = 5 (reload script)
+SPECIES2_PROBE_COL_A = 1            # ROM 0x23EC: +0x1A = 1
+SPECIES2_PROBE_COL_B = 14           # ROM 0x23F0: +0x1E = 14
+SPECIES2_PROBE_CEIL_OFF = 0         # ROM 0x23F4: +0x21 = 1 (non-zero -> Y+0)
+SPECIES2_WALL_BOUNCE_TIMER = 10     # ROM 0x23B0: +0x1D = 0x0A
+# Hop vy table at ROM 0x23B5, indexed by (R & 6) -> 0, 2, 4, 6:
+#   0x23B5: 0x00,0xFE -> 0xFE00 = -2.0 px/f
+#   0x23B7: 0x00,0xFD -> 0xFD00 = -3.0 px/f
+#   0x23B9: 0x00,0xFC -> 0xFC00 = -4.0 px/f
+#   0x23BB: 0x00,0xFB -> 0xFB00 = -5.0 px/f
+SPECIES2_HOP_VY_TABLE_8_8 = (-0x0200, -0x0300, -0x0400, -0x0500)
 
 # ------------------------------------------------------------- ENEMYPHYS
 # Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1D94 shrink init,

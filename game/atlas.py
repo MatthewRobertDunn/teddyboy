@@ -561,6 +561,12 @@ def species6_poses(round_no):
     return sc['poses'] if sc else None
 
 
+def species2_poses(round_no):
+    """Species-2 poses 0/1 (frame_count 2) for a round."""
+    sc = enemy_script(round_no, 0xD2D7)
+    return sc['poses'] if sc else None
+
+
 def species1_pattern(round_no, pattern, spr_pal):
     """8x8 species-1 sprite surface for a VRAM pattern of ``round_no``.
 
