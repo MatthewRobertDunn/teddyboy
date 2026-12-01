@@ -254,7 +254,10 @@ PLAYER_PATTERNS_FLOAT_C = (33, 34, 35, 36, 37, 38)
 # frame A is the player's walk frame B shifted by +0x17
 # (36,34,40,38,44,42 -> 59,57,63,61,67,65).  Both orders were read straight
 # off the sprite attribute table (d_play/f00618 = frame A, f00628 = frame B)
-# and are pixel-identical to the emulator VRAM.
+# and are pixel-identical to the emulator VRAM.  NOTE: the live species-5
+# draw path now reads the per-round 0xD328 script through atlas.enemy_block,
+# so these two tuples are a documented round-1 reference only (see
+# SPECIES5_PATTERNS_A/B below), not used for drawing.
 ENEMY_PATTERN_OFFSET = 0x2F
 ENEMY_WALK_A = (59, 57, 63, 61, 67, 65)
 ENEMY_WALK_B = (71, 69, 75, 73, 79, 77)
@@ -340,9 +343,11 @@ ENEMY_LAND_TURN_ODDS = 4                      # l2064h `ld a,r; and 3`: 1 in 4
 # Post-emerge dispatch follows ROM OBJECT_JUMPTABLE (0x1945): a hatched
 # walker's object state IS its species (0x1D39 copies +0x11 into +0x00), so
 # state 1..7 selects handlers 0x28BE/0x2367/0x2198/0x25A2/0x2020/0x2285/0x2424.
-# Species 8 remaps to 7 at hatch (ROM 0x07B0).  Species 1, 2, 3, 5, 6 and 7
-# are implemented; only 4 falls back to the species-5 walker until its
-# per-species agent lands (the dispatch table is the extension point).
+# Species 8 remaps to 7 at hatch (ROM 0x07B0).  All seven species 1..7 are
+# implemented and the dispatch table has a handler for each, so there is no
+# longer an unimplemented-species fallback to the species-5 walker.  An
+# invalid species value is rejected by Enemy.__init__ instead of silently
+# moving as species 5.
 SPECIES_HANDLERS = {
     1: 'species1',          # ROM 0x28BE terrain-following slider (implemented)
     2: 'species2',          # ROM 0x2367 continuous arc/bounce mover (implemented)
@@ -352,7 +357,6 @@ SPECIES_HANDLERS = {
     6: 'species6',          # ROM 0x2285 continuous arc/bounce mover (implemented)
     7: 'species7',          # ROM 0x2424 group-coordinated jumper (implemented)
 }
-SPECIES_FALLBACK = 5        # unimplemented species use the species-5 walker
 SPECIES_MIN, SPECIES_MAX = 1, 7
 SPECIES_REMAP = {8: 7}      # ROM 0x07B0: die species 8 hatches as 7
 
@@ -386,9 +390,36 @@ SPECIES3_PATTERNS = {
     (2, 0): (0x40, 0x42, 0x44, 0x46),   # hit pose, facing right
     (2, 1): (0x43, 0x41, 0x47, 0x45),   # hit pose, facing left
 }
-# Species 5 keeps its existing 16x24 art (round-1 variant) on its exact path.
+# Species 5 round-1 variant (kept as a documented reference only).  The live
+# draw path now reads the per-round 0xD328 script through atlas.enemy_block, so
+# these tuples are no longer used for drawing; they are the round-1 script's
+# pose 1 (right-facing) frames 0/1 and are kept so the round-1 evidence test
+# has a named constant.  Native /tmp/sp/g_r1 f00483/f00493: pose 1 frame 0 =
+# 0x3B 0x39 0x3F 0x3D 0x43 0x41, frame 1 = 0x47 0x45 0x4B 0x49 0x4F 0x4D
+# (the latter is SPECIES5_PATTERNS_B = 0x47.., the round-1 variant of the
+# walk-B frame), alternating every ANIM_RELOAD = 0x0A frames.
 SPECIES5_PATTERNS_A = (0x3B, 0x39, 0x3F, 0x3D, 0x43, 0x41)
 SPECIES5_PATTERNS_B = (0x44, 0x46, 0x48, 0x4A, 0x4C, 0x4E)
+# ROM 0x2159/0x215D (walker init l2155h): ANIM_TIMER/ANIM_RELOAD = 0x0A, so
+# the 16x24 walk cycle flips frame every 10 frames (measured f00483->f00493).
+SPECIES5_ANIM_RELOAD = 0x0A
+
+# ------------------------------------------------- shared egg / shrink art
+# ROM sprite descriptor 0x2016 = `01 01 01 11 0f 10 12 14 0e 13` (1x1, stride 1,
+# 7 poses) -- the seven egg/emerge patterns AND the seven shrunk-body
+# patterns.  Both the emerge state (0x11, 0x1CF2) and the shrink state
+# (0x0F, 0x1D15) set +0x07 := (ix+0x11) - 1, i.e. pose = species-1, so the
+# same table serves both.  Native evidence: /tmp/sp/g_r1 f00466-f00482 (the
+# 16-frame egg) draws 0x14 for a species-5 monster; /workspace/dice/dyn/shoot2
+# f01312+ draws 0x14 (SAT slot base 0xE6/0xDA/0x9C) for species-5 shrunk
+# bodies.  The old code drew VRAM pattern 0x14 for every species, which is
+# only correct for species 5.
+SHRINK_PATTERNS = (0x11, 0x0F, 0x10, 0x12, 0x14, 0x0E, 0x13)
+
+# ROM 0x1D0E (emerge init): +0x16 := 0x10 -- the hatch countdown is exactly
+# 16 frames for every species/etype (measured on all six round-1 hatches:
+# slot 4 f00466->f00482, slot 5 f00506->f00522, ...).
+ENEMY_HATCH_DELAY = 16
 
 # ------------------------------------------------------- species 1 (0x28BE)
 # Terrain-following slider.  The handler at 0x28BE is a six-entry sub-dispatch

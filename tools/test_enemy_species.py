@@ -165,19 +165,26 @@ def test_species8_remap_and_invalid_types():
         fail('Enemy(species=8) latched species %d, expected 7' % e.species)
     else:
         ok('Enemy(species=8) latches species 7')
-    # an unimplemented species (1) falls back to the species-5 walker
+    # every species 1..7 is implemented: species 1 runs its own handler, it is
+    # no longer rewritten to the species-5 walker.
     e1 = Enemy(4, 4, 12, variant=0, species=1)
     e1.active = True
     e1.state = Enemy.ALIVE
     e1.round = 1
     lv = make_round11_level()
-    e1.update(lv)                           # species-5 init happens on frame 1?
-    # species 5 does not have an init frame; it walks straight away
-    if e1.species != 1 or e1._vx_8_8 != C.ENEMY_SPEED_8_8:
-        fail('unimplemented species 1 must fall back to the species-5 walker '
-             '(vx=0x%04X)' % e1._vx_8_8)
+    e1.update(lv)                           # species-1 init frame
+    if e1.species != 1 or not e1._species1_initialised:
+        fail('species 1 must run its own handler (species=%d init=%s)'
+             % (e1.species, e1._species1_initialised))
     else:
-        ok('unimplemented species 1 falls back to the species-5 walker')
+        ok('species 1 runs its own handler (no species-5 fallback)')
+    # an invalid species raises instead of silently walking as species 5
+    try:
+        Enemy(4, 4, 12, variant=0, species=9)
+    except ValueError:
+        ok('invalid species 9 raises (no silent species-5 fallback)')
+    else:
+        fail('invalid species 9 silently constructed an enemy')
     # invalid entity type 15 has no vertical-mover behaviour
     lv2 = Level(1)
     mgr = EnemyManager(lv2)

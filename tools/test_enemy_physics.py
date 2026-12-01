@@ -70,7 +70,7 @@ def physics_level():
 
 def make_shrunk(lv, wx, wy, shot_dir=1):
     """A plain enemy in mid-air, shot -> past the DYING phase into SHRUNK."""
-    e = Enemy(7, wx // C.TILE, wy // C.TILE)         # direct sprite enemy
+    e = Enemy(7, wx // C.TILE, wy // C.TILE, species=5)  # species-5 walker
     e.active = True
     e.state = Enemy.ALIVE
     e.wx, e.wy = wx, wy

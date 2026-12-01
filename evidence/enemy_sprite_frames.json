@@ -13,7 +13,8 @@
    "differ": 25,
    "absent": 0,
    "total": 30
-  }
+  },
+  "variant_frames": "species[\"5_r6_right\"] / [\"5_r6_left\"] are a second species-5 art set from round 6 (different VRAM pattern numbers) that the per-round bank must draw instead of the round-1 static atlas."
  },
  "species": {
   "1": {
@@ -1376,6 +1377,454 @@
    "handler": "0x2424",
    "sprite_size_px": "16x16",
    "set_frames": 8116
+  },
+  "5_r6_right": {
+   "species": 5,
+   "rows": 3,
+   "patterns": [
+    "0x4B",
+    "0x49",
+    "0x4F",
+    "0x4D",
+    "0x53",
+    "0x51"
+   ],
+   "pattern_blobs": [
+    {
+     "pattern": "0x4B",
+     "hex": "0000000000030003000f000c001f0010003f0020013e0020013e0020013e0020",
+     "pixels": [
+      "00000000",
+      "000000aa",
+      "0000aa22",
+      "000a2222",
+      "00a22222",
+      "00a22221",
+      "00a22221",
+      "00a22221"
+     ],
+     "rom_offset": "0x677C",
+     "rom_transform": "bitrev",
+     "atlas_index": 68,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x49",
+     "hex": "0000000000e000e000f0001000f80008e03c0004201c10d4100c08ec080430c4",
+     "pixels": [
+      "00000000",
+      "aaa00000",
+      "222a0000",
+      "2222a000",
+      "11322a00",
+      "881e2a00",
+      "8881ea00",
+      "88441a00"
+     ],
+     "rom_offset": "0x675C",
+     "rom_transform": "bitrev",
+     "atlas_index": 66,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x4F",
+     "hex": "003f0020003f0020001f0010000f000c00070004000f0008000f0008000c000b",
+     "pixels": [
+      "00a22222",
+      "00a22222",
+      "000a2222",
+      "0000aa22",
+      "00000a22",
+      "0000a222",
+      "0000a222",
+      "0000a288"
+     ],
+     "rom_offset": "0x67BC",
+     "rom_transform": "bitrev",
+     "atlas_index": 73,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x4D",
+     "hex": "88142054708c080c00fc080c10f8000800f080f000e080a000f04050007020b0",
+     "pixels": [
+      "184a1a00",
+      "2111ea00",
+      "2222ea00",
+      "2223a000",
+      "eaaa0000",
+      "e2a00000",
+      "2e2a0000",
+      "82ea0000"
+     ],
+     "rom_offset": "0x679C",
+     "rom_transform": "bitrev",
+     "atlas_index": 71,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x53",
+     "hex": "000c000b020c000b010600050007000402040007020400070204000700070007",
+     "pixels": [
+      "0000a288",
+      "0000a298",
+      "00000a29",
+      "00000a22",
+      "00000a98",
+      "00000a98",
+      "00000a98",
+      "00000aaa"
+     ],
+     "rom_offset": "0x67FC",
+     "rom_transform": "bitrev",
+     "atlas_index": 101,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x51",
+     "hex": "003000d0003000d0806000a000c00040402000e0402000e0201000f000f000f0",
+     "pixels": [
+      "882a0000",
+      "882a0000",
+      "92a00000",
+      "2a000000",
+      "89a00000",
+      "89a00000",
+      "889a0000",
+      "aaaa0000"
+     ],
+     "rom_offset": "0x67DC",
+     "rom_transform": "bitrev",
+     "atlas_index": 99,
+     "atlas_match": false
+    }
+   ],
+   "dump": "/tmp/sp/g_r6/f00750.bin",
+   "dump_frame": 750,
+   "round": 6,
+   "sat_slot": 10,
+   "sat_slot_base": 51,
+   "sprite_x": 53,
+   "sprite_y": 100,
+   "cram_hex": "373f003c3820320f3b0b302c08033c2a370334383f20010f0b07000c082a3c2a",
+   "sprite_palette_rgb": [
+    [
+     248,
+     84,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "crop_png": "evidence/species_frames/sp5_r6_f00750.png",
+   "validation": {
+    "crop_offset": [
+     -1,
+     -1
+    ],
+    "opaque_pixels": 198,
+    "opaque_mismatches": 0,
+    "panel_pixels": 384,
+    "panel_mismatches": 0
+   },
+   "variant_note": "species-5 later-round variant: round 6 reloads different VRAM numbers (0x4B../0x53.. right, 0x48../0x50.. left) than round 1 (0x3B../0x43..). Captured from /tmp/sp/g_r6 to prove the per-round bank."
+  },
+  "5_r6_left": {
+   "species": 5,
+   "rows": 3,
+   "patterns": [
+    "0x48",
+    "0x4A",
+    "0x4C",
+    "0x4E",
+    "0x50",
+    "0x52"
+   ],
+   "pattern_blobs": [
+    {
+     "pattern": "0x48",
+     "hex": "0000000000070007000f0008001f0010073c00200438082b0830103710200c23",
+     "pixels": [
+      "00000000",
+      "00000aaa",
+      "0000a222",
+      "000a2222",
+      "00a22311",
+      "00a2e188",
+      "00ae1888",
+      "00a14488"
+     ],
+     "rom_offset": "0x675C",
+     "rom_transform": "raw",
+     "atlas_index": 65,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x4A",
+     "hex": "0000000000c000c000f0003000f8000800fc0004807c0004807c0004807c0004",
+     "pixels": [
+      "00000000",
+      "aa000000",
+      "22aa0000",
+      "2222a000",
+      "22222a00",
+      "12222a00",
+      "12222a00",
+      "12222a00"
+     ],
+     "rom_offset": "0x677C",
+     "rom_transform": "raw",
+     "atlas_index": 67,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x4C",
+     "hex": "1128042a0e311030003f1030081f0010000f010f00070105000f020a000e040d",
+     "pixels": [
+      "00a1a481",
+      "00ae1112",
+      "00ae2222",
+      "000a3222",
+      "0000aaae",
+      "00000a2e",
+      "0000a2e2",
+      "0000ae28"
+     ],
+     "rom_offset": "0x679C",
+     "rom_transform": "raw",
+     "atlas_index": 70,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x4E",
+     "hex": "00fc000400fc000400f8000800f0003000e0002000f0001000f00010003000d0",
+     "pixels": [
+      "22222a00",
+      "22222a00",
+      "2222a000",
+      "22aa0000",
+      "22a00000",
+      "222a0000",
+      "222a0000",
+      "882a0000"
+     ],
+     "rom_offset": "0x67BC",
+     "rom_transform": "raw",
+     "atlas_index": 72,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x50",
+     "hex": "000c000b000c000b010600050003000202040007020400070408000f000f000f",
+     "pixels": [
+      "0000a288",
+      "0000a288",
+      "00000a29",
+      "000000a2",
+      "00000a98",
+      "00000a98",
+      "0000a988",
+      "0000aaaa"
+     ],
+     "rom_offset": "0x67DC",
+     "rom_transform": "raw",
+     "atlas_index": 98,
+     "atlas_match": false
+    },
+    {
+     "pattern": "0x52",
+     "hex": "003000d0403000d0806000a000e00020402000e0402000e0402000e000e000e0",
+     "pixels": [
+      "882a0000",
+      "892a0000",
+      "92a00000",
+      "22a00000",
+      "89a00000",
+      "89a00000",
+      "89a00000",
+      "aaa00000"
+     ],
+     "rom_offset": "0x67FC",
+     "rom_transform": "raw",
+     "atlas_index": 100,
+     "atlas_match": false
+    }
+   ],
+   "dump": "/tmp/sp/g_r6/f00810.bin",
+   "dump_frame": 810,
+   "round": 6,
+   "sat_slot": 11,
+   "sat_slot_base": 57,
+   "sprite_x": 219,
+   "sprite_y": 76,
+   "cram_hex": "373f003c3820320f3b0b302c08033c2a370334383f20010f0b07000c082a3c2a",
+   "sprite_palette_rgb": [
+    [
+     248,
+     84,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "crop_png": "evidence/species_frames/sp5_r6_f00810.png",
+   "validation": {
+    "crop_offset": [
+     1,
+     1
+    ],
+    "opaque_pixels": 198,
+    "opaque_mismatches": 0,
+    "panel_pixels": 384,
+    "panel_mismatches": 0
+   },
+   "variant_note": "species-5 later-round variant: round 6 reloads different VRAM numbers (0x4B../0x53.. right, 0x48../0x50.. left) than round 1 (0x3B../0x43..). Captured from /tmp/sp/g_r6 to prove the per-round bank."
   }
  }
 }

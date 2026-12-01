@@ -95,11 +95,23 @@ class Enemy:
 
     def __init__(self, etype, col, row, variant=0, rng=None, species=None):
         # etype = entity type (0-6 valid dice classes, 7-15 invalid).  species
-        # = the behaviour set (1-7); defaults to 5 so a bare Enemy (the
-        # round-1 tests and the legacy spawn path) keeps the exact walker.
+        # = the behaviour set (1-7).  Every hatched monster carries a real
+        # species (ROM +0x11, promoted into +0x00 at hatch), so a bare Enemy
+        # must name one: None or anything outside 1..7 (other than 8, which
+        # remaps to 7 at ROM 0x07B0) raises instead of silently walking as
+        # species 5.  The legacy direct-sprite test helpers pass species=5.
         self.etype = etype
-        self.species = C.SPECIES_REMAP.get(species, species) \
-            if species is not None else C.SPECIES_FALLBACK
+        if species is None:
+            raise ValueError('Enemy requires an explicit species in 1..7 '
+                             '(species 8 remaps to 7); got None')
+        if species in C.SPECIES_REMAP:
+            species = C.SPECIES_REMAP[species]
+        if not (C.SPECIES_MIN <= species <= C.SPECIES_MAX):
+            raise ValueError('invalid enemy species %r (must be %d..%d, '
+                             '8 remaps to %d)'
+                             % (species, C.SPECIES_MIN, C.SPECIES_MAX,
+                                C.SPECIES_REMAP.get(8, 7)))
+        self.species = species
         self.type = etype                            # legacy alias
         self.variant = variant
         # landing-turn RNG (ROM l2064h reads the Z80 R register).  Injectable
@@ -114,7 +126,11 @@ class Enemy:
         self.wx = col * C.TILE
         self.wy = (row % (C.VSCROLL_WRAP // C.TILE)) * C.TILE
         self.state = self.ALIVE
-        self.dir = -1 if variant % 2 else 1          # PLACEHOLDER: start dir
+        # Start direction alternates by spawn variant (ROM: the DIR bit is
+        # set per spawn; measured on all six round-1 hatches, slot 4/6/8 face
+        # right and 5/7/9 face left, i.e. variant parity).  Native /tmp/sp/g_r1
+        # f00482 slot 4: ix+0x17 = 0x01, pose 1, vx = +0x0100.
+        self.dir = -1 if variant % 2 else 1
         self.anim = 0
         self.timer = 0
         # VX as explicit 8.8 fixed point (the ROM stores it as a signed
@@ -123,8 +139,11 @@ class Enemy:
         # test set ``.dir`` directly).  Species 5 = 0x0100 (1.0 px/f),
         # species 3 = 0x0080 (0.5 px/f).
         self._vx_8_8 = C.ENEMY_SPEED_8_8
-        self.hatch_delay = 16 + (etype % 4) * 8       # PLACEHOLDER: measured 16-32 f in round 1
-        self.hatch_timer = self.hatch_delay           # (was 0: enemies hatched on frame 1)
+        # ROM 0x1D0E (emerge init): +0x16 := 0x10 -- exactly 16 frames for
+        # every species/etype (measured on all six round-1 hatches:
+        # f00466->f00482, f00506->f00522, ...).
+        self.hatch_delay = C.ENEMY_HATCH_DELAY
+        self.hatch_timer = self.hatch_delay
         self.active = False
         # ENEMYPHYS: shrink physics state (ROM 0x1D69/0x1DC6/0x1EF4)
         self._shrink_vx = 0.0          # horizontal velocity (px/frame, float)
@@ -150,6 +169,7 @@ class Enemy:
         self.anim_reload = 0           # ROM ix+0x06
         self.body_h = C.ENEMY_BODY_H_PX  # ROM ix+0x1C (species 5 = 0x17)
         self._species3_initialised = False
+        self._species5_initialised = False     # ROM l2155h first-entry init
         # species-1 state (ROM 0x28BE): FLAGS3 low bits are the locomotion
         # mode, ROM state 1/0x12/0x13/0x14 tracks the handler, and the
         # handler's own timer/box bytes are kept here.
@@ -257,15 +277,18 @@ class Enemy:
     def _update_alive(self, level):
         """Dispatch the live monster to its species handler (0x1945).
 
-        The ROM dispatches state-1, so species N -> entry N-1 -> handler.  A
-        species without an implementation uses the species-5 walker (see
-        ``game.constants.SPECIES_HANDLERS``); spawn, emerging, shrink, collect
+        The ROM dispatches state-1, so species N -> entry N-1 -> handler.  Every
+        species 1..7 has its own handler now; spawn, emerging, shrink, collect
         and eyeball are shared and never rewritten here.
         """
         handler = self.SPECIES_HANDLERS.get(self.species)
+        # Every species 1..7 has a handler; there is no fallback.  An invalid
+        # species is rejected at construction time, so this can never land on
+        # a missing handler (defensive: raise, never silently walk as 5).
         fn = getattr(self, '_update_' + handler, None) if handler else None
         if fn is None:
-            fn = self._update_species5          # documented fallback
+            raise RuntimeError('no handler for species %r (%r)'
+                               % (self.species, handler))
         fn(level)
 
     # ------------------------------------------------- ENEMY JUMP (ROM l2020h/l2094h/l2123h, physics l1ef4h)
@@ -427,13 +450,39 @@ class Enemy:
             self._bounce = self._wall_hit and y0 == int(self._ground_y)
 
     # ------------------------------------------------------- species 5 (0x2020)
+    def _init_species5(self):
+        """ROM l2155h (0x2155) first-entry init, on the first handler frame.
+
+        +0x1C = 0x17 body height, ANIM_TIMER/ANIM_RELOAD = 0x0A, script
+        0xD328, ANIM_MODE = 5, FLAGS3 |= 4 (no ceiling bounce), VX = +-0x0100,
+        and Y -= 8 (the walker stands 8 px above the emerge spawn point).
+        The Y shift applies only on a real hatch (the 16-frame countdown has
+        run out); the direct-sprite replay fixtures start mid-episode at the
+        ROM's post-init Y with the countdown still pending and must not be
+        moved again.
+        """
+        self.body_h = C.ENEMY_BODY_H_PX            # 0x2155: +0x1C = 0x17
+        self.anim_timer = C.SPECIES5_ANIM_RELOAD   # 0x2159: +0x05 = 0x0A
+        self.anim_reload = C.SPECIES5_ANIM_RELOAD  # 0x215D: +0x06 = 0x0A
+        self._vx_8_8 = C.ENEMY_SPEED_8_8          # 0x2181/0x2186 +-0x0100
+        self.pose = 1 if self.dir > 0 else 0       # hatch +0x07 = 1, then DIR
+        self.flags1 |= 0x01                        # script-load "initialised"
+        if self.hatch_timer <= 0:
+            # 0x216D..0x2174: y = (ix+0x0B - 8), wrapped by 224
+            self.wy = (self.wy - 8) % C.VSCROLL_WRAP
+        self._species5_initialised = True
+
     def _update_species5(self, level):
         """ROM 0x2020 walker - the original exact path, unchanged.
 
         The ROM handler also calls the shot/player hit tests (0x069d/0x066b)
         before this body; the engine does those in the scene (``on_shot`` and
-        the contact test), so only the movement is left here.
+        the contact test), so only the movement is left here.  The l2155h
+        first-entry init runs once, like species 3's 0x2250 init.
         """
+        if not self._species5_initialised and self.hatch_timer <= 0:
+            self._init_species5()
+            return
         self._walker_common(level)
 
     def _walker_common(self, level):
@@ -1426,9 +1475,9 @@ class Enemy:
         rnd = self.round
         poses = atlas.species2_poses(rnd)
         if poses is None:
-            # last-resort fallback (round-1 static atlas)
-            return (0x43, 0x41, 0x47, 0x45) if self.dir > 0 \
-                else (0x40, 0x42, 0x44, 0x46)
+            # Not a shipped round/species combination: fail loudly instead of
+            # painting the round-1 static atlas in a later round.
+            raise KeyError('round %r has no species-2 script 0xD2D7' % (rnd,))
         # ROM 0x23CF stores the direction bit directly into the pose byte:
         # dir=1 (right) -> pose 1, dir=0 (left) -> pose 0.  The 0xD2D7
         # script is stored in that order (pose 1 = 0x3B.. right-facing,
@@ -1826,19 +1875,18 @@ class Enemy:
         if self.sp4_state == 0x15:
             poses = atlas.species4_launch_poses(rnd)
             if poses is None:
-                # Should never happen: the extractor now exposes 0xD2A9 for
-                # every round that loads species 4.  Fall back to the walk
-                # script's first pose rather than a static pattern table.
-                poses = atlas.species4_poses(rnd)
-                if poses is None:
-                    return (0x38, 0x3A, 0x3C, 0x3E)
+                # The extractor exposes 0xD2A9 for every round that loads
+                # species 4, so this is a malformed call, not a shipped round.
+                raise KeyError('round %r has no species-4 launch script '
+                               '0xD2A9' % (rnd,))
             # Launch pose = !DIR (0 = right, 1 = left), set by 0x288D.
             pose = 0 if self.dir > 0 else 1
             frame = (self.anim // max(1, self.anim_reload)) % 4
         else:
             poses = atlas.species4_poses(rnd)
             if poses is None:
-                return (0x38, 0x3A, 0x3C, 0x3E)
+                raise KeyError('round %r has no species-4 script 0xD266'
+                               % (rnd,))
             # Walk pose = DIR (0 = left, 1 = right), set by 0x2817.
             pose = 1 if self.dir > 0 else 0
             frame = (self.anim // max(1, self.anim_reload)) % 2
@@ -2089,9 +2137,9 @@ class Enemy:
             if trans is not None and self.pose < len(trans):
                 return trans[self.pose][frame]
         walk = atlas.species1_walk_poses(rnd)
-        if walk is not None:
-            return walk[self.pose % len(walk)][0]     # frame_count 1
-        return (0x38, 0x3A, 0x3C, 0x3E)               # last-resort fallback
+        if walk is None:
+            raise KeyError('round %r has no species-1 script 0xD200' % (rnd,))
+        return walk[self.pose % len(walk)][0]         # frame_count 1
 
     def _species6_patterns(self):
         """(patterns) for the current species-6 pose/facing, from the RAM script.
@@ -2105,10 +2153,12 @@ class Enemy:
         """
         poses = atlas.species6_poses(self.round)
         pose = 0 if self.dir > 0 else 1
-        if poses is not None and pose < len(poses):
-            return poses[pose][0]                     # frame_count 1
-        return (0x38, 0x3A, 0x3C, 0x3E) if pose == 0 \
-            else (0x3B, 0x39, 0x3F, 0x3D)             # last-resort fallback
+        if poses is None:
+            raise KeyError('round %r has no species-6 script 0xD2CC'
+                           % (self.round,))
+        if pose >= len(poses):
+            pose = 0
+        return poses[pose][0]                         # frame_count 1
 
     def _species7_patterns(self):
         """(patterns) for the current species-7 pose/facing, from the RAM script.
@@ -2122,20 +2172,63 @@ class Enemy:
         """
         poses = atlas.species7_poses(self.round)
         pose = self.pose & 0x03
-        if poses is not None and pose < len(poses):
-            return poses[pose][0]                     # frame_count 1
-        fallback = ((0x38, 0x3A, 0x3C, 0x3E), (0x3B, 0x39, 0x3F, 0x3D),
-                    (0x40, 0x42, 0x44, 0x46), (0x43, 0x41, 0x47, 0x45))
-        return fallback[pose]
+        if poses is None:
+            raise KeyError('round %r has no species-7 script 0xD315'
+                           % (self.round,))
+        if pose >= len(poses):
+            pose = 0
+        return poses[pose][0]                         # frame_count 1
+
+    def _species5_patterns(self):
+        """(patterns) for the current species-5 pose/facing, from the RAM script.
+
+        The 0x1572 loader copies the species-5 script to RAM 0xD328
+        (``02 03 02`` + 12 pattern bytes per pose = two frame_count-2 2x3
+        poses).  The walker init (0x2155) sets POSE = DIR bit and
+        ANIM_TIMER/RELOAD = 0x0A, so pose 1 = right-facing (mirrored art),
+        pose 0 = left-facing, and the frame flips every 10 frames.  Native
+        /tmp/sp/g_r1 f00483+ confirms the 10-frame cadence and the pose/art
+        mapping; round 6 (0x48..) has different pattern numbers.
+        """
+        poses = atlas.species5_poses(self.round)
+        if poses is None:
+            raise KeyError('round %r has no species-5 script 0xD328'
+                           % (self.round,))
+        pose = 1 if self.dir > 0 else 0
+        if pose >= len(poses):
+            pose = 0
+        frames = poses[pose]
+        frame = (self.anim // max(1, self.anim_reload)) % len(frames)
+        return tuple(frames[frame])
+
+    def _egg_pattern(self):
+        """The 8x8 emerge/shrink tile for this species (ROM descriptor 0x2016).
+
+        Both the emerge state (0x11) and the shrink state (0x0F) set
+        ``+0x07 := (ix+0x11) - 1``, so pose = species-1 into the seven-pattern
+        table SHRINK_PATTERNS.  The old code drew VRAM 0x14 for every species,
+        which is only the species-5 tile.
+        """
+        return C.SHRINK_PATTERNS[(self.species - 1) % len(C.SHRINK_PATTERNS)]
 
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         if self.state == self.COLLECTED:
             return
         x, y = self.screen_pos(cam, vscroll)
+        if self.state == self.ALIVE and (
+                not self.active or
+                (self.species == 5 and not self._species5_initialised)):
+            # ROM emerge state 0x11 (0x1CF2): the 8x8 egg tile (descriptor
+            # 0x2016, pose = species-1) at the object's spawn position.  A
+            # species-5 monster also still shows the egg on its hatch frame,
+            # until the walker init (l2155h) loads the 0xD328 script (native
+            # /tmp/sp/g_r1 f00482 -> f00483).
+            surf.blit(atlas.sprite_pattern(self._egg_pattern(), spr_pal), (x, y))
+            return
         if self.state in (self.DYING, self.SHRUNK):
-            # shrink: draw the small collectible sprite (pattern 20 = small
-            # effect sprite; PLACEHOLDER until the shrink art is confirmed)
-            img = atlas.sprite_pattern(20, spr_pal)
+            # ROM shrink state 0x0F (0x1D15): the same descriptor 0x2016 at
+            # pose = species-1, centred inside the 16x24 record frame.
+            img = atlas.sprite_pattern(self._egg_pattern(), spr_pal)
             surf.blit(img, (x + 4, y + 9))     # +1: SMS sprite Y rule
             return
         if self.species == 1:
@@ -2187,15 +2280,16 @@ class Enemy:
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
             return
-        # species 5 (and unimplemented species until their agents land): the
-        # existing exact walker art (round-1 variant, as before).  An
-        # unimplemented 16x16 species draws the first 4 patterns so its block
-        # still matches its hit box; species 5 keeps the full 16x24 art.
-        pats = C.ENEMY_WALK_A if (self.anim // 8) % 2 == 0 else C.ENEMY_WALK_B
-        if self.sprite_rows == 2:
-            pats = pats[:4]
-        img = atlas.sprite_block(pats, spr_pal, flip=self.dir < 0)
-        surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
+        if self.species == 5:
+            # species 5: 16x24, per-round art bank (ROM 0x1572 + script
+            # 0xD328).  Six patterns per pose; pose = facing, frame flips
+            # every ANIM_RELOAD (0x0A) frames.  Round 1/27 share the static
+            # 0x3B.. art, later rounds (e.g. 6, 17, 38) reload different art.
+            pats = self._species5_patterns()
+            img = atlas.enemy_block(self.round, pats, spr_pal)
+            surf.blit(img, (x, y + 1))           # +1: SMS sprite Y rule
+            return
+        raise ValueError('no draw path for species %r' % (self.species,))
 
 
 class EnemyManager:

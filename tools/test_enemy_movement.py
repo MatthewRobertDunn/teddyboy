@@ -281,8 +281,12 @@ def fill_col(lv, col, r0, r1, byte=SOLID):
 
 
 def make_enemy(wx, wy, etype=7, variant=0, dir=1, rng=None):
-    """A direct-sprite walker (engine etype 7-15) at a world position."""
-    e = Enemy(etype, wx // C.TILE, wy // C.TILE, variant, rng=rng)
+    """A direct-sprite walker (engine etype 7-15) at a world position.
+
+    Every monster carries an explicit species (ROM +0x11); the legacy
+    direct-sprite fixtures are species-5 walkers.
+    """
+    e = Enemy(etype, wx // C.TILE, wy // C.TILE, variant, rng=rng, species=5)
     e.active = True
     e.state = Enemy.ALIVE
     e.wx, e.wy = float(wx), float(wy)
@@ -691,8 +695,8 @@ def test_invalid_types_do_not_spawn():
 
     The ROM's ENTITY_TYPE_TABLE (0x0CEE) has 7 entries; types >= 7 read past
     its end into code.  EnemyManager must not invent a direct enemy for them,
-    and the old etype-15 "vertical mover" placeholder is gone: a bare Enemy
-    built with etype 15 just uses the default species-5 walker.
+    and the old etype-15 "vertical mover" placeholder is gone: a direct-sprite
+    fixture built with etype 15 is an explicit species-5 walker.
     """
     lv = Level(1)                      # round 1: four type-4 dice blocks
     mgr = EnemyManager(lv)
@@ -705,9 +709,9 @@ def test_invalid_types_do_not_spawn():
     lv2 = blank_level()
     fill_row(lv2, FLOOR_ROW, 0, C.MAP_COLS - 1)
     e = make_enemy(4 * C.TILE, 135, etype=15, dir=1, rng=FixedRng(3))
-    if e.species != C.SPECIES_FALLBACK:
-        fail('etype 15 should fall back to species %d, got %d'
-             % (C.SPECIES_FALLBACK, e.species))
+    if e.species != 5:
+        fail('the etype-15 fixture should be an explicit species-5 walker, '
+             'got %d' % e.species)
     x0 = e.wx
     for _ in range(40):
         e.update(lv2)

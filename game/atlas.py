@@ -462,12 +462,21 @@ _enemy_cache = {}
 def enemy_pattern(round_no, pattern, spr_pal):
     """8x8 sprite surface for a VRAM pattern from a round's enemy bank.
 
-    Falls back to :func:`sprite_pattern` (the round-1 static atlas) when the
-    round does not load the pattern, so a screen never draws blank art.
+    The per-round bank is authoritative: every pattern an enemy script names
+    for a shipped round is present in it (validated byte-exactly against the
+    native VRAM for all 50 rounds by tools/test_enemy_banks.py).  A missing
+    pattern therefore means a malformed call (no round context or a pattern
+    the round's descriptor stream does not load), so this raises instead of
+    silently substituting the round-1 static atlas -- that fallback used to
+    paint reachable wrong artwork in later rounds.
     """
+    if round_no is None:
+        raise ValueError('enemy art needs a round (got None) for pattern 0x%02X'
+                         % (pattern & 0xFF))
     entry = enemy_bank_pattern(round_no, pattern)
     if entry is None:
-        return sprite_pattern(pattern, spr_pal)
+        raise KeyError('round %d enemy bank has no pattern 0x%02X'
+                       % (int(round_no), pattern & 0xFF))
     key = (round_no, pattern, tuple(spr_pal))
     if key not in _enemy_cache:
         rows = entry.get('pixels')
@@ -591,6 +600,20 @@ def species4_poses(round_no):
 def species4_launch_poses(round_no):
     """Species-4 state-0x15 launch poses (script 0xD2A9) for a round."""
     sc = enemy_script(round_no, 0xD2A9)
+    return sc['poses'] if sc else None
+
+
+def species5_poses(round_no):
+    """Species-5 walk poses (2 poses x frame_count 2) for a round.
+
+    The 0x1572 loader copies the species-5 script to RAM 0xD328
+    (``02 03 02`` + 12 pattern bytes per pose = two frame_count-2 2x3 poses).
+    The walker init (0x2155) sets POSE = DIR bit and ANIM_RELOAD = 0x0A, so
+    pose 0/1 selects facing (0 = raw/left, 1 = mirrored/right) and frame =
+    anim / reload % 2.  ``poses[pose][frame]`` is the six VRAM patterns of the
+    16x24 block (TL,TR,ML,MR,LL,LR).
+    """
+    sc = enemy_script(round_no, 0xD328)
     return sc['poses'] if sc else None
 
 
