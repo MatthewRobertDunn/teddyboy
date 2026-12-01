@@ -330,14 +330,15 @@ ENEMY_LAND_TURN_ODDS = 4                      # l2064h `ld a,r; and 3`: 1 in 4
 # Post-emerge dispatch follows ROM OBJECT_JUMPTABLE (0x1945): a hatched
 # walker's object state IS its species (0x1D39 copies +0x11 into +0x00), so
 # state 1..7 selects handlers 0x28BE/0x2367/0x2198/0x25A2/0x2020/0x2285/0x2424.
-# Species 8 remaps to 7 at hatch (ROM 0x07B0).  Species 1, 3, 5 and 6 are
-# implemented; 2/4/7 fall back to the species-5 walker until their
-# per-species agents land (the dispatch table is the extension point).
+# Species 8 remaps to 7 at hatch (ROM 0x07B0).  Species 1, 3, 5, 6 and 7 are
+# implemented; 2/4 fall back to the species-5 walker until their per-species
+# agents land (the dispatch table is the extension point).
 SPECIES_HANDLERS = {
     1: 'species1',          # ROM 0x28BE terrain-following slider (implemented)
     3: 'species3',          # ROM 0x2198 slow hopper (implemented)
     5: 'species5',          # ROM 0x2020 walker (implemented, exact)
     6: 'species6',          # ROM 0x2285 continuous arc/bounce mover (implemented)
+    7: 'species7',          # ROM 0x2424 group-coordinated jumper (implemented)
 }
 SPECIES_FALLBACK = 5        # unimplemented species use the species-5 walker
 SPECIES_MIN, SPECIES_MAX = 1, 7
@@ -446,6 +447,34 @@ SPECIES6_DELAY_STEP = 4            # ROM 0x2338: delay band increment
 # Sprite pattern numbers live in the per-round RAM script (0xD2CC), decoded
 # by tools/extract_enemy_banks.py and exposed via atlas.species6_poses; the
 # numbers differ per round (0x38.. in round 2, 0x98.. in round 24).
+
+# ------------------------------------------------------- species 7 (0x2424)
+# Medium walker with group-coordinated re-jumps.  The handler at 0x2424 is a
+# distinct state machine: it does NOT run the shared walker body.  Its live
+# state lives in FLAGS3 (+0x17), the 0xD000 delay band and TIMER_B (+0x1D).
+#
+# Init 0x2561: +0x1B = 6, +0x1C = 0x10 (body height), script 0xD315,
+# ANIM_MODE = 7, VX = +-0x0130 (1.1875 px/f, big-endian at 0x2590/0x2594 or
+# 0x2599/0x259D).  When TIMER_B == 1 on the first frame it also sets bit4 of
+# the monster's band byte (0x2569-0x257C), which is the spawner's
+# batch-0 stagger latch (sub_079C: TIMER_B = (L-B)*4+1).
+SPECIES7_VX_8_8 = 0x0130          # ROM 0x2590/0x2599: +-0x0130 = +-1.1875 px/f
+SPECIES7_BODY_H = 0x10            # ROM 0x2565: +0x1C = 0x10 (collision height)
+SPECIES7_SCRIPT = 0xD315          # ROM 0x257E/0x2582: sprite script pointer
+SPECIES7_ANIM_MODE_INIT = 7       # ROM 0x2586: ANIM_MODE = 7 (one-shot reload)
+SPECIES7_F1B_WALK = 0x06          # ROM 0x2561/0x2470: +0x1B = 6 (walk offset)
+SPECIES7_F1B_JUMP = 0x00          # ROM 0x24CA/0x251B/0x2536: +0x1B = 0 (jump)
+SPECIES7_REJUMP_VY_8_8 = -0x0500  # ROM 0x24D0/0x2513: vy = 0xFB00 = -5.0 px/f
+SPECIES7_TIMER_B_REJUMP = 4       # ROM 0x24B3: TIMER_B = 4 before a re-jump
+SPECIES7_BAND_HIT = 0x80          # ROM 0x2549: bit7 marks a hit group member
+SPECIES7_BAND_READY = 0x40        # ROM 0x24CE/0x2501: bit6 = ready to re-jump
+SPECIES7_BAND_COUNTDOWN = 0x20    # ROM 0x2451/0x24FD: bit5 = countdown running
+SPECIES7_BAND_STAGGER = 0x10      # ROM 0x257C/0x2551: bit4 = spawner stagger
+SPECIES7_BAND_VALUES = (0x21, 0x25, 0x29, 0x2D)  # ROM 0x2553/0x255A hit band
+# Sprite pattern numbers live in the per-round RAM script (0xD315), decoded by
+# tools/extract_enemy_banks.py and exposed via atlas.species7_poses.  Poses:
+# 0 = walk left, 1 = walk right, 2 = jump left, 3 = jump right (ROM 0x2498
+# `pose = dir` on landing, 0x24E2/0x252B `pose = dir | 2` on a jump).
 
 # ------------------------------------------------------------- ENEMYPHYS
 # Shrunk-enemy bounce physics (ROM 0x1D69 shot handler, 0x1D94 shrink init,

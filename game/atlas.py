@@ -561,6 +561,16 @@ def species6_poses(round_no):
     return sc['poses'] if sc else None
 
 
+def species7_poses(round_no):
+    """Species-7 poses 0-3 (frame_count 1) for a round.
+
+    Pose 0 = walk left, 1 = walk right, 2 = jump left, 3 = jump right.  The
+    script at 0xD315 is copied there by the 0x1572 loader for every round.
+    """
+    sc = enemy_script(round_no, 0xD315)
+    return sc['poses'] if sc else None
+
+
 def species1_pattern(round_no, pattern, spr_pal):
     """8x8 species-1 sprite surface for a VRAM pattern of ``round_no``.
 

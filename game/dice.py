@@ -193,7 +193,8 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
     # -------------------------------------------------------------- lifecycle
     def on_shot(self, shot_dir=None):
         """Bullet hit: species 3 uses the 0x221C hit reaction (8 shots),
-        species 1 uses the 0x2BBC/0x2BE3/0x2BC4/0x1D69 per-branch routing;
+        species 1 uses the 0x2BBC/0x2BE3/0x2BC4/0x1D69 per-branch routing,
+        species 6/7 initialise the 0xD000 group band (0x2326/0x253B);
         every other species shrinks on the first hit (ROM 0x1D69)."""
         if self.state != Enemy.ALIVE or not self.active:
             return False
@@ -203,6 +204,8 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
             return self._shot_species3(shot_dir)
         if self.species == 6:
             return self._shot_species6(shot_dir)
+        if self.species == 7:
+            return self._shot_species7(shot_dir)
         self._begin_shrink(shot_dir)
         return True
 

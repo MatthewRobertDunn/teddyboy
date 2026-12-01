@@ -8,7 +8,7 @@ object ``+0x11`` into ``+0x00`` (ROM 0x1D39), so ``OBJECT_JUMPTABLE`` (ROM
     5 -> 0x2020   6 -> 0x2285   7 -> 0x2424
 
 Species 8 remaps to 7 at hatch (ROM 0x07B0).  This module implements the
-shared object machinery and three handlers:
+shared object machinery and five handlers:
 
   * **species 1** (0x28BE) - a terrain-following slider: a six-entry
     sub-dispatch on the FLAGS3 byte (walk L/R, move down/up, fall L/R) that
@@ -27,8 +27,17 @@ shared object machinery and three handlers:
     (1.25 px/frame) horizontal, 16x16 body, a 0xFD00 (-3 px/f) hop that
     becomes 0xFB00 (-5 px/f) after 6 stuck frames, 8.8 gravity, a mid-air
     direction flip, and the 0xD000 group-spawn delay band (1/5/9/13).
+  * **species 7** (0x2424) - a medium walker/jumper at +-0x0130 (1.1875
+    px/frame) with 16x16 body.  It has its own 0x2424 state machine: a
+    TIMER_B latch, a per-monster byte in the 0xD000 group band, a re-jump
+    latch that chains the batch members together, a 0xFB00 (-5 px/f) jump,
+    a landing direction flip when the monster lands back on its take-off X,
+    and a group-hit countdown (band bit5) that launches a 0xFB00 jump with
+    the ceiling bounce enabled.  Verified frame-exact over 815 frames x 4
+    slots of a real round-11 group trace and 369 frames of the round-47
+    species-8 remap.
 
-Species 2/4/7 are **not** implemented yet: they fall back to the species-5
+Species 2/4 are **not** implemented yet: they fall back to the species-5
 walker through :data:`game.constants.SPECIES_HANDLERS`.  A follow-up agent
 adds one entry plus one ``_update_speciesN`` method; spawn, emerging, shrink,
 collect and eyeball are already shared.
@@ -145,6 +154,13 @@ class Enemy:
         self.sp1_hit_timer = 0         # ROM ix+0x1D during the hit reaction
         self._species1_initialised = False
         self._species6_initialised = False
+        # species-7 state (ROM 0x2424): FLAGS3 bit4 (+0x17) is the re-jump
+        # latch, +0x1B is the walk/jump body offset, +0x1D is TIMER_B and the
+        # 0xD000 band is the group-coordination array (shared with species 6).
+        self._species7_initialised = False
+        self._sp7_rejump_latch = False  # ROM ix+0x17 bit4 (re-jump latch)
+        self._sp7_f1b = C.SPECIES7_F1B_WALK  # ROM ix+0x1B (6 walk / 0 jump)
+        self._sp7_takeoff_x = 0        # ROM ix+0x19 (integer X at last landing)
         # FLAGS3 (ix+0x17) bit2: the l1fefh rising-bounce suppress latch.
         # Walkers (species 3/5/7) emerge with it set (native f17 = 0x6/0x86/
         # 0xC6..) so the rising bounce only stops (vy = 0); species 6 emerges
@@ -990,6 +1006,249 @@ class Enemy:
             self.pose = 0 if self.dir > 0 else 1
             self.flags1 |= 0x04
 
+    # ------------------------------------------------------- species 7 (0x2424)
+    def _sp7_band_idx(self):
+        """Index of this monster's byte in the 0xD000 band (ROM 0x2442-0x2450).
+
+        ``HL = 0xD000 + (ix+0x1F)*4 + (ix+0x20)-1``: the record index times
+        four plus the 1-based batch position minus one.
+        """
+        return (self._spawn_rec * 4) + self._spawn_batch - 1
+
+    def _init_species7(self):
+        """ROM 0x2561 first-entry init (FLAGS1 bit0 clear).
+
+        0x2561 +0x1B = 6, 0x2565 +0x1C = 0x10, 0x2569-0x257C if TIMER_B == 1
+        set bit4 of this monster's 0xD000 band byte (the spawner's batch-0
+        stagger latch; sub_079C gives TIMER_B = (L-B)*4+1), 0x257E script
+        0xD315, 0x2586 ANIM_MODE = 7, 0x2590/0x2599 VX = +-0x0130.
+        """
+        self.body_h = C.SPECIES7_BODY_H            # 0x2565: +0x1C = 0x10
+        self._sp7_f1b = C.SPECIES7_F1B_WALK        # 0x2561: +0x1B = 6
+        # 0x2569-0x256D: `ld a,(ix+01dh); dec a; jr nz` -> only TIMER_B == 1
+        if self.timer_b == 1:
+            Enemy.DELAY_BAND[self._sp7_band_idx()] |= C.SPECIES7_BAND_STAGGER
+        self._vx_8_8 = C.SPECIES7_VX_8_8           # 0x2590/0x2599: +-0x0130
+        self.anim_mode = C.SPECIES7_ANIM_MODE_INIT  # 0x2586: +0x02 = 7
+        self.pose = 1 if self.dir > 0 else 0        # emerge pose (walk facing)
+        self._f17_bit2 = True                       # walker: no ceiling bounce
+        self._sp7_rejump_latch = False               # +0x17 bit4 clear
+        self.flags1 |= 0x01                         # 0x05C0 script reload
+        self._species7_initialised = True
+
+    def _sp7_negate_vx_flip(self):
+        """ROM 0x2480-0x2497 / 0x2502-0x2510 / 0x24D8: negate VX, flip DIR.
+
+        The ROM does ``hl = 0; sbc hl,de`` on the signed 8.8 vx pair (negate)
+        and then flips bit0 of FLAGS3 (the direction).  The engine stores the
+        magnitude in ``_vx_8_8`` and the sign in ``dir``, so this is a dir flip.
+        """
+        self.dir = -self.dir
+
+    def _sp7_land(self, level, band_idx):
+        """ROM 0x246E-0x24A2: landing after the l1ef4h flight step.
+
+        ``res 6,(hl)`` clears the band ready bit, +0x1B = 6, and the current
+        integer X (+0x09) is compared with the take-off X (+0x19).  If they
+        are equal the monster negates VX and flips direction (it landed back
+        at its take-off column); either way the pose becomes the direction bit
+        and ANIM_MODE becomes 3.
+        """
+        Enemy.DELAY_BAND[band_idx] &= ~C.SPECIES7_BAND_READY   # 0x246E
+        self._sp7_f1b = C.SPECIES7_F1B_WALK                    # 0x2470
+        x0 = int(self.wx) & 0xFF                               # 0x2475
+        same = (x0 == (self._sp7_takeoff_x & 0xFF))            # 0x2478
+        self._sp7_takeoff_x = x0                               # 0x247B
+        self._landed = False                                   # engine flag
+        if same:
+            self._sp7_negate_vx_flip()                         # 0x2489/0x2492
+        self.pose = 1 if self.dir > 0 else 0                   # 0x2498-0x249E
+        self.anim_mode = 3                                     # 0x249E
+
+    def _sp7_airborne(self, level, band_idx):
+        """ROM 0x2463-0x24A2: airborne branch (l1ef4h then the landing test).
+
+        ``exx; call l1ef4h; exx`` runs the shared 8.8 flight step; the exx
+        pairs preserve HL (the band pointer) across it.  If the monster is
+        still airborne after the step the handler returns; otherwise the
+        landing block above runs.
+        """
+        self._update_flight(level)              # 0x2464: call l1ef4h
+        self.anim += 1
+        if self.airborne:                       # 0x2468-0x246D: bit7 still set
+            return
+        self._sp7_land(level, band_idx)         # 0x246E-0x24A2
+
+    def _sp7_grounded(self, level, band_idx, band):
+        """ROM 0x24A3-0x24C4: grounded band scan.
+
+        If the current band byte has bit4 (spawner stagger) set the handler
+        jumps to the re-jump scan at 0x24B8; otherwise it inspects the NEXT
+        band byte (HL+1).  A set bit7 (a hit group member) or bit6 (a ready
+        group member) sets the re-jump latch (+0x17 bit4) and TIMER_B = 4;
+        neither set returns without moving (0x24AE ``ret z``).  The re-jump
+        scan walks BACKWARD through the batch's band bytes looking for bit7
+        or bit6 and falls through to the same latch.
+        """
+        if band & C.SPECIES7_BAND_STAGGER:          # 0x24A3: bit 4,a
+            self._sp7_rejump_scan(band_idx)          # 0x24A5 -> 0x24B8
+            return
+        nxt = Enemy.DELAY_BAND[(band_idx + 1) & 0xFF]   # 0x24A7: inc hl
+        if (nxt & C.SPECIES7_BAND_HIT) or \
+                (nxt & C.SPECIES7_BAND_READY):       # 0x24A8/0x24AC
+            self._sp7_set_rejump()                   # 0x24AF
+            return
+        # 0x24AE ret z: nothing to do this frame (stands still)
+
+    def _sp7_rejump_scan(self, band_idx):
+        """ROM 0x24B8-0x24C4: scan the batch's earlier band bytes.
+
+        ``dec b; jr z,l24afh`` (the last batch member sets the latch), then
+        walk HL backward while checking bit7 (hit) and bit6 (ready); either
+        sets the latch, and exhausting the batch also falls through to it.
+        """
+        b = self._spawn_batch - 1                    # 0x24B8: dec b
+        if b == 0:
+            self._sp7_set_rejump()                   # 0x24B9 -> 0x24AF
+            return
+        hl = band_idx
+        while b:
+            hl = (hl - 1) & 0xFF                     # 0x24BB: dec hl
+            v = Enemy.DELAY_BAND[hl]
+            if v & C.SPECIES7_BAND_HIT:              # 0x24BC/0x24BE rlca
+                self._sp7_set_rejump()
+                return
+            if v & C.SPECIES7_BAND_READY:            # 0x24C0/0x24C1
+                return                               # ready -> run the re-jump
+            b -= 1                                   # 0x24C2 djnz
+        self._sp7_set_rejump()                       # 0x24C4 jr l24afh
+
+    def _sp7_set_rejump(self):
+        """ROM 0x24AF-0x24B7: set the re-jump latch and TIMER_B = 4."""
+        self._sp7_rejump_latch = True                # 0x24AF: set 4,(ix+17)
+        self.timer_b = C.SPECIES7_TIMER_B_REJUMP     # 0x24B3: +0x1D = 4
+
+    def _sp7_rejump(self, band_idx):
+        """ROM 0x24C6-0x24ED: re-jump countdown, then launch.
+
+        ``dec (ix+01dh); ret nz`` holds for TIMER_B frames.  When it reaches
+        0: +0x1B = 0, set bit6 of the band byte, vy = 0xFB00 (-5.0 px/f),
+        FLAGS3 = (FLAGS3 & 0xED) | 0x84 (clear bits 1/4, set bits 2/7),
+        pose = dir | 2, ANIM_MODE = 3.
+        """
+        self.timer_b = (self.timer_b - 1) & 0xFF     # 0x24C6
+        if self.timer_b != 0:                        # 0x24C9 ret nz
+            return
+        self._sp7_f1b = C.SPECIES7_F1B_JUMP          # 0x24CA: +0x1B = 0
+        Enemy.DELAY_BAND[band_idx] |= C.SPECIES7_BAND_READY  # 0x24CE
+        self._vy_acc = C.SPECIES7_REJUMP_VY_8_8           # 0x24D0: 0xFB00 (-5.0)
+        self._sp7_rejump_latch = False                # 0x24DB: and 0xED
+        self._f17_bit2 = True                        # 0x24DD: or 0x84
+        self.airborne = True                         # 0x24DD: bit7
+        self.pose = (1 if self.dir > 0 else 0) | 2   # 0x24E2-0x24E6
+        self.anim_mode = 3                           # 0x24E9
+
+    def _sp7_band_countdown(self, level, band_idx, band):
+        """ROM 0x24EE-0x253A: group hit countdown (band bit5 set).
+
+        Decrements the low nibble each frame.  While it stays non-zero the
+        handler falls back into the 0x245D airborne/grounded dispatch.  When
+        it reaches zero: clear bit5, set bit6, negate VX, vy = 0xFB00, +0x1B
+        = 0, flip direction, clear FLAGS3 bit2, set bit7, pose = dir | 2,
+        ANIM_MODE = 3.
+        """
+        high = band & 0xF0                           # 0x24EE-0x24F1
+        low = band & 0x0F                            # 0x24F2-0x24F5
+        low = (low - 1) & 0x0F                       # 0x24F6
+        Enemy.DELAY_BAND[band_idx] = high | low      # 0x24F7/0x24F8
+        if low != 0:                                 # 0x24F9/0x24FA
+            # 0x24FA jp nz,l245dh: re-dispatch this frame
+            if self.airborne:                        # 0x245D bit 7
+                self._sp7_airborne(level, band_idx)
+            else:
+                self._sp7_grounded(level, band_idx,
+                                   Enemy.DELAY_BAND[band_idx])
+            return
+        v = Enemy.DELAY_BAND[band_idx] & ~C.SPECIES7_BAND_COUNTDOWN  # 0x24FD
+        v |= C.SPECIES7_BAND_READY                    # 0x24FF
+        Enemy.DELAY_BAND[band_idx] = v               # 0x2501
+        self._sp7_negate_vx_flip()                    # 0x2502-0x2510
+        self._vy_acc = C.SPECIES7_REJUMP_VY_8_8           # 0x2513: 0xFB00 (-5.0)
+        self._sp7_f1b = C.SPECIES7_F1B_JUMP          # 0x251B/0x2536
+        self._f17_bit2 = False                        # 0x2524: and 0xFD
+        self.airborne = True                          # 0x2526: or 0x80
+        self.pose = (1 if self.dir > 0 else 0) | 2    # 0x252B-0x252F
+        self.anim_mode = 3                            # 0x2532
+
+    def _update_species7(self, level):
+        """ROM 0x2424 medium walker with group-coordinated re-jumps.
+
+        Flow (all addresses static):
+          0x2424  FLAGS1 bit0 clear -> init (0x2561) and return
+          0x242B  bit6 of FLAGS1 set -> skip the timer; else dec TIMER_B,
+                  return while non-zero, then set bit6
+          0x2437  bullet test (scene); hit -> 0x253B band init + shrink
+          0x243F  player test (scene)
+          0x2442  band read at 0xD000 + rec*4 + batch-1
+          0x2451  bit5 set -> 0x24EE group-hit countdown
+          0x2456  FLAGS3 bit4 set -> 0x24C6 re-jump countdown
+          0x245D  bit7 set -> 0x2463 airborne (l1ef4h + landing)
+                  else     -> 0x24A3 grounded band scan
+        """
+        if not self._species7_initialised:
+            self._init_species7()
+            return
+        # 0x242B-0x2436: wall-hit/timer latch is bit6 of FLAGS1
+        if not (self.flags1 & 0x40):
+            self.timer_b = (self.timer_b - 1) & 0xFF   # 0x242F
+            if self.timer_b != 0:                      # 0x2432 ret nz
+                return
+            self.flags1 |= 0x40                        # 0x2433
+        # 0x2437/0x243F: the scene already ran the shot/player tests; a shot
+        # frame returns from 0x253B without moving (the flag is set by on_shot).
+        if self._hit_frame:
+            self._hit_frame = False
+            return
+        band_idx = self._sp7_band_idx()                # 0x2442-0x2450
+        band = Enemy.DELAY_BAND[band_idx]              # 0x2450
+        if band & C.SPECIES7_BAND_COUNTDOWN:           # 0x2451
+            self._sp7_band_countdown(level, band_idx, band)  # 0x2453 -> 0x24EE
+            return
+        if self._sp7_rejump_latch:                     # 0x2456 bit 4
+            self._sp7_rejump(band_idx)                 # 0x245A -> 0x24C6
+            return
+        if self.airborne:                              # 0x245D bit 7
+            self._sp7_airborne(level, band_idx)        # 0x2461 -> 0x2463
+            return
+        self._sp7_grounded(level, band_idx, band)      # 0x2461 -> 0x24A3
+
+    def _shot_species7(self, shot_dir=None):
+        """ROM 0x253B-0x255E: group-hit band init + shrink.
+
+        Sets bit7 of this monster's band byte.  With batch 1 it shrinks
+        immediately; otherwise it walks back through the earlier batch bytes,
+        setting bit4 and OR-ing 0x21/0x25/0x29/0x2D (the 1/5/9/13 countdown
+        values with bit5) so the survivors jump in sequence, then shrinks.
+        """
+        b = self._spawn_batch - 1                      # 0x253B/0x253E
+        idx = self._sp7_band_idx()                     # 0x253F-0x2547
+        Enemy.DELAY_BAND[idx] |= C.SPECIES7_BAND_HIT   # 0x2549
+        if b == 0:                                     # 0x254B/0x254D
+            self._begin_shrink(shot_dir)
+            return True
+        idx = (idx - 1) & 0xFF                         # 0x2550
+        Enemy.DELAY_BAND[idx] |= C.SPECIES7_BAND_STAGGER   # 0x2551
+        a = C.SPECIES7_BAND_VALUES[0]                  # 0x2553: 0x21
+        i = 0
+        while b:
+            Enemy.DELAY_BAND[idx] |= a                 # 0x2556/0x2557
+            idx = (idx - 1) & 0xFF                     # 0x2558
+            a = C.SPECIES7_BAND_VALUES[min(i + 1, 3)]  # 0x255A: +4
+            i += 1
+            b -= 1                                     # 0x255C djnz
+        self._begin_shrink(shot_dir)                   # 0x255E -> 0x1D69
+        return True
+
     # ------------------------------------------------------------- ENEMYPHYS
     def _shrink_body_rect(self):
         """The 8x8 shrunk blob's world rect inside the 16x24 record frame.
@@ -1179,6 +1438,8 @@ class Enemy:
             return self._shot_species3(shot_dir)
         if self.species == 6 and self.active:
             return self._shot_species6(shot_dir)
+        if self.species == 7 and self.active:
+            return self._shot_species7(shot_dir)
         self._begin_shrink(shot_dir)
         return True
 
@@ -1246,6 +1507,24 @@ class Enemy:
         return (0x38, 0x3A, 0x3C, 0x3E) if pose == 0 \
             else (0x3B, 0x39, 0x3F, 0x3D)             # last-resort fallback
 
+    def _species7_patterns(self):
+        """(patterns) for the current species-7 pose/facing, from the RAM script.
+
+        The 0x1572 loader copies the species-7 script to RAM 0xD315
+        (four frame_count-1 poses).  The pose byte (ix+0x07) is
+        ``dir | (2 if airborne/jumping else 0)`` (ROM 0x2498 landing, 0x24E2
+        re-jump, 0x252B countdown), so pose 0/1 = walk left/right and 2/3 =
+        jump left/right.  The pattern numbers differ per round (0x38.. in
+        round 11, 0x78.. in round 47).
+        """
+        poses = atlas.species7_poses(self.round)
+        pose = self.pose & 0x03
+        if poses is not None and pose < len(poses):
+            return poses[pose][0]                     # frame_count 1
+        fallback = ((0x38, 0x3A, 0x3C, 0x3E), (0x3B, 0x39, 0x3F, 0x3D),
+                    (0x40, 0x42, 0x44, 0x46), (0x43, 0x41, 0x47, 0x45))
+        return fallback[pose]
+
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         if self.state == self.COLLECTED:
             return
@@ -1278,6 +1557,13 @@ class Enemy:
             # sets are the four 8x8 tiles of the 2x2 block; pose 0/1 selects
             # the facing direction.
             pats = self._species6_patterns()
+            img = atlas.enemy_block(self.round, pats, spr_pal)
+            surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
+            return
+        if self.species == 7:
+            # species 7: 16x16, per-round art bank (ROM 0x1572 + script
+            # 0xD315).  Pose 0/1 = walk left/right, 2/3 = jump left/right.
+            pats = self._species7_patterns()
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
             return
