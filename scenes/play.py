@@ -352,6 +352,7 @@ class PlayScene(Scene):
         # the entity update, so the spawn frame saw the previous frame's pair.)
         self.dice.cam = self.cam
         self.dice.vscroll = self.player.vscroll
+        self.enemies.cam = self.cam
         self.enemies.update(self.level)
         self.dice.update()
 

@@ -577,6 +577,23 @@ def species7_poses(round_no):
     return sc['poses'] if sc else None
 
 
+def species4_poses(round_no):
+    """Species-4 walk poses (8 poses x frame_count 2) for a round.
+
+    The 0x1572 loader copies the species-4 script to RAM 0xD266.  The handler
+    uses pose = FLAGS3 & 1 (0 left / 1 right) and frame = anim / reload % 2,
+    i.e. flat pose index ``pose*2 + frame`` into the script's ``poses`` list.
+    """
+    sc = enemy_script(round_no, 0xD266)
+    return sc['poses'] if sc else None
+
+
+def species4_launch_poses(round_no):
+    """Species-4 state-0x15 launch poses (script 0xD2A9) for a round."""
+    sc = enemy_script(round_no, 0xD2A9)
+    return sc['poses'] if sc else None
+
+
 def species1_pattern(round_no, pattern, spr_pal):
     """8x8 species-1 sprite surface for a VRAM pattern of ``round_no``.
 

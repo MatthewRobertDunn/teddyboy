@@ -259,10 +259,13 @@ def test_species_remap_and_other_species():
             fail('species %d dispatch changed (%r)' % (sp, C.SPECIES_HANDLERS.get(sp)))
             return
     ok('species 1/3/5/6 dispatch unchanged')
-    if C.SPECIES_HANDLERS.get(4) is not None:
-        fail('species 4 gained a handler entry (must still fall back)')
+    # Species 4 now has its own handler (feat-enemy-species-04).  Keep the
+    # anti-fallback spirit: it must NOT alias the species-5 walker.
+    if C.SPECIES_HANDLERS.get(4) in (None, C.SPECIES_HANDLERS.get(5)):
+        fail('species 4 has no distinct handler (falls back to species 5)')
     else:
-        ok('species 4 still falls back (not implemented by this agent)')
+        ok('species 4 has its own handler (%r), not the species-5 fallback'
+           % C.SPECIES_HANDLERS.get(4))
     e8 = Enemy(6, 16, 6, species=8)
     if e8.species != 7:
         fail('Enemy(species=8) latched %d, expected 7' % e8.species)

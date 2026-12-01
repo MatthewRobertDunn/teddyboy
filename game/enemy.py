@@ -44,10 +44,14 @@ shared object machinery and six handlers:
     slots of a real round-11 group trace and 369 frames of the round-47
     species-8 remap.
 
-Species 4 is **not** implemented yet: it falls back to the species-5
-walker through :data:`game.constants.SPECIES_HANDLERS`.  A follow-up agent
-adds one entry plus one ``_update_speciesN`` method; spawn, emerging, shrink,
-collect and eyeball are already shared.
+  * **species 4** (0x25A2) - a slow ground walker.  FLAGS3 (+0x17) low three
+    bits index the eight-entry jump table at 0x25CC; every branch is a three
+    probe chain that either writes the +-0x0100 DX/DY frame channel, sets the
+    wall-hit latch (bit6, TIMER_B 1 or 17) or enters state 0x15 (0x2847), a
+    shared-flight launch/landing tail that re-runs the 0x2817 init.  The
+    0x2785 wall hold drifts +-0.5 px/f and then installs a 16-entry (DX, DY,
+    FLAGS3) table at 0x27C7.  Verified frame-exact over 172 frames of a real
+    round-46 trace (f601..f772: 4 wall holds, 4 table bounces, one launch).
 
 Three layers that must not be confused (docs/enemy_species.md section 1):
   * **entity type** (level byte low nibble, 0-6) selects the 3x3 dice block
@@ -162,6 +166,7 @@ class Enemy:
         self._species1_initialised = False
         self._species6_initialised = False
         self._species2_initialised = False
+        self._species4_initialised = False
         # Per-species probe offsets (ROM ix+0x1A / ix+0x1E / ix+0x21).
         # Species 5 defaults: col A=5, col B=10, ceil off=9.
         # Species 2 init (0x23e8): col A=1, col B=14, ceil off=0 (Y+0).
@@ -189,8 +194,21 @@ class Enemy:
         self._hop_counter = 0          # ROM ix+0x16 TIMER_A
         self._spawn_rec = 0            # ROM ix+0x1F (record index)
         self._spawn_batch = 1          # ROM ix+0x20 (batch size)
+        # species-4 state (ROM 0x25A2): FLAGS3 & 7 selects one of the 8
+        # jump-table branches at 0x25CC; TIMER_B (ix+0x1D) is the wall-hit
+        # recovery countdown; sp4_state is the ROM object state (4 or 0x15).
+        self.sp4_flags3 = 0            # ROM ix+0x17 (whole byte; low 3 = mode)
+        self.sp4_mode = 0              # ROM ix+0x17 & 7 (locomotion branch)
+        self.sp4_state = 4             # ROM ix+0x00 (4 = walk, 0x15 = launch)
+        self.sp4_timer_b = 0           # ROM ix+0x1D during the wall-hit hold
+        self.sp4_dy_8_8 = 0            # ROM 0xC02A (DY frame channel, 8.8)
+        self.sp4_dx_8_8 = 0            # ROM 0xC028 (DX frame channel, 8.8)
         # per-round sprite bank (ROM 0x1572 loader); set by the scene/dice
         self.round = None
+        # horizontal camera scroll for the handler's screen-space probes
+        # (species 4's 0x2774 SAT-X window).  PlayScene sets this each frame;
+        # tests default to 0, matching screen_pos(cam=0).
+        self.cam = 0
 
     # ------------------------------------------------------------- geometry
     @property
@@ -1423,6 +1441,396 @@ class Enemy:
             frame = 0
         return tuple(poses[pose_idx][frame])
 
+    # ------------------------------------------------------- species 4 (0x25A2)
+    def _init_species4(self):
+        """ROM 0x2817 first-entry init (FLAGS1 bit0 clear).
+
+        +0x1C = 0x0C, +0x1B = 0, ANIM_TIMER = 1, ANIM_RELOAD = 9,
+        script 0xD266, ANIM_MODE = 5 (reload script), FLAGS3 &= 1 (keep the
+        DIR bit), pose = DIR, VX = 0 (0x283E/0x2842: the walker is stationary
+        until a branch writes the DX/DY frame channels).
+        """
+        self.body_h = C.SPECIES4_BODY_H            # 0x2817: +0x1C = 0x0C
+        self.sp1_box_u = 0                          # 0x281B: +0x1B = 0
+        self.anim_timer = C.SPECIES4_ANIM_TIMER     # 0x281F: +0x05 = 1
+        self.anim_reload = C.SPECIES4_ANIM_RELOAD   # 0x2823: +0x06 = 9
+        self.anim_mode = C.SPECIES4_ANIM_MODE       # 0x282F: +0x02 = 5
+        self._vx_8_8 = C.SPECIES4_VX_8_8           # 0x283E/0x2842: VX = 0
+        # 0x2833..0x2838: FLAGS3 &= 1 -> only the DIR bit survives; the low
+        # three bits (the jump-table index) are therefore 0 (left) / 1 (right).
+        self.sp4_set_flags3(0x01 if self.dir > 0 else 0x00)
+        self.pose = 1 if self.dir > 0 else 0        # 0x283B: pose = FLAGS3 & 1
+        self.sp4_state = 4
+        self.sp4_timer_b = 0
+        self.sp4_dx_8_8 = 0
+        self.sp4_dy_8_8 = 0
+        self.flags1 |= 0x01                         # 0x05C0 script reload latch
+        self._species4_initialised = True
+
+    def _init_species4_launch(self):
+        """ROM 0x288D state-0x15 first-entry init.
+
+        script 0xD2A9, ANIM_TIMER = 1, ANIM_RELOAD = 3, pose = !DIR,
+        FLAGS3 = 0x82 (airborne + falling, DIR bit clear), ANIM_MODE = 5,
+        probe columns +0x1A = 5 / +0x1E = 11.
+        """
+        self.anim_timer = C.SPECIES4_LAUNCH_ANIM_TIMER     # 0x2895: 1
+        self.anim_reload = C.SPECIES4_LAUNCH_ANIM_RELOAD   # 0x2899: 3
+        self.anim_mode = C.SPECIES4_LAUNCH_ANIM_MODE       # 0x28AB: 5
+        self._probe_col_a = C.SPECIES4_PROBE_COL_A         # 0x28AF: 5
+        self._probe_col_b = C.SPECIES4_PROBE_COL_B         # 0x28B3: 11
+        # 0x289D..0x28A4: pose = (FLAGS3 & 1) ^ 1
+        self.pose = 0 if self.dir > 0 else 1
+        self.sp4_set_flags3(C.SPECIES4_LAUNCH_FLAGS3)      # 0x28A7: 0x82
+        self._vy_acc = 0
+        self.flags1 |= 0x01                     # 0x05C0 script reload latch
+        self._species4_initialised = True
+
+    # -- FLAGS3 (ix+0x17) helpers.  Species 4 uses the whole byte as an
+    # 8-way locomotion index; the engine keeps it in sp4_flags3 and mirrors
+    # bit0/bit6/bit7 into dir/_wall_hit/airborne so the shared code agrees.
+    def sp4_set_flags3(self, f):
+        self.sp4_flags3 = f & 0xFF
+        self.sp4_mode = f & 0x07
+        self.dir = 1 if (f & 0x01) else -1
+        self._wall_hit = bool(f & 0x40)
+        self.airborne = bool(f & 0x80)
+        self._f17_bit2 = bool(f & 0x04)
+
+    def _sp4_build_flags3(self):
+        """Rebuild the FLAGS3 byte from the engine's state fields.
+
+        Used after the shared ``_update_flight`` (ROM l1ef4h) has touched
+        bit6 (wall) / bit7 (airborne) so the raw byte the handler dispatches
+        on stays consistent.
+        """
+        f = self.sp4_mode & 0x07
+        if self.dir > 0:
+            f |= 0x01
+        if self._f17_bit2:
+            f |= 0x04
+        if self._wall_hit:
+            f |= 0x40
+        if self.airborne:
+            f |= 0x80
+        return f
+
+    def _sp4_probe(self, level, b, c):
+        """ROM sub_0646h map probe from the object's integer X/Y.
+
+        ``b`` is the signed row offset (added to Y), ``c`` the signed column
+        offset (added to X); both are bytes (0xFC = -4).
+        """
+        x = int(self.wx) + c
+        y = int(self.wy) + b
+        col = (x >> 3) & 0x1F
+        row = y & 0xFF
+        if row >= 0xE0:
+            row = (row + (0xE0 if (b & 0x80) else 0x20)) & 0xFF
+        row = (row >> 3) % C.MAP_ROWS
+        return bool(level.solid(col, row))
+
+    def _sp4_sat_x(self):
+        """Shadow-SAT X byte (0xC680 + satbase), ROM 0x2774..0x2784.
+
+        ``sub_2774h`` reads ``(0xC600 + (ix+0x10))`` = the sprite X pair of the
+        object's slot (``ix+0x10 = 0x80 | 2*slot`` so 0xC600 + that byte lands
+        in the 0xC680 X/pattern table) and returns B=1 when the byte is in
+        ``[0x60, 0x90)``.  That is the screen X (camera applied), so the engine
+        uses ``(wx - cam) & 0xFF``.
+        """
+        return (int(self.wx) - int(self.cam)) & 0xFF
+
+    def _sp4_sat_window(self):
+        """ROM 0x2774: B = 1 when 0x60 <= SAT-X < 0x90, else 0."""
+        x = self._sp4_sat_x()
+        return 0x60 <= x < 0x90
+
+    # -- shared branch tails (0x25F6 / 0x2608 / 0x2615 / 0x263D / 0x2676 /
+    #    0x26A7 / 0x26E3).  Each returns True (the ROM tail is a ret).
+    def _sp4_t_solid5(self):
+        self.sp4_set_flags3(self.sp4_flags3 | 0x48)   # 0x2618: or 0x48
+        self.sp4_timer_b = 1                           # 0x261D
+        return True
+
+    def _sp4_t_solid6(self):
+        self.sp4_set_flags3(self.sp4_flags3 | 0x40)   # 0x260B: or 0x40
+        self.sp4_timer_b = 17                          # 0x2610
+        return True
+
+    def _sp4_t_state15(self):
+        self.sp4_state = 0x15                          # 0x26E3
+        self.flags1 = 0                                # 0x26E7
+        return True
+
+    def _sp4_t_up(self):
+        self.sp4_dy_8_8 = 0xFF00                       # 0x25F6: DY = -1.0
+        return True
+
+    def _sp4_t_down(self):
+        self.sp4_dy_8_8 = 0x0100                       # 0x263D: DY = +1.0
+        return True
+
+    def _sp4_t_right(self):
+        self.sp4_dx_8_8 = 0x0100                       # 0x2676: DX = +1.0
+        return True
+
+    def _sp4_t_left(self):
+        self.sp4_dx_8_8 = 0xFF00                       # 0x26A7: DX = -1.0
+        return True
+
+    def _sp4_branch(self, level, mode):
+        """The eight 0x25CC branches (indexed by FLAGS3 & 7).
+
+        Probe offsets are signed byte pairs from ``ld bc,0xNNNN`` (B = high
+        byte = row offset, C = low byte = col offset).  Order and targets are
+        exactly the ROM's:
+          [0] 0x268C  [1] 0x274A  [2] 0x25DC  [3] 0x26BC
+          [4] 0x26EC  [5] 0x2652  [6] 0x2720  [7] 0x2622
+        """
+        if mode == 0:
+            # 0x268C: (Y+12,X+4) -> 0x2615; (Y+20,X+4) -> 0x26A7;
+            #         (Y+20,X+12) -> 0x2608; else 0x26E3
+            if self._sp4_probe(level, 0x0C, 0x04):
+                return self._sp4_t_solid5()
+            if self._sp4_probe(level, 0x14, 0x04):
+                return self._sp4_t_left()
+            if self._sp4_probe(level, 0x14, 0x0C):
+                return self._sp4_t_solid6()
+            return self._sp4_t_state15()
+        if mode == 1:
+            # 0x274A: (Y+12,X+12) -> 0x2615; (Y+20,X+12) -> 0x2676;
+            #         (Y+20,X+4) -> 0x2608; else 0x26E3
+            if self._sp4_probe(level, 0x0C, 0x0C):
+                return self._sp4_t_solid5()
+            if self._sp4_probe(level, 0x14, 0x0C):
+                return self._sp4_t_right()
+            if self._sp4_probe(level, 0x14, 0x04):
+                return self._sp4_t_solid6()
+            return self._sp4_t_state15()
+        if mode == 2:
+            # 0x25DC: (Y+4,X+4) -> 0x2615; (Y+4,X-4) -> 0x25F6;
+            #         (Y+12,X-4) -> 0x2608; else 0x26E3
+            if self._sp4_probe(level, 0x04, 0x04):
+                return self._sp4_t_solid5()
+            if self._sp4_probe(level, 0x04, 0xFC):
+                return self._sp4_t_up()
+            if self._sp4_probe(level, 0x0C, 0xFC):
+                return self._sp4_t_solid6()
+            return self._sp4_t_state15()
+        if mode == 3:
+            # 0x26BC: (Y+12,X+4) -> 0x2615; (Y+12,X-4) -> 0x263D;
+            #         (Y+4,X-4) -> 0x2608; else 0x26E3
+            if self._sp4_probe(level, 0x0C, 0x04):
+                return self._sp4_t_solid5()
+            if self._sp4_probe(level, 0x0C, 0xFC):
+                return self._sp4_t_down()
+            if self._sp4_probe(level, 0x04, 0xFC):
+                return self._sp4_t_solid6()
+            return self._sp4_t_state15()
+        if mode == 4:
+            # 0x26EC: call 0x2774 (SAT Y < 0x80 -> 0x26E3); (Y+4,X+4) ->
+            #         0x2615; (Y-4,X+4) -> 0x26A7; (Y-4,X+12) -> 0x2608;
+            #         else 0x26E3
+            if self._sp4_sat_window():
+                return self._sp4_t_state15()
+            if self._sp4_probe(level, 0x04, 0x04):
+                return self._sp4_t_solid5()
+            if self._sp4_probe(level, 0xFC, 0x04):
+                return self._sp4_t_left()
+            if self._sp4_probe(level, 0xFC, 0x0C):
+                return self._sp4_t_solid6()
+            return self._sp4_t_state15()
+        if mode == 5:
+            # 0x2652: call 0x2774 (SAT Y < 0x80 -> 0x26E3); (Y+4,X+12) ->
+            #         0x2615; (Y-4,X+12) -> 0x2676; (Y-4,X+4) -> 0x2608;
+            #         else 0x26E3
+            if self._sp4_sat_window():
+                return self._sp4_t_state15()
+            if self._sp4_probe(level, 0x04, 0x0C):
+                return self._sp4_t_solid5()
+            if self._sp4_probe(level, 0xFC, 0x0C):
+                return self._sp4_t_right()
+            if self._sp4_probe(level, 0xFC, 0x04):
+                return self._sp4_t_solid6()
+            return self._sp4_t_state15()
+        if mode == 6:
+            # 0x2720: (Y+4,X+12) -> 0x2615; (Y+4,X+20) -> 0x25F6;
+            #         (Y+12,X+20) -> 0x2608; else 0x26E3
+            if self._sp4_probe(level, 0x04, 0x0C):
+                return self._sp4_t_solid5()
+            if self._sp4_probe(level, 0x04, 0x14):
+                return self._sp4_t_up()
+            if self._sp4_probe(level, 0x0C, 0x14):
+                return self._sp4_t_solid6()
+            return self._sp4_t_state15()
+        # mode == 7 (0x2622): (Y+12,X+12) -> 0x2615; (Y+12,X+20) -> 0x263D;
+        #                     (Y+4,X+20) -> 0x2608; else 0x26E3
+        if self._sp4_probe(level, 0x0C, 0x0C):
+            return self._sp4_t_solid5()
+        if self._sp4_probe(level, 0x0C, 0x14):
+            return self._sp4_t_down()
+        if self._sp4_probe(level, 0x04, 0x14):
+            return self._sp4_t_solid6()
+        return self._sp4_t_state15()
+
+    def _sp4_wall_timer(self, level):
+        """ROM 0x2785 wall-hit hold.
+
+        ``dec TIMER_B``; while it is non-zero the handler stores +-0x0080
+        (0.5 px/frame) into DX (FLAGS3 bit1 clear) or DY (bit1 set), sign
+        taken from FLAGS3 bit0 (DIR).  When TIMER_B reaches 0 it indexes the
+        16 x 5-byte table at 0x27C7 by ``FLAGS3 & 0x0F`` and installs the
+        (DX, DY, FLAGS3) triple, sets pose = FLAGS3 and ANIM_TIMER = 1.
+        """
+        self.sp4_timer_b = (self.sp4_timer_b - 1) & 0xFF
+        if self.sp4_timer_b == 0:
+            dx, dy, f3 = C.SPECIES4_WALL_TABLE[self.sp4_flags3 & 0x0F]
+            self.sp4_dx_8_8 = dx
+            self.sp4_dy_8_8 = dy
+            self.sp4_set_flags3(f3)
+            self.pose = f3 & 0x01
+            self.anim_timer = 1
+            return
+        de = 0x0080 if (self.sp4_flags3 & 0x01) else -0x0080
+        if self.sp4_flags3 & 0x02:
+            self.sp4_dy_8_8 = de & 0xFFFF
+        else:
+            self.sp4_dx_8_8 = de & 0xFFFF
+
+    def _sp4_apply(self, level):
+        """Apply the DX/DY frame channels (ROM sub_0471h / 0x049D / 0x053D).
+
+        X is a free mod-256 ring; Y wraps mod 224.  Signed 8.8 values.
+        """
+        if self.sp4_dx_8_8:
+            v = self.sp4_dx_8_8
+            if v >= 0x8000:
+                v -= 0x10000
+            self.wx = (self.wx + v / 256.0) % C.MAP_W_PX
+        if self.sp4_dy_8_8:
+            v = self.sp4_dy_8_8
+            if v >= 0x8000:
+                v -= 0x10000
+            self.wy = (self.wy + v / 256.0) % C.VSCROLL_WRAP
+
+    def _update_species4(self, level):
+        """ROM 0x25A2 slow ground walker.
+
+        Flow (all addresses static):
+          0x25A2  FLAGS1 bit0 clear -> init (0x2817) and return
+          0x25A9  body_h = 0x10 (pre-bullet-test collision height)
+          0x25AD  call sub_069dh (bullet hit) -> 0x1D69 shrink
+          0x25B5  body_h = 0x08 (post-bullet-test collision height)
+          0x25B9  call sub_066bh (player contact; engine: scene)
+          0x25BC  FLAGS3 bit6 set -> 0x2785 wall-hit hold
+          0x25C4  FLAGS3 & 7 -> 8-entry jump table at 0x25CC
+        """
+        # ROM OBJECT_JUMPTABLE dispatches state 0x15 to 0x2847 and state 4
+        # to 0x25A2, so the launch handler must be selected before the
+        # walker's FLAGS1-bit0 init test.  ROM 0x25A2's own guard is
+        # FLAGS1 bit0 (the script-loaded latch); the state-0x15 landing tail
+        # clears FLAGS1 (0x2880) so the walker re-runs the 0x2817 init on
+        # the next frame, exactly like the ROM.
+        if self.sp4_state == 0x15:
+            self._species4_launch(level)
+            return
+        if not (self.flags1 & 0x01):
+            self._init_species4()
+            return
+        self.body_h = 0x10                     # 0x25A9
+        if self._hit_frame:                    # 0x25AD/0x25B2 (scene ran on_shot)
+            self._hit_frame = False
+            return
+        self.body_h = C.SPECIES4_BODY_H_POSTBULLET   # 0x25B5
+        # 0x25B9 player contact (engine: scene) / 0x25BC FLAGS3 bit6
+        if self.sp4_flags3 & 0x40:
+            self.sp4_dx_8_8 = 0
+            self.sp4_dy_8_8 = 0
+            self._sp4_wall_timer(level)        # 0x2785
+            self._sp4_apply(level)
+            self.anim += 1
+            return
+        # 0x25C4: FLAGS3 & 7 -> 0x25CC table
+        self.sp4_mode = self.sp4_flags3 & 0x07
+        self.sp4_dx_8_8 = 0
+        self.sp4_dy_8_8 = 0
+        self._sp4_branch(level, self.sp4_mode)
+        self._sp4_apply(level)
+        self.anim += 1
+
+    def _species4_launch(self, level):
+        """ROM 0x2847 state 0x15 (launch / fall recovery).
+
+        Flow:
+          0x2847  FLAGS1 bit0 clear -> init (0x288D) and return
+          0x284E  bullet test -> 0x28B8 shrink (HL = 0x0400)
+          0x2856  player contact test (engine: scene)
+          0x2859  call l1ef4h (shared flight step)
+          0x285C  airborne -> return
+          0x2861  SAT Y < 0x80 -> FLAGS3 = 1 else 0
+          0x2872  DY += 0xF800 (-8.0 px/f)
+          0x287C  state = 4, FLAGS1 = 0, VY = 0
+        """
+        if not (self.flags1 & 0x01):
+            self._init_species4_launch()
+            return
+        if self._hit_frame:                    # 0x284E/0x2853
+            self._hit_frame = False
+            return
+        # 0x2859: shared flight step (gravity + probes + DX/DY commit).
+        # l1ef4h sets/clears bit6 (wall) and bit7 (airborne) in ix+0x17, so
+        # mirror the engine's flight fields back into the FLAGS3 byte.
+        self._update_flight(level)
+        self.anim += 1
+        self.sp4_flags3 = self._sp4_build_flags3()
+        if self.airborne:
+            return
+        # 0x2861..0x286F: SAT-X window -> FLAGS3 = 1, else 0
+        self.sp4_set_flags3(0x01 if self._sp4_sat_window() else 0x00)
+        # 0x2872: DY += 0xF800 (-8.0 px/f), then 0x287C state = 4,
+        # FLAGS1 = 0, VY = 0.  The ROM has already integrated this frame's
+        # flight move; the -8 px impulse is an extra world-Y step here.
+        self.wy = (self.wy - 8.0) % C.VSCROLL_WRAP
+        self.sp4_state = 4
+        self.flags1 = 0
+        self._vy_acc = 0
+
+    def _shot_species4(self, shot_dir=None):
+        """ROM 0x25B2/0x25AD: bullet hit -> shrink (0x1D69).
+
+        The 0x25AD call to sub_069dh tests the bullet; on a hit 0x25B2 jumps
+        to l1d69h.  Species 4 shrinks on the first hit (no multi-hit reaction).
+        """
+        self._begin_shrink(shot_dir)
+        return True
+
+    def _species4_patterns(self):
+        """(patterns) for the current species-4 pose/facing, from the RAM script.
+
+        The 0x1572 loader copies the species-4 script to RAM 0xD266
+        (``02 02 02`` + 8 poses x 2 frames x 4 patterns).  The pose byte
+        (ix+0x07) is ``FLAGS3 & 1`` (0 = left, 1 = right), matching the
+        species-2 convention.  The frame index alternates every ANIM_RELOAD
+        (9) frames, exactly like the shared 0x057F animator.
+        """
+        rnd = self.round
+        poses = atlas.species4_poses(rnd)
+        if poses is None:
+            return C.SPECIES4_PATTERNS.get(
+                (0, 1 if self.dir > 0 else 0),
+                C.SPECIES4_PATTERNS[(0, 0)])
+        # The bank's ``poses`` is grouped per pose (each entry holds the
+        # script's ``frame_count`` frames), so the ROM's
+        # ``(pose_sel * stride + frame)`` flat index is just poses[pose][frame].
+        pose = 1 if self.dir > 0 else 0
+        frame = (self.anim // max(1, self.anim_reload)) % 2
+        if pose >= len(poses):
+            pose = 0
+        if frame >= len(poses[pose]):
+            frame = 0
+        return tuple(poses[pose][frame])
+
     # ------------------------------------------------------------- ENEMYPHYS
     def _shrink_body_rect(self):
         """The 8x8 shrunk blob's world rect inside the 16x24 record frame.
@@ -1616,6 +2024,8 @@ class Enemy:
             return self._shot_species2(shot_dir)
         if self.species == 7 and self.active:
             return self._shot_species7(shot_dir)
+        if self.species == 4 and self.active:
+            return self._shot_species4(shot_dir)
         self._begin_shrink(shot_dir)
         return True
 
@@ -1752,6 +2162,14 @@ class Enemy:
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
             return
+        if self.species == 4:
+            # species 4: 16x16, per-round art bank (ROM 0x1572).  The script
+            # 0xD266 has 8 poses x 2 frames; pose 0/1 is the facing direction
+            # (FLAGS3 & 1) and the frame alternates every ANIM_RELOAD (9).
+            pats = self._species4_patterns()
+            img = atlas.enemy_block(self.round, pats, spr_pal)
+            surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
+            return
         # species 5 (and unimplemented species until their agents land): the
         # existing exact walker art (round-1 variant, as before).  An
         # unimplemented 16x16 species draws the first 4 patterns so its block
@@ -1783,6 +2201,7 @@ class EnemyManager:
         self.groups = []          # list of dicts {required, collected, done}
         self.rng = rng            # landing-turn RNG (None -> the random module)
         self.round = getattr(level, 'index', None)
+        self.cam = 0              # PlayScene sets this; 0 matches the tests
         # ROM 0x0E0B round-load RAM clear wipes 0xC020..0xD03F, which includes
         # the species-6/7 group-spawn delay band at 0xD000.
         Enemy.reset_delay_band()
@@ -1805,6 +2224,7 @@ class EnemyManager:
 
     def update(self, level):
         for e in self.enemies:
+            e.cam = self.cam
             e.update(level)
 
     def round_clear(self):

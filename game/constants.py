@@ -339,6 +339,7 @@ SPECIES_HANDLERS = {
     1: 'species1',          # ROM 0x28BE terrain-following slider (implemented)
     2: 'species2',          # ROM 0x2367 continuous arc/bounce mover (implemented)
     3: 'species3',          # ROM 0x2198 slow hopper (implemented)
+    4: 'species4',          # ROM 0x25A2 slow ground walker (implemented)
     5: 'species5',          # ROM 0x2020 walker (implemented, exact)
     6: 'species6',          # ROM 0x2285 continuous arc/bounce mover (implemented)
     7: 'species7',          # ROM 0x2424 group-coordinated jumper (implemented)
@@ -478,6 +479,57 @@ SPECIES7_BAND_VALUES = (0x21, 0x25, 0x29, 0x2D)  # ROM 0x2553/0x255A hit band
 # tools/extract_enemy_banks.py and exposed via atlas.species7_poses.  Poses:
 # 0 = walk left, 1 = walk right, 2 = jump left, 3 = jump right (ROM 0x2498
 # `pose = dir` on landing, 0x24E2/0x252B `pose = dir | 2` on a jump).
+# ------------------------------------------------------- species 4 (0x25A2)
+# Slow ground walker.  The handler at 0x25A2 is an 8-way jump table on
+# FLAGS3 & 7 (0x25CC).  Each branch probes the map at different offsets
+# and either sets DX/DY (0x0100 = +-1.0 px/frame) or transitions to
+# state 0x15 (launch).  Init 0x2817: +0x1C = 0x0C, +0x05 = 1,
+# +0x06 = 9, script 0xD266, +0x02 = 5 (reload), VX = 0.
+SPECIES4_BODY_H = 0x0C          # ROM 0x2817: +0x1C = 0x0C (12)
+SPECIES4_BODY_H_POSTBULLET = 0x08  # ROM 0x25B5: +0x1C = 0x08 (8)
+SPECIES4_SCRIPT = 0xD266        # ROM 0x2827/0x282B: sprite script pointer
+SPECIES4_ANIM_TIMER = 1         # ROM 0x281F: +0x05 = 1
+SPECIES4_ANIM_RELOAD = 9        # ROM 0x2823: +0x06 = 9
+SPECIES4_ANIM_MODE = 5          # ROM 0x282F: +0x02 = 5 (reload script)
+SPECIES4_VX_8_8 = 0x0000        # ROM 0x283E/0x2842: VX = 0 (stationary)
+SPECIES4_PROBE_COL_A = 5        # ROM 0x28AF: +0x1A = 5
+SPECIES4_PROBE_COL_B = 0x0B     # ROM 0x28B3: +0x1E = 11
+# State 0x15 (launch) init at 0x288D
+SPECIES4_LAUNCH_SCRIPT = 0xD2A9  # ROM 0x2891/0x288D: +0x0C/+0x0D = 0xD2A9
+SPECIES4_LAUNCH_ANIM_TIMER = 1   # ROM 0x2895: +0x05 = 1
+SPECIES4_LAUNCH_ANIM_RELOAD = 3  # ROM 0x2899: +0x06 = 3
+SPECIES4_LAUNCH_FLAGS3 = 0x82    # ROM 0x28A7: +0x17 = 0x82 (airborne + falling)
+SPECIES4_LAUNCH_ANIM_MODE = 5    # ROM 0x28AB: +0x02 = 5
+# Sprite pattern sets (VRAM numbers) from evidence/enemy_species_traces.json
+# species 4 sprite_sets: walk frame 0/1 x facing.
+SPECIES4_PATTERNS = {
+    (0, 0): (0x3B, 0x39, 0x3F, 0x3D),   # walk A, facing right
+    (0, 1): (0x3D, 0x3F, 0x39, 0x3B),   # walk A, facing left
+    (1, 0): (0x3B, 0x39, 0x3F, 0x3D),   # walk B, facing right
+    (1, 1): (0x3D, 0x3F, 0x39, 0x3B),   # walk B, facing left
+}
+# ROM 0x27C7: 16 entries x 5 bytes, indexed by FLAGS3 & 0x0F.  Entry layout
+# [b0,b1,b2,b3,b4] -> DY = (b1<<8)|b0, DX = (b3<<8)|b2, FLAGS3 = b4.
+# Installed by the wall-hit hold (0x27A0) when TIMER_B reaches 0.
+SPECIES4_WALL_TABLE = (
+    (0xFA00, 0x0700, 0x07),   # 0: DX -6.0, DY +7.0, FLAGS3 0x07
+    (0x0400, 0x0700, 0x03),   # 1: DX +4.0, DY +7.0, FLAGS3 0x03
+    (0xFB00, 0xFA00, 0x00),   # 2: DX -5.0, DY -6.0, FLAGS3 0x00
+    (0xFA00, 0x0300, 0x04),   # 3: DX -6.0, DY +3.0, FLAGS3 0x04
+    (0xFA00, 0xFB00, 0x06),   # 4: DX -6.0, DY -5.0, FLAGS3 0x06
+    (0x0400, 0xFB00, 0x02),   # 5: DX +4.0, DY -5.0, FLAGS3 0x02
+    (0x0700, 0xFA00, 0x01),   # 6: DX +7.0, DY -6.0, FLAGS3 0x01
+    (0x0700, 0x0300, 0x05),   # 7: DX +7.0, DY +3.0, FLAGS3 0x05
+    (0x0400, 0x0600, 0x02),   # 8: DX +4.0, DY +6.0, FLAGS3 0x02
+    (0xFA00, 0x0600, 0x06),   # 9: DX -6.0, DY +6.0, FLAGS3 0x06
+    (0xFC00, 0x0300, 0x05),   # 10: DX -4.0, DY +3.0, FLAGS3 0x05
+    (0xFC00, 0xFA00, 0x01),   # 11: DX -4.0, DY -6.0, FLAGS3 0x01
+    (0x0400, 0xFC00, 0x03),   # 12: DX +4.0, DY -4.0, FLAGS3 0x03
+    (0xFA00, 0xFA00, 0x07),   # 13: DX -6.0, DY -6.0, FLAGS3 0x07
+    (0x0600, 0x0300, 0x04),   # 14: DX +6.0, DY +3.0, FLAGS3 0x04
+    (0x0600, 0xFA00, 0x00),   # 15: DX +6.0, DY -6.0, FLAGS3 0x00
+)
+
 
 # ------------------------------------------------------- species 2 (0x2367)
 # Continuous arc/bounce mover.  Init 0x23e8: +0x1C = 0x10, probe cols
