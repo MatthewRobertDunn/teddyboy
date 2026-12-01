@@ -380,15 +380,20 @@ SPECIES3_HIT_TIMER_B = 0x28     # ROM 0x223F: TIMER_B = 40 after a hit
 SPECIES3_HIT_ANIM_TIMER = 5     # ROM 0x2247: ANIM_TIMER = 5
 SPECIES3_HIT_ANIM_RELOAD = 1    # ROM 0x2243: ANIM_RELOAD = 1
 SPECIES3_HIT_SHRINK_AT = 8      # ROM 0x222C/0x222E: TIMER16 == 8 -> shrink
-# Sprite pattern sets (VRAM numbers) from evidence/enemy_species_traces.json
-# species 3 sprite_sets: walk frame 0/1 x facing, then the hit pose.
+# Round-11 species-3 walk VRAM numbers, kept as a documented reference for the
+# evidence crop (evidence/species_frames/sp3_r11_f00780.png) and the
+# per-round-isolation test.  The live draw path reads the per-round 0xD2EA
+# script through atlas.species3_poses instead, so these numbers are NOT used
+# for drawing: the same script expands to 0x9E.. in round 10 and 0x93.. in
+# round 20, and the old (2, *) hit entries here (0x40..) were species-7 art,
+# not the script's poses 2/3/4.
 SPECIES3_PATTERNS = {
-    (0, 0): (0x48, 0x4A, 0x4C, 0x4E),   # walk A, facing right
-    (0, 1): (0x4B, 0x49, 0x4F, 0x4D),   # walk A, facing left
-    (1, 0): (0x50, 0x52, 0x54, 0x56),   # walk B, facing right
-    (1, 1): (0x53, 0x51, 0x57, 0x55),   # walk B, facing left
-    (2, 0): (0x40, 0x42, 0x44, 0x46),   # hit pose, facing right
-    (2, 1): (0x43, 0x41, 0x47, 0x45),   # hit pose, facing left
+    (0, 0): (0x48, 0x4A, 0x4C, 0x4E),   # walk A, facing left  (round 11)
+    (0, 1): (0x4B, 0x49, 0x4F, 0x4D),   # walk A, facing right (round 11)
+    (1, 0): (0x50, 0x52, 0x54, 0x56),   # walk B, facing left  (round 11)
+    (1, 1): (0x53, 0x51, 0x57, 0x55),   # walk B, facing right (round 11)
+    (2, 0): (0x40, 0x42, 0x44, 0x46),   # round-11 species-7 art (legacy)
+    (2, 1): (0x43, 0x41, 0x47, 0x45),   # round-11 species-7 art (legacy)
 }
 # Species 5 round-1 variant (kept as a documented reference only).  The live
 # draw path now reads the per-round 0xD328 script through atlas.enemy_block, so

@@ -2106,13 +2106,31 @@ class Enemy:
 
     # ---------------------------------------------------------------- draw
     def _species3_patterns(self):
-        """(patterns) for the current species-3 pose/facing (evidence sets)."""
+        """(patterns) for the current species-3 pose/facing, from the RAM script.
+
+        The 0x1572 loader copies the species-3 script to RAM 0xD2EA
+        (five frame_count-2 2x2 poses).  Pose 0/1 are the walk cycle (0 =
+        left-facing raw, 1 = right-facing mirrored) and the frame flips every
+        ANIM_TIMER (0x12) frames; poses 2/3/4 are the 0x224C hit-reaction
+        poses.  Native /tmp/sp/g_r11: pose 0 -> 0x48../0x50.., pose 1 ->
+        0x4B../0x53..; the old static table was round-11-only (and its hit
+        entry 0x40.. was species-7 art), which is why it is now read per round.
+        """
+        poses = atlas.species3_poses(self.round)
+        if poses is None:
+            raise KeyError('round %r has no species-3 script 0xD2EA'
+                           % (self.round,))
         if self.pose >= 2:
-            key = (2, 1 if self.dir < 0 else 0)
+            pose = min(self.pose, len(poses) - 1)
+            frame = (self.anim // max(1, self.anim_reload)) % 2
         else:
-            frame = 1 if (self.anim // C.SPECIES3_ANIM_TIMER) % 2 else 0
-            key = (frame, 1 if self.dir < 0 else 0)
-        return C.SPECIES3_PATTERNS.get(key, C.SPECIES3_PATTERNS[(0, 0)])
+            # walk: script pose 0 = facing left, 1 = facing right (native
+            # /tmp/sp/g_r11: dirbit 0 -> 0x48../0x50.., dirbit 1 -> 0x4B../0x53..)
+            pose = 1 if self.dir > 0 else 0
+            frame = (self.anim // max(1, C.SPECIES3_ANIM_TIMER)) % 2
+        frames = poses[pose]
+        frame = min(frame, len(frames) - 1)
+        return tuple(frames[frame])
 
     def _species1_patterns(self):
         """(patterns) for the current species-1 pose/facing, from the RAM script.

@@ -603,6 +603,19 @@ def species4_launch_poses(round_no):
     return sc['poses'] if sc else None
 
 
+def species3_poses(round_no):
+    """Species-3 poses (5 poses x frame_count 2) for a round.
+
+    The 0x1572 loader copies the species-3 script to RAM 0xD2EA
+    (``02 02 02`` + 8 pattern bytes per pose = five frame_count-2 2x2 poses).
+    Pose 0/1 are the walk cycle (0 = left-facing, 1 = right-facing); poses
+    2/3/4 are the 0x224C hit-reaction poses.  The frame index alternates every
+    ANIM_TIMER (0x12) frames on the walk and every ANIM_RELOAD on a hit.
+    """
+    sc = enemy_script(round_no, 0xD2EA)
+    return sc['poses'] if sc else None
+
+
 def species5_poses(round_no):
     """Species-5 walk poses (2 poses x frame_count 2) for a round.
 

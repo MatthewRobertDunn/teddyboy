@@ -190,12 +190,13 @@ def test_species5_per_round_art():
 # ---------------------------------------------------------------------------
 # 1b. round-1 native SAT pattern evidence (no framebuffer PPM needed)
 # ---------------------------------------------------------------------------
-def _sat_patterns(round_no, frame_no, slot):
-    """SAT pattern numbers of one object's 2x3 block from a native dump.
+def _sat_patterns(round_no, frame_no, slot, count=6):
+    """SAT pattern numbers of one object's block from a native dump.
 
     Dump layout: VRAM 0x4000 | CRAM 32 | regs 16 | RAM 0x2000.  The SAT
     shadow lives at RAM 0xC600 (Y) / 0xC680 (X, pattern); object records at
-    0xC200 + 0x30*slot.  Returns None when the dump is absent.
+    0xC200 + 0x30*slot.  ``count`` is the block's tile count (6 for the 2x3
+    species 5, 4 for the 2x2 species 1-4/6/7).  Returns None when absent.
     """
     path = '/tmp/sp/g_r%d/f%05d.bin' % (round_no, frame_no)
     if not os.path.exists(path):
@@ -207,7 +208,7 @@ def _sat_patterns(round_no, frame_no, slot):
     if slot_base < 0x80:
         return None
     base = (slot_base & 0x7E) >> 1
-    return tuple(ram[0x680 + 2 * (base + i) + 1] for i in range(6))
+    return tuple(ram[0x680 + 2 * (base + i) + 1] for i in range(count))
 
 
 def test_round1_native_sat_patterns():
@@ -230,6 +231,59 @@ def test_round1_native_sat_patterns():
              % (got_left, tuple(s1[0][0])))
     else:
         ok('round-1 native SAT f00503 = 0xD328 pose 0 (left-facing 0x38..)')
+
+
+# ---------------------------------------------------------------------------
+# 1c. species 3 art is per round (not the round-11 static table)
+# ---------------------------------------------------------------------------
+def test_species3_per_round_art():
+    # round 17 reloads the same 0x48.. numbers as round 11; round 10 does not.
+    s10 = atlas.species3_poses(10)
+    s17 = atlas.species3_poses(17)
+    if s10 is None or s17 is None:
+        fail('species-3 script 0xD2EA missing for round 10/17')
+        return
+    if tuple(s10[1][0]) == tuple(s17[1][0]):
+        fail('round 10 and 17 species-3 walk art are identical')
+    else:
+        ok('species 3 is per-round: round 10 %s vs round 17 %s'
+           % (['0x%02X' % p for p in s10[1][0]],
+              ['0x%02X' % p for p in s17[1][0]]))
+    # the walk mapping matches the native SAT: dir right -> script pose 1
+    got = _sat_patterns(17, 648, 8, count=4)   # right-facing species-3
+    if got is None:
+        fail('round-17 native dump /tmp/sp/g_r17/f00648.bin missing')
+    elif got != tuple(s17[1][0]):
+        fail('round-17 species-3 right-facing SAT %s != script pose 1 %s'
+             % (got, tuple(s17[1][0])))
+    else:
+        ok('round-17 native SAT f00648 = species-3 script pose 1 (right)')
+    # end-to-end: round 10 draws the 0x9E../0xA1.. art (no static fallback,
+    # no crash) -- the old table would have raised/looked wrong here.
+    e = Enemy(4, 0, 0, species=3, rng=_FixedRng(1))
+    e.round = 10
+    e.active = True
+    e.state = Enemy.ALIVE
+    e.dir = 1
+    e.anim = 0
+    e.anim_reload = C.SPECIES3_ANIM_TIMER
+    e._species3_initialised = True
+    e.wx, e.wy = 8.0, 24.0
+    surf = pygame.Surface((256, 192), pygame.SRCALPHA)
+    e.draw(surf, 0, _unique_pal(), 0)
+    want = atlas.enemy_block(10, tuple(s10[1][0]), _unique_pal())
+    bad = 0
+    for y in range(16):
+        for x in range(16):
+            a = surf.get_at((8 + x, 25 + y))
+            b = want.get_at((x, y))
+            if a[:3] != b[:3] or (a[3] == 0) != (b[3] == 0):
+                bad += 1
+    if bad:
+        fail('species-3 round-10 draw: %d px differ from the round-10 bank'
+             % bad)
+    else:
+        ok('species-3 round-10 draw uses the round-10 bank art (0x9E../0xA1..)')
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +527,7 @@ def main():
     pygame.display.set_mode((1, 1))
     test_species5_per_round_art()
     test_round1_native_sat_patterns()
+    test_species3_per_round_art()
     test_species5_facing_and_anim()
     test_emerge_egg_and_init()
     test_shrink_art_per_species()
