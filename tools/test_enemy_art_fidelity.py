@@ -268,6 +268,12 @@ def test_species3_per_round_art():
     e.anim = 0
     e.anim_reload = C.SPECIES3_ANIM_TIMER
     e._species3_initialised = True
+    # the draw uses the pose/frame of the last pattern reload (ROM sub_057F):
+    # a walking monster with the reload already applied shows script pose 1
+    e.pose = 1
+    e.anim_frame = 0
+    e._anim_pose = 1
+    e.anim_timer = C.SPECIES3_ANIM_TIMER
     e.wx, e.wy = 8.0, 24.0
     surf = pygame.Surface((256, 192), pygame.SRCALPHA)
     e.draw(surf, 0, _unique_pal(), 0)

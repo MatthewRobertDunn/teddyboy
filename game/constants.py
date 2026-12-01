@@ -426,6 +426,27 @@ SHRINK_PATTERNS = (0x11, 0x0F, 0x10, 0x12, 0x14, 0x0E, 0x13)
 # slot 4 f00466->f00482, slot 5 f00506->f00522, ...).
 ENEMY_HATCH_DELAY = 16
 
+# ROM 0x1CF2 emerge init (NOT a wobble: the blob is a real ballistic launch
+# on the shared flight routine l1EF4H, entered with FLAGS3 bit5 set so the
+# terrain probes are skipped):
+#   0x1CFC/0x1D05  +0x12/0x13 (VX) = 0x0100 with the DIR bit set, 0xFF00
+#                  otherwise -> +-1.0 px/frame, constant for all 16 frames
+#   0x1D12         +0x14/0x15 (VY) = 0xFE80 = -0x0180 = -1.5 px/frame
+#   l1EF4H 0x1F0A  VY += 0x30 (ENEMY_JUMP_GRAVITY_8_8) every frame BEFORE the
+#                  step, and the movement uses the *new* VY (sub_049DH adds
+#                  0xC02A, which l1EF4H just overwrote)
+#   0x1D33         each active frame decrements +0x16 and JP l1EF4H; the
+#                  frame the counter reaches 0 (0x1D39) promotes to the
+#                  species and does NOT move
+# Measured complete 16-frame sequences (object +8/+9 X and +0xA/+0xB Y):
+#   /tmp/sp/g_r1  f00466-f00482 species 5 right: X 0x20->0x2F, Y 0x28.00 ->
+#                 0x26.B0 -> 0x25.90 -> 0x34.A0 ... -> 0x28.00 (returns to
+#                 the hatch point), /tmp/sp/all_r1 f00506-f00522 species 5
+#                 left: X 0x20->0x11, /tmp/sp/g_r11 f00469-f00485 species 7:
+#                 X 0xC0->0xCF.
+ENEMY_HATCH_VX_8_8 = 0x0100     # +-1.0 px/frame, sign = the spawn DIR bit
+ENEMY_HATCH_VY_8_8 = 0xFE80     # signed 16-bit: -0x0180 = -1.5 px/frame
+
 # ------------------------------------------------------- species 1 (0x28BE)
 # Terrain-following slider.  The handler at 0x28BE is a six-entry sub-dispatch
 # on the FLAGS3 byte (+0x17): the low bit is the direction, bits 1-2 are the

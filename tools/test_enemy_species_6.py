@@ -345,7 +345,7 @@ def test_wall_bounce():
     elif e._vx_8_8 != vx0:
         fail('wall bounce: VX magnitude changed 0x%04X -> 0x%04X'
              % (vx0 & 0xFFFF, e._vx_8_8 & 0xFFFF))
-    elif e.pose != (0 if e.dir > 0 else 1):
+    elif e.pose != (1 if e.dir > 0 else 0):
         fail('wall bounce: pose %d does not match dir %d' % (e.pose, e.dir))
     else:
         ok('wall bounce: dir flips, VX magnitude stays 0x0140, pose follows '
@@ -575,12 +575,17 @@ def test_selector_uses_script():
     the native RAM script (ROM 0x1572 descriptor part 2), so a fixed
     ``SPECIES6_PATTERNS`` table would be wrong for every round but 2.
     """
+    # Facing: the ROM pose byte IS the DIR bit (0x23C5/0x23CF) and script
+    # pose 1 is the mirrored right-facing set.  Native /tmp/sp/g_r2 slots 4/5,
+    # 3248 species-6 frames: every frame with FLAGS3 bit0 set moves +1.25
+    # px/frame and holds 0x3B/0x39/0x3F/0x3D in the SAT; every frame with it
+    # clear moves left and holds 0x38/0x3A/0x3C/0x3E.
     cases = {
-        2: ((0x38, 0x3A, 0x3C, 0x3E), (0x3B, 0x39, 0x3F, 0x3D)),
-        24: ((0x98, 0x9A, 0x9C, 0x9E), (0x9B, 0x99, 0x9F, 0x9D)),
-        16: ((0xC6, 0xC8, 0xCA, 0xCC), (0xC9, 0xC7, 0xCD, 0xCB)),
-        27: ((0x50, 0x52, 0x54, 0x56), (0x53, 0x51, 0x57, 0x55)),
-        35: ((0xBE, 0xC0, 0xC2, 0xC4), (0xC1, 0xBF, 0xC5, 0xC3)),
+        2: ((0x3B, 0x39, 0x3F, 0x3D), (0x38, 0x3A, 0x3C, 0x3E)),
+        24: ((0x9B, 0x99, 0x9F, 0x9D), (0x98, 0x9A, 0x9C, 0x9E)),
+        16: ((0xC9, 0xC7, 0xCD, 0xCB), (0xC6, 0xC8, 0xCA, 0xCC)),
+        27: ((0x53, 0x51, 0x57, 0x55), (0x50, 0x52, 0x54, 0x56)),
+        35: ((0xC1, 0xBF, 0xC5, 0xC3), (0xBE, 0xC0, 0xC2, 0xC4)),
     }
     for rnd, (right, left) in cases.items():
         e = make_sp6(dir_=1)
@@ -623,11 +628,11 @@ def test_draw_uses_round_bank():
     """The species-6 draw path uses the per-round bank, not the static atlas."""
     pygame.init()
     pal = atlas.gameplay_palette(0)[1]
-    e = make_sp6()
+    e = make_sp6(dir_=1)          # facing right -> script pose 1 (0x3b..)
     e.round = 2
     surf = pygame.Surface((C.NATIVE_W, C.NATIVE_H), pygame.SRCALPHA)
     e.draw(surf, 0, pal, 0)
-    ref = atlas.enemy_block(2, tuple(atlas.species6_poses(2)[0][0]), pal)
+    ref = atlas.enemy_block(2, tuple(atlas.species6_poses(2)[1][0]), pal)
     x, y = e.screen_pos(0, 0)
     bad = 0
     for yy in range(16):

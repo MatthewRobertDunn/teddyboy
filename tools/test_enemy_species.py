@@ -342,6 +342,99 @@ def test_sp3_probe_holds_on_ground():
         ok('species 3 hit-reaction probe (0x21FC): solid ground -> holds still')
 
 
+def test_sp3_hit_pose_cadence_native():
+    """The hit-pose art cadence, frame by frame, against the native capture.
+
+    evidence/species3_hit_cadence.json was recorded by
+    tools/capture_species3_hit.py: a live round-11 species-3 monster poked
+    into the 0x221C hit state (FLAGS1 0x09, TIMER16 1..7, TIMER_B 0x28) and
+    dumped every frame.  0x221C sets ANIM_TIMER (+5) = 5 and ANIM_RELOAD (+6)
+    = 1, and sub_057F only rewrites the sprite pattern when the timer
+    expires, so the hit pose's block appears on the 5th frame with frame
+    index +1 (the script's increment dispatch 0x05D6) and then alternates
+    every frame, while the previous block stays on screen for four frames.
+
+    Hit k is reached in the engine by firing k shots inside one TIMER_B
+    window (the ROM's TIMER16 accumulates per shot and resets on expiry).
+    """
+    import json
+    path = os.path.join(BASE, 'evidence', 'species3_hit_cadence.json')
+    if not os.path.exists(path):
+        fail('evidence/species3_hit_cadence.json missing')
+        return
+    ev = json.load(open(path))
+    lv = make_round11_level()
+    problems = []
+    for hit in range(1, C.SPECIES3_HIT_SHRINK_AT):
+        rec = ev.get(str(hit))
+        if rec is None:
+            problems.append('hit %d: no native record' % hit)
+            continue
+        want_pose = rec['pose']
+        e = make_sp3()
+        e.update(lv)                           # init
+        for _ in range(hit - 1):               # TIMER16 1..k-1
+            e.update(lv)
+            e.on_shot(1)
+        while e.anim_frame != rec['frames'][0]['anim_frame']:
+            e.update(lv)                       # pin the script frame index
+        art_before = tuple(e._species3_patterns())
+        if not e.on_shot(1):
+            problems.append('hit %d: on_shot refused' % hit)
+            continue
+        if e.pose != want_pose:
+            problems.append('hit %d: pose %d != native %d'
+                            % (hit, e.pose, want_pose))
+            continue
+        first_hit_art = None
+        for i, nat in enumerate(rec['frames'][:-1]):
+            e.update(lv)                       # the native record is post-update
+            if e.pose != want_pose:
+                problems.append('hit %d frame %d: pose %d != native %d'
+                                % (hit, i, e.pose, want_pose))
+                break
+            got = tuple(e._species3_patterns())
+            if i < 4:
+                # ANIM_TIMER 5 -> 1: no reload yet, the previous block stays
+                if got != art_before:
+                    problems.append('hit %d frame %d: art changed before the '
+                                    'first reload (%s)'
+                                    % (hit, i, ['0x%02X' % p for p in got]))
+                    break
+                continue
+            if first_hit_art is None:
+                first_hit_art = got
+            want = tuple(nat['sat_patterns'])
+            if got != want:
+                problems.append('hit %d frame %d: SAT %s != native %s'
+                                % (hit, i, ['0x%02X' % p for p in got],
+                                   ['0x%02X' % p for p in want]))
+                break
+        if problems:
+            break
+        # expiry frame (TIMER_B -> 0, 0x21CC): the handler reloads
+        # ANIM_TIMER/ANIM_RELOAD to 0x12 BEFORE sub_057F decrements, so that
+        # frame does not reload the pattern and the art stays.
+        e.update(lv)                           # the last hold frame: reload
+        art_after_reload = tuple(e._species3_patterns())
+        e.update(lv)                           # TIMER_B -> 0
+        if e.flags1 & 0x08 or tuple(e._species3_patterns()) != art_after_reload \
+                or e.anim_timer != 0x11:
+            problems.append('hit %d: expiry frame changed the art '
+                            '(flags1=0x%02X art=%s timer=%02X)'
+                            % (hit, e.flags1,
+                               ['0x%02X' % p for p in e._species3_patterns()],
+                               e.anim_timer))
+    if problems:
+        fail('%s' % '; '.join(problems[:5]))
+        return
+    ok('species-3 hit-pose cadence = native capture for hits 1..7: the '
+       'previous block stays for 4 frames (ANIM_TIMER 5 -> 1), the hit pose '
+       'appears on the 5th with frame index +1 and alternates every frame '
+       '(ANIM_RELOAD 1, script increment mode 0x05D6), and the TIMER_B expiry '
+       'frame does not reload')
+
+
 # ---------------------------------------------------------------------------
 # 4. geometry: 16x16 vs 16x24
 # ---------------------------------------------------------------------------
@@ -545,6 +638,7 @@ def main():
     test_sp3_landing_turn()
     test_sp3_hit_reaction()
     test_sp3_hit_reaction_expiry()
+    test_sp3_hit_pose_cadence_native()
     test_sp3_probe_holds_on_ground()
     test_geometry()
     test_per_round_art()

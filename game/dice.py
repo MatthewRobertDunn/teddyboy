@@ -20,9 +20,13 @@ The mechanic, one frame-exact loop per round:
   the record index (+0x1F), a per-copy ordinal (+0x20, batch..1) and
   TIMER_B (+0x1D, (batch-ordinal)*4+1 -> 1/5/9/13).  The face is re-stamped or
   erased on the NEXT frame (0xC032 -> VBlank 0x0D3B), not the spawn frame.
-* The hatched monster wobbles in place as an 8x8 blob (ROM type 0x11) for
-  exactly 16 frames, then promotes to its species (types 1-7) and patrols using
-  the shared Enemy code.
+* The hatched monster emerges as an 8x8 blob (ROM type 0x11, the species'
+  0x2016 egg tile) for exactly 16 countdown frames of REAL ballistic flight
+  (ROM 0x1CF2/0x1D33 + the shared flight body l1EF4H: VX = +-1 px/frame from
+  the spawn DIR bit, VY = 0xFE80 = -1.5 px/frame with +0x30 gravity, no
+  terrain probes because FLAGS3 bit5 is set), then promotes to its species
+  (types 1-7) on a stationary frame that still shows the egg, and patrols
+  using the shared Enemy code from the next frame.
 * Shooting a monster miniaturises it (type 0x0F): it bounces at +-2 px/frame
   (ROM 0x1D69, velocity +-0x200) for 120 + 3*240 = 840 frames.  PLAYER CONTACT
   with a shrunk monster = collect (+200, ROM 0x1E84).  Letting the timer run out
@@ -132,9 +136,10 @@ class DiceMonster(Enemy):
     """A monster hatched from a die.  Reuses the shared Enemy patrol code for
     the walking species and adds the ROM lifecycle around it:
 
-EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
-                             the 8x8 blob sprite (SAT pattern 20, measured
-                             sess1 f00680), then promotes to its species.
+EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
+                             species' 8x8 egg tile (ROM descriptor 0x2016,
+                             pose = species-1), then a stationary promotion
+                             frame (still the egg), then the species art.
       ALIVE    (types 1-7)  shared Enemy patrol (game/enemy.py); contact kills.
       SHRUNK   (type 0x0F)  8x8, bounces at +-2 px/frame away from the shooter
                              (ROM 0x1D69 +-0x200), lifetime 120+3*240 = 840 f
@@ -254,18 +259,13 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
 
     def update(self, level):
         if not self.active:
-            # EMERGING (type 0x11): wobble in place for exactly 16 frames
-            # (measured f671 type 0x11 -> f687 species), then promote.
-            self.timer += 1
-            self.hatch_timer -= 1
-            if self.hatch_timer <= 0:
-                self.active = True
-                self.type = self.species_id                  # ROM 0x1D3C
-            else:
-                # the blob wanders +-1 px around the hatch point (measured
-                # f00831-f00847: X 160->169->175, Y 72->66->72)
-                self.wx = (die_wobble_x(self) + self.wx) % C.MAP_W_PX
-                self.wy = (die_wobble_y(self) + self.wy) % C.VSCROLL_WRAP
+            # EMERGING (type 0x11): the exact ROM 0x1CF2/0x1D33/0x1D39 machine
+            # lives in Enemy._update_emerging (shared with every species): 16
+            # countdown frames of ballistic l1EF4H flight, then a stationary
+            # promotion frame that still draws the 0x2016 egg.
+            super().update(level)
+            if self.active:
+                self.type = self.species_id              # ROM 0x1D3C
             return
         if self.state == Enemy.SHRUNK:
             self.timer += 1
@@ -501,16 +501,6 @@ EMERGING (type 0x11)  16 frames of wobble at the hatch point, drawn as
             surf.blit(img, (x + 4, y + 9))
             return
         super().draw(surf, cam, spr_pal, vscroll)    # ALIVE walker art
-
-
-def die_wobble_x(m):
-    """Emerging wobble, horizontal component (cosmetic, see measured drift)."""
-    return 1 if (m.hatch_delay - m.hatch_timer) % 8 < 4 else -1
-
-
-def die_wobble_y(m):
-    """Emerging wobble, vertical component."""
-    return 1 if (m.hatch_delay - m.hatch_timer) % 8 >= 4 else -1
 
 
 class DiceManager:

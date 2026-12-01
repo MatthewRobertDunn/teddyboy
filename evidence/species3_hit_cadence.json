@@ -1,0 +1,4797 @@
+{
+ "1": {
+  "frames": [
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 4,
+    "flags1": 9,
+    "frame": 612,
+    "pose": 2,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 39
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 3,
+    "flags1": 9,
+    "frame": 613,
+    "pose": 2,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 38
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 2,
+    "flags1": 9,
+    "frame": 614,
+    "pose": 2,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 37
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 615,
+    "pose": 2,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 36
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 616,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 35
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 617,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 34
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 618,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 33
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 619,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 32
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 620,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 31
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 621,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 30
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 622,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 29
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 623,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 28
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 624,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 27
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 625,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 26
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 626,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 25
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 627,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 24
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 628,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 23
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 629,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 22
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 630,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 21
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 631,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 20
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 632,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 19
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 633,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 18
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 634,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 17
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 635,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 16
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 636,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 15
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 637,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 14
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 638,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 13
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 639,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 12
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 640,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 11
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 641,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 10
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 642,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 9
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 643,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 8
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 644,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 7
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 645,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 6
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 646,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 5
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 647,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 4
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 648,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 3
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 649,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 2
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 650,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 1,
+    "timer_b": 1
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 18,
+    "anim_timer": 17,
+    "flags1": 1,
+    "frame": 651,
+    "pose": 0,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 0,
+    "timer_b": 0
+   }
+  ],
+  "pose": 2
+ },
+ "2": {
+  "frames": [
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 4,
+    "flags1": 9,
+    "frame": 612,
+    "pose": 2,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 39
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 3,
+    "flags1": 9,
+    "frame": 613,
+    "pose": 2,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 38
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 2,
+    "flags1": 9,
+    "frame": 614,
+    "pose": 2,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 37
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 615,
+    "pose": 2,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 36
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 616,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 35
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 617,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 34
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 618,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 33
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 619,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 32
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 620,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 31
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 621,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 30
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 622,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 29
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 623,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 28
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 624,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 27
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 625,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 26
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 626,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 25
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 627,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 24
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 628,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 23
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 629,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 22
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 630,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 21
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 631,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 20
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 632,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 19
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 633,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 18
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 634,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 17
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 635,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 16
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 636,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 15
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 637,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 14
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 638,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 13
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 639,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 12
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 640,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 11
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 641,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 10
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 642,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 9
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 643,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 8
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 644,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 7
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 645,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 6
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 646,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 5
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 647,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 4
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 648,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 3
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 649,
+    "pose": 2,
+    "sat_patterns": [
+     88,
+     90,
+     92,
+     94
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 2
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 650,
+    "pose": 2,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 2,
+    "timer_b": 1
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 18,
+    "anim_timer": 17,
+    "flags1": 1,
+    "frame": 651,
+    "pose": 0,
+    "sat_patterns": [
+     91,
+     89,
+     95,
+     93
+    ],
+    "state": 3,
+    "timer16": 0,
+    "timer_b": 0
+   }
+  ],
+  "pose": 2
+ },
+ "3": {
+  "frames": [
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 4,
+    "flags1": 9,
+    "frame": 612,
+    "pose": 3,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 39
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 3,
+    "flags1": 9,
+    "frame": 613,
+    "pose": 3,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 38
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 2,
+    "flags1": 9,
+    "frame": 614,
+    "pose": 3,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 37
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 615,
+    "pose": 3,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 36
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 616,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 35
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 617,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 34
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 618,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 33
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 619,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 32
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 620,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 31
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 621,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 30
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 622,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 29
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 623,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 28
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 624,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 27
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 625,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 26
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 626,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 25
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 627,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 24
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 628,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 23
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 629,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 22
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 630,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 21
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 631,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 20
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 632,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 19
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 633,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 18
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 634,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 17
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 635,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 16
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 636,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 15
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 637,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 14
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 638,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 13
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 639,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 12
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 640,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 11
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 641,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 10
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 642,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 9
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 643,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 8
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 644,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 7
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 645,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 6
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 646,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 5
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 647,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 4
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 648,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 3
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 649,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 2
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 650,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 3,
+    "timer_b": 1
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 18,
+    "anim_timer": 17,
+    "flags1": 1,
+    "frame": 651,
+    "pose": 0,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 0,
+    "timer_b": 0
+   }
+  ],
+  "pose": 3
+ },
+ "4": {
+  "frames": [
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 4,
+    "flags1": 9,
+    "frame": 612,
+    "pose": 3,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 39
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 3,
+    "flags1": 9,
+    "frame": 613,
+    "pose": 3,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 38
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 2,
+    "flags1": 9,
+    "frame": 614,
+    "pose": 3,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 37
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 615,
+    "pose": 3,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 36
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 616,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 35
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 617,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 34
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 618,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 33
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 619,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 32
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 620,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 31
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 621,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 30
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 622,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 29
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 623,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 28
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 624,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 27
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 625,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 26
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 626,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 25
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 627,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 24
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 628,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 23
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 629,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 22
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 630,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 21
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 631,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 20
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 632,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 19
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 633,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 18
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 634,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 17
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 635,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 16
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 636,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 15
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 637,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 14
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 638,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 13
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 639,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 12
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 640,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 11
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 641,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 10
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 642,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 9
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 643,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 8
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 644,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 7
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 645,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 6
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 646,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 5
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 647,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 4
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 648,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 3
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 649,
+    "pose": 3,
+    "sat_patterns": [
+     96,
+     98,
+     100,
+     102
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 2
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 650,
+    "pose": 3,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 4,
+    "timer_b": 1
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 18,
+    "anim_timer": 17,
+    "flags1": 1,
+    "frame": 651,
+    "pose": 0,
+    "sat_patterns": [
+     99,
+     97,
+     103,
+     101
+    ],
+    "state": 3,
+    "timer16": 0,
+    "timer_b": 0
+   }
+  ],
+  "pose": 3
+ },
+ "5": {
+  "frames": [
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 4,
+    "flags1": 9,
+    "frame": 612,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 39
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 3,
+    "flags1": 9,
+    "frame": 613,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 38
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 2,
+    "flags1": 9,
+    "frame": 614,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 37
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 615,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 36
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 616,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 35
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 617,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 34
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 618,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 33
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 619,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 32
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 620,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 31
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 621,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 30
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 622,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 29
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 623,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 28
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 624,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 27
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 625,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 26
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 626,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 25
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 627,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 24
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 628,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 23
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 629,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 22
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 630,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 21
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 631,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 20
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 632,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 19
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 633,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 18
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 634,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 17
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 635,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 16
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 636,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 15
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 637,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 14
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 638,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 13
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 639,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 12
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 640,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 11
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 641,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 10
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 642,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 9
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 643,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 8
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 644,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 7
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 645,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 6
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 646,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 5
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 647,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 4
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 648,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 3
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 649,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 2
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 650,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 5,
+    "timer_b": 1
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 18,
+    "anim_timer": 17,
+    "flags1": 1,
+    "frame": 651,
+    "pose": 0,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 0,
+    "timer_b": 0
+   }
+  ],
+  "pose": 4
+ },
+ "6": {
+  "frames": [
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 4,
+    "flags1": 9,
+    "frame": 612,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 39
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 3,
+    "flags1": 9,
+    "frame": 613,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 38
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 2,
+    "flags1": 9,
+    "frame": 614,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 37
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 615,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 36
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 616,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 35
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 617,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 34
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 618,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 33
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 619,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 32
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 620,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 31
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 621,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 30
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 622,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 29
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 623,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 28
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 624,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 27
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 625,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 26
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 626,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 25
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 627,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 24
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 628,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 23
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 629,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 22
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 630,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 21
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 631,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 20
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 632,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 19
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 633,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 18
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 634,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 17
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 635,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 16
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 636,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 15
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 637,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 14
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 638,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 13
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 639,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 12
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 640,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 11
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 641,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 10
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 642,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 9
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 643,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 8
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 644,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 7
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 645,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 6
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 646,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 5
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 647,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 4
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 648,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 3
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 649,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 2
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 650,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 6,
+    "timer_b": 1
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 18,
+    "anim_timer": 17,
+    "flags1": 1,
+    "frame": 651,
+    "pose": 0,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 0,
+    "timer_b": 0
+   }
+  ],
+  "pose": 4
+ },
+ "7": {
+  "frames": [
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 4,
+    "flags1": 9,
+    "frame": 612,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 39
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 3,
+    "flags1": 9,
+    "frame": 613,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 38
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 2,
+    "flags1": 9,
+    "frame": 614,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 37
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 615,
+    "pose": 4,
+    "sat_patterns": [
+     72,
+     74,
+     76,
+     78
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 36
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 616,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 35
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 617,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 34
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 618,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 33
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 619,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 32
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 620,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 31
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 621,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 30
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 622,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 29
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 623,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 28
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 624,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 27
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 625,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 26
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 626,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 25
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 627,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 24
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 628,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 23
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 629,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 22
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 630,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 21
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 631,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 20
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 632,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 19
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 633,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 18
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 634,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 17
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 635,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 16
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 636,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 15
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 637,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 14
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 638,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 13
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 639,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 12
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 640,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 11
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 641,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 10
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 642,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 9
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 643,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 8
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 644,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 7
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 645,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 6
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 646,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 5
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 647,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 4
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 648,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 3
+   },
+   {
+    "anim_frame": 0,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 649,
+    "pose": 4,
+    "sat_patterns": [
+     104,
+     106,
+     108,
+     110
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 2
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 1,
+    "anim_timer": 1,
+    "flags1": 9,
+    "frame": 650,
+    "pose": 4,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 7,
+    "timer_b": 1
+   },
+   {
+    "anim_frame": 1,
+    "anim_reload": 18,
+    "anim_timer": 17,
+    "flags1": 1,
+    "frame": 651,
+    "pose": 0,
+    "sat_patterns": [
+     107,
+     105,
+     111,
+     109
+    ],
+    "state": 3,
+    "timer16": 0,
+    "timer_b": 0
+   }
+  ],
+  "pose": 4
+ }
+}

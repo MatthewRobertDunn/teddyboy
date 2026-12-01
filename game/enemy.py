@@ -71,6 +71,11 @@ import game.constants as C
 from game import atlas
 
 
+def _s16(v):
+    """Signed 16-bit view of a stored 8.8 velocity (0xFF00 = -256, not 255)."""
+    return v - 0x10000 if v & 0x8000 else v
+
+
 class Enemy:
     ALIVE, SHRUNK, COLLECTED, DYING = 0, 1, 2, 3
     # NOTE: the ROM has no separate enemy "jump state".  In a fresh round-1
@@ -144,6 +149,15 @@ class Enemy:
         # f00466->f00482, f00506->f00522, ...).
         self.hatch_delay = C.ENEMY_HATCH_DELAY
         self.hatch_timer = self.hatch_delay
+        # ROM 0x1CF2 emerge state: the blob is LAUNCHED, not wobbled.  VX is
+        # +-0x0100 from the DIR bit the spawner wrote into +0x17 (0x1CFC
+        # /0x1D05) and VY starts at 0xFE80 = -1.5 px/f (0x1D12).  They are the
+        # shared flight fields: the emerge runs the same l1EF4H integration as
+        # a jump, only with FLAGS3 bit5 set so the terrain probes are skipped.
+        self.hatch_vx_8_8 = (C.ENEMY_HATCH_VX_8_8 * self.dir) & 0xFFFF
+        self.hatch_vy_8_8 = C.ENEMY_HATCH_VY_8_8 & 0xFFFF
+        self.hatch_grounded = False    # ROM +0x17 bit1 (l1F10h ground latch)
+        self.hatch_frame_pending = False  # promotion frame still shows the egg
         self.active = False
         # ENEMYPHYS: shrink physics state (ROM 0x1D69/0x1DC6/0x1EF4)
         self._shrink_vx = 0.0          # horizontal velocity (px/frame, float)
@@ -167,6 +181,9 @@ class Enemy:
         self.timer_b = 0               # ROM ix+0x1D (TIMER_B)
         self.anim_timer = 0            # ROM ix+0x05
         self.anim_reload = 0           # ROM ix+0x06
+        self.anim_frame = 0            # ROM ix+0x04: the frame index the SAT
+                                       # pattern was last reloaded with
+        self._anim_pose = 0            # the pose of the last pattern reload
         self.body_h = C.ENEMY_BODY_H_PX  # ROM ix+0x1C (species 5 = 0x17)
         self._species3_initialised = False
         self._species5_initialised = False     # ROM l2155h first-entry init
@@ -255,13 +272,11 @@ class Enemy:
     def update(self, level):
         self.timer += 1
         if not self.active:
-            self.hatch_timer -= 1
-            if self.hatch_timer <= 0:
-                self.active = True
-                # NOTE: the 3x3 BG block (the dice cube) is NOT cleared here.
-                # The ROM keeps the block on screen for the whole dice-roll
-                # animation and re-draws it column by column as the world
-                # scrolls.
+            self._update_emerging()
+            # NOTE: the 3x3 BG block (the dice cube) is NOT cleared here.
+            # The ROM keeps the block on screen for the whole dice-roll
+            # animation and re-draws it column by column as the world
+            # scrolls.
             return
         if self.state == self.DYING:
             if self.timer - self.dying_start >= C.ENEMY_SHRINK_FRAMES:
@@ -273,6 +288,58 @@ class Enemy:
             return
         # ALIVE: dispatch on the species (ROM OBJECT_JUMPTABLE 0x1945).
         self._update_alive(level)
+
+    def _update_emerging(self):
+        """ROM 0x1CF2/0x1D33/0x1D39 + l1EF4H: the exact emerge state machine.
+
+        The emerge init (0x1CF2, run on the spawner's own frame, i.e. here in
+        the constructor) sets VX = +-0x0100 from the DIR bit, VY = 0xFE80,
+        TIMER16 (+0x16) = 0x10 and the 0x2016 one-tile descriptor.  Every
+        active frame then decrements TIMER16 (0x1D33) and, while it is
+        non-zero, runs the shared flight body l1EF4H.  Because the emerge
+        sets FLAGS3 bit5, l1EF4H returns right after the velocity work, so
+        the blob is pure ballistic motion with NO terrain probes:
+
+          1. 0x1EF4  0xC028 := VX (+-0x0100, never changes)
+          2. 0x1F0A  VY += 0x30 (gravity); if the sum is exactly 0 the ROM
+             sets FLAGS3 bit1 (the ground latch) and stores 0
+          3. 0x1F12  with bit1 set and VY >= 0x0500 the record keeps the old
+             VY (terminal-velocity clamp); unreachable inside the 16-frame
+             emerge, where VY peaks at 0x0150
+          4. 0x1F26  0xC02A := the NEW VY (the clamp only skips the record
+             store, never the movement)
+          5. sub_0471H -> sub_049DH: Y += 0xC02A, sub_053DH: X += 0xC028
+
+        The frame the counter reaches 0 (0x1D39) promotes to the species and
+        returns BEFORE l1EF4H: no movement, POSE := the DIR bit (0x1D5B) and
+        FLAGS1 := 0.  The sprite pattern is only rewritten by the animation
+        reload, which the species handler runs on the NEXT frame, so the
+        promotion frame still draws the species' 0x2016 egg (native
+        /tmp/sp/g_r11 f00484 egg 0x13 -> f00485 state 7 with 0x13 -> f00486
+        the 0x3B.. walker block).
+        """
+        self.hatch_timer -= 1
+        if self.hatch_timer <= 0:
+            # ROM 0x1D39: promote -- state := +0x11 (the engine's active flag),
+            # POSE := DIR bit, FLAGS1 := 0.  No movement on this frame.
+            self.active = True
+            self.hatch_frame_pending = True
+            self.pose = 1 if self.dir > 0 else 0     # ROM 0x1D47/0x1D64
+            self.flags1 = 0                          # ROM 0x1D43
+            return
+        # l1EF4H velocity work (steps 2-4 above)
+        vy = self.hatch_vy_8_8
+        new_vy = (vy + C.ENEMY_JUMP_GRAVITY_8_8) & 0xFFFF
+        if new_vy == 0:
+            self.hatch_grounded = True               # ROM 0x1F10 set bit1
+        if not (self.hatch_grounded
+                and (new_vy >> 8) >= (C.ENEMY_JUMP_TERMINAL_VY_8_8 >> 8)):
+            self.hatch_vy_8_8 = new_vy               # ROM 0x1F1B store
+        # sub_0471H movement: Y += 0xC02A (the NEW vy), X += 0xC028 (vx).
+        # Both are SIGNED 16-bit 8.8 values: 0xFF00 is -1.0 px/frame, not 255.
+        self.wy = (self.wy + _s16(new_vy) / 256.0) % C.VSCROLL_WRAP
+        self.wx = (self.wx + _s16(self.hatch_vx_8_8) / 256.0) % C.MAP_W_PX
+
 
     def _update_alive(self, level):
         """Dispatch the live monster to its species handler (0x1945).
@@ -289,6 +356,10 @@ class Enemy:
         if fn is None:
             raise RuntimeError('no handler for species %r (%r)'
                                % (self.species, handler))
+        # The species handler's first frame reloads the 0x2016 egg with the
+        # species' own art (ROM animation reload, 0x0597): the promotion frame
+        # before it is the last frame that draws the egg.
+        self.hatch_frame_pending = False
         fn(level)
 
     # ------------------------------------------------- ENEMY JUMP (ROM l2020h/l2094h/l2123h, physics l1ef4h)
@@ -297,6 +368,23 @@ class Enemy:
 
     def _row(self, py):
         return int(py) // C.TILE % C.MAP_ROWS
+
+    def _tick_script_anim(self, frame_count=2):
+        """ROM sub_057F + 0x05D6 for the species-3 script (+2 = 5 -> the low
+        bits select the INCREMENT dispatch): dec +5 (ANIM_TIMER); on 0 reload
+        +5 from +6 (ANIM_RELOAD) and advance +4.  The sprite pattern is only
+        rewritten by that reload, so the DRAWN art lags the handler's POSE
+        byte until the timer expires.  Native /tmp/h2_* (round 11, slot 9,
+        hit poked at f612): +5 counts 5,4,3,2,1 while the SAT still shows the
+        walk block 0x48/4A/4C/4E, then the hit pose appears on the 5th frame
+        with frame index 1 (0x5B/59/5F/5D) and alternates every frame after.
+        """
+        self.anim_timer = (self.anim_timer - 1) & 0xFF
+        if self.anim_timer:
+            return
+        self.anim_timer = self.anim_reload
+        self.anim_frame = (self.anim_frame + 1) % max(1, frame_count)
+        self._anim_pose = self.pose
 
     def _turn(self):
         """l206ah: flip the direction bit (ix+0x17 bit0 / ix+0x07), negate vx
@@ -523,14 +611,26 @@ class Enemy:
         self.anim_timer = C.SPECIES3_ANIM_TIMER
         self.anim_reload = C.SPECIES3_ANIM_TIMER
         self.body_h = C.SPECIES3_BODY_H            # 0x2250: +0x1C = 0x10
-        self.pose = 0 if self.dir > 0 else 1
+        # POSE is the DIR bit: the emerge promotion (0x1D47/0x1D5B) copies it
+        # and 0x2250 leaves it alone (native f612: dirbit 0 -> pose 0).
+        self.pose = 1 if self.dir > 0 else 0
+        self.anim_frame = 0                        # the emerge reload set +4 = 0
+        self._anim_pose = self.pose                # the SAT still holds the
+                                                   # pose the reload wrote
         self.hit_count = 0
         self.timer_b = 0
         self.flags1 |= 0x01               # 0x05C0 shape-reload "initialised"
         self._species3_initialised = True
 
     def _update_species3(self, level):
-        """ROM 0x2198 slow hopper.
+        self._update_species3_body(level)
+        # sub_057F runs after the handler inside sub_0471H, on every frame
+        # (the shot frame included: 0x221C's ret is followed by the animation,
+        # which is why the hit pose's art only appears 5 frames later).
+        self._tick_script_anim()
+
+    def _update_species3_body(self, level):
+        """ROM 0x2198 slow hopper (handler body).
 
         Flow (all addresses static):
           0x2198  FLAGS1 bit0 clear -> init (0x2250) and return
@@ -560,7 +660,7 @@ class Enemy:
             self.hit_count = 0            # 0x21D0 TIMER16 = 0
             self.anim_timer = C.SPECIES3_ANIM_TIMER       # 0x21D4
             self.anim_reload = C.SPECIES3_ANIM_TIMER      # 0x21D8
-            self.pose = 0 if self.dir > 0 else 1          # 0x21DC/0x21E1
+            self.pose = 1 if self.dir > 0 else 0          # 0x21DC/0x21E1
             if self.airborne:
                 self._update_flight(level, move_x=False)  # 0x21E8 -> 0x2212
             else:
@@ -1039,7 +1139,7 @@ class Enemy:
             # 0x22F4: wall bounce check (0x22F8 xor 1, 0x22FA and 0xBF)
             if self._wall_hit:
                 self._turn()                  # flips dir and clears bit6
-                self.pose = 0 if self.dir > 0 else 1  # 0x22FF/0x2301
+                self.pose = 1 if self.dir > 0 else 0  # 0x22FF/0x2301
                 self.flags1 |= 0x04           # 0x2304: anim mode 3 (one-shot)
             return
         # 0x22C0: grounded -> set up hop
@@ -1095,7 +1195,7 @@ class Enemy:
         # 0x22F4: check wall hit (from l1ef4h)
         if self._wall_hit:
             self._turn()
-            self.pose = 0 if self.dir > 0 else 1
+            self.pose = 1 if self.dir > 0 else 0   # ROM 0x23C5/0x23CF
             self.flags1 |= 0x04
 
     # ------------------------------------------------------- species 7 (0x2424)
@@ -2120,17 +2220,16 @@ class Enemy:
         if poses is None:
             raise KeyError('round %r has no species-3 script 0xD2EA'
                            % (self.round,))
-        if self.pose >= 2:
-            pose = min(self.pose, len(poses) - 1)
-            frame = (self.anim // max(1, self.anim_reload)) % 2
-        else:
-            # walk: script pose 0 = facing left, 1 = facing right (native
-            # /tmp/sp/g_r11: dirbit 0 -> 0x48../0x50.., dirbit 1 -> 0x4B../0x53..)
-            pose = 1 if self.dir > 0 else 0
-            frame = (self.anim // max(1, C.SPECIES3_ANIM_TIMER)) % 2
-        frames = poses[pose]
-        frame = min(frame, len(frames) - 1)
-        return tuple(frames[frame])
+        # The ROM draws the pose/frame of the last ANIMATION RELOAD, not the
+        # handler's current POSE byte: the pattern bytes are only rewritten
+        # when +5 (ANIM_TIMER) expires (sub_057F), so a pose change mid-cycle
+        # (a hit, a landing turn) shows the previous block until then.  Native
+        # /tmp/h2_*: the hit pose's block appears 5 frames after the shot and
+        # the walk block follows a turn one reload later (g_r11 slot 9 f600
+        # turn -> f601 reload).
+        pose = min(self._anim_pose, len(poses) - 1)
+        frame = min(self.anim_frame, len(poses[pose]) - 1)
+        return tuple(poses[pose][frame])
 
     def _species1_patterns(self):
         """(patterns) for the current species-1 pose/facing, from the RAM script.
@@ -2164,13 +2263,16 @@ class Enemy:
 
         The 0x1572 loader copies the species-6 script to RAM 0xD2CC
         (``02 02 01`` + 8 pattern bytes = two frame_count-1 poses).  The pose
-        byte (ix+0x07) is 0 for facing right / 1 for facing left, so pose 0/1
-        selects the pose.  The pattern numbers differ per round (0x38.. in
-        round 2, 0x98.. in round 24) because C054 accumulates across the
-        round's descriptors.
+        byte (ix+0x07) IS the DIR bit (ROM 0x23C5/0x23CF after a wall flip and
+        the 0x1D5B hatch copy), and script pose 1 is the mirrored right-facing
+        set: native /tmp/sp/g_r2 slot 4/5, 3248 frames, every frame with
+        FLAGS3 bit0 set moves +1.25 px/frame and draws 0x3B/0x39/0x3F/0x3D,
+        every frame with it clear moves left and draws 0x38/0x3A/0x3C/0x3E.
+        The pattern numbers differ per round (0x38.. in round 2, 0x98.. in
+        round 24) because C054 accumulates across the round's descriptors.
         """
         poses = atlas.species6_poses(self.round)
-        pose = 0 if self.dir > 0 else 1
+        pose = 1 if self.dir > 0 else 0
         if poses is None:
             raise KeyError('round %r has no species-6 script 0xD2CC'
                            % (self.round,))
@@ -2234,13 +2336,21 @@ class Enemy:
             return
         x, y = self.screen_pos(cam, vscroll)
         if self.state == self.ALIVE and (
-                not self.active or
-                (self.species == 5 and not self._species5_initialised)):
-            # ROM emerge state 0x11 (0x1CF2): the 8x8 egg tile (descriptor
-            # 0x2016, pose = species-1) at the object's spawn position.  A
-            # species-5 monster also still shows the egg on its hatch frame,
-            # until the walker init (l2155h) loads the 0xD328 script (native
-            # /tmp/sp/g_r1 f00482 -> f00483).
+                not self.active or self.hatch_frame_pending):
+            # ROM emerge state 0x11 (0x1CF2) AND the promotion (hatch) frame
+            # 0x1D39: the 8x8 egg tile (descriptor 0x2016, pose = species-1).
+            # The sprite pattern is only rewritten by the animation reload,
+            # which the species handler runs on the frame AFTER the promotion,
+            # so every species 1..7 still shows its own egg on the hatch frame
+            # and the walker art only from the next one.  Native SAT evidence
+            # (pattern byte of the object's first sprite):
+            #   /tmp/sp/g_r1  f00466-f00482 species 5 -> 0x14 (egg, then the
+            #                 f00483 0x3B.. 2x3 walker block)
+            #   /tmp/sp/g_r11 f00469-f00485 species 7 -> 0x13 (egg on the
+            #                 promotion frame f00485, walker 0x3B.. on f00486)
+            #   species 1 -> 0x11 (g_r16 f00500+), 2 -> 0x0F (g_r3), 3 -> 0x10
+            #   (g_r11 f00509+), 4 -> 0x12 (g_r4), 6 -> 0x0E (g_r2) -- 100
+            #   rounds scanned, every species' egg constant across rounds.
             surf.blit(atlas.sprite_pattern(self._egg_pattern(), spr_pal), (x, y))
             return
         if self.state in (self.DYING, self.SHRUNK):
@@ -2311,18 +2421,16 @@ class Enemy:
 
 
 class EnemyManager:
-    """Spawns and tracks enemies; per-group progress for the round-clear rule.
+    """Container for the live monsters; the round-clear rule is the dice
+    scheduler's, not a group table.
 
-    ROM 0x071D: records at 0xCB82, per-group collected count 0xCB83+16k,
-    required count 0xCB89+16k, completion flag 0xCB8A+16k.  A round is clear
-    when every group is collected AND every flag is set.  PLACEHOLDER: one
-    group per entity until the real group table arrives.
-
-    It is a container: the level entity list only holds dice blocks (types
-    0-6), which DiceManager owns, and the hatched monsters are appended here.
-    Types 7-15 are invalid shipped data and never spawn anything.
-    ``EnemyManager.spawn`` remains for tests and for a future direct-spawn
-    path.
+    ROM 0x071D reads the die records at 0xCB82 (per-record collected count
+    0xCB83+16k, required 0xCB89+16k, done flag 0xCB8A+16k) and DiceManager
+    owns them, so there is no engine-side group table to mirror: the hatched
+    monsters are appended here and the level entity list only holds dice
+    blocks (types 0-6).  Types 7-15 are invalid shipped data and never spawn
+    anything.  ``self.groups`` stays for the tests that drive the round-clear
+    predicate directly.
     """
 
     def __init__(self, level, rng=None):

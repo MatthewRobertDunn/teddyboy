@@ -163,9 +163,21 @@ Two sprite caveats verified while rebuilding the contact sheet:
 Hatch prerequisites (all species): a die block of the matching species must be
 shot down; `sub_071DH` runs every 0x28 frames and only spawns when a free object
 slot exists and `0xC041 >= required`; `sub_079CH` then sets `object+0x00 = 0x11`
-with `object+0x16 = 0x10` (16-frame wobble) and `object+0x11 = species`. On
-timeout the emerging handler (`0x1CF2` → `0x1D39`) copies `+0x11` into `+0x00`,
-which selects the per-species handler.
+and `object+0x11 = species`.
+
+The emerge (`0x1CF2`) is a **ballistic launch**, not a wobble: the init frame
+sets `FLAGS3` bit 5 (so the shared flight body `l1EF4H` skips every probe),
+`VX = ±0x0100` from the DIR bit (`0x1CFC`/`0x1D05`), `VY = 0xFE80` = −1.5 px/f
+(`0x1D12`), `TIMER16 (+0x16) = 0x10` (`0x1D0E`) and the one-tile descriptor
+`0x2016` with `POSE = species-1` (`0x1D15`/`0x1D21`).  Each of the 16 countdown
+frames (`0x1D33`) adds `+0x30` gravity and then moves the object by the new
+`VX`/`VY` (`sub_0471H`), so the blob steps ±1 px sideways and returns to the
+hatch Y.  The frame `TIMER16` reaches 0 (`0x1D39`) promotes `+0x11` into
+`+0x00`, sets `POSE = DIR bit` and does **not** move; the sprite pattern is only
+rewritten by the species handler's animation reload on the next frame, so the
+promotion frame still shows the species' `0x2016` egg (native
+`/tmp/sp/g_r11` f00484 egg 0x13 → f00485 state 7 with 0x13 → f00486 the 0x3B..
+walker block; all seven species confirmed in `evidence/enemy_emerge_promotion.json`).
 
 ---
 
@@ -173,7 +185,7 @@ which selects the per-species handler.
 
 | State | Handler | Meaning |
 |---|---|---|
-| 0x11 | 0x1CF2 | emerging 16-frame wobble (8×8 blob, pattern 0x14) |
+| 0x11 | 0x1CF2 | emerging 16-frame ballistic launch (species' 0x2016 egg, pose = species-1) |
 | 1–7 | 0x28BE/0x2367/0x2198/0x25A2/0x2020/0x2285/0x2424 | hatched walkers, one handler per species |
 | 0x0B | — | player-side helper object that mirrors species 5 (not an enemy) |
 | 0x0F | 0x1DC6 | shrunk enemy: ±2 px/f bounce, 840-frame lifetime |
