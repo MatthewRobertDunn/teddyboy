@@ -76,6 +76,41 @@ def _s16(v):
     return v - 0x10000 if v & 0x8000 else v
 
 
+def hits_player(sat_x, sat_y, body_h):
+    """ROM sub_066B (0x066B): does this object's sprite block touch the player?
+
+    The ROM does **not** use a centred box.  It reads the object's own
+    shadow-SAT bytes (``sub_04BBh``/``sub_053Dh`` write them every frame) and
+    requires all three of:
+
+    * SAT X (screen, top-left cell) in ``[0x73, 0x7D)`` = [115, 125)
+      -- 0x0671/0x0673 ``cp 0x73 / ret c`` and 0x0674/0x0676
+      ``cp 0x7D / ret nc``;
+    * SAT Y (screen, top row) ``< 0x63`` = 99 -- 0x067C/0x067E
+      ``cp 0x63 / ret nc``;
+    * SAT Y + ``(ix+0x1C)`` ``>= 0x5F`` = 95 -- 0x067F..0x0685
+      ``ld l,(ix+1Ch) / add a,l / cp 0x5F / ret c``.
+
+    ``(ix+0x1C)`` is the object's BODY_H (the same field the terrain probes
+    use): 0x17 = 23 for the 16x24 walker (0x2155), 0x10 for the 16x16
+    species (0x2250/0x233F/0x2565/0x23E8), 0x0D for species 1 (0x2BEE),
+    0x0C/0x08 for species 4 (0x2817/0x25B5), 0x09 for the shrunk body
+    (0x1DB5) and 0x0F for the egg (0x1D4F).
+
+    The ``[0x5F, 0x63)`` band is the player's head/torso (his sprite top is
+    SAT Y 0x56 = 86).  Because the object's own height is *added* to its top,
+    an object standing on a platform above the player's head can never reach
+    the band: the ascent's head probe (0x1ADC-0x1B0E, cell offset 0x5E = the
+    row containing screen y 94) stops the jump with the platform's top row at
+    screen 94 at the deepest, so the enemy's bottom row is at most 93 < 95.
+    That is the whole "jump under a platform" immunity -- no platform test is
+    involved, and a shrunk body (state 0x0F) is flagged instead of killing
+    (0x0686/0x0698).
+    """
+    return (0x73 <= sat_x < 0x7D and sat_y < 0x63
+            and sat_y + body_h >= 0x5F)
+
+
 class Enemy:
     ALIVE, SHRUNK, COLLECTED, DYING = 0, 1, 2, 3
     # NOTE: the ROM has no separate enemy "jump state".  In a fresh round-1

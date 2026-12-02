@@ -10,7 +10,7 @@ import game.constants as C
 from game import atlas
 from game.level import Level
 from game.player import Player
-from game.enemy import EnemyManager
+from game.enemy import EnemyManager, hits_player
 from game.dice import DiceManager          # DICE: game/dice.py (ROM 0x071D/0x079C)
 from game.projectile import BulletManager
 from game.particles import Particles
@@ -357,6 +357,14 @@ class PlayScene(Scene):
         self.dice.update()
 
         # 8. player vs enemies
+        # The collect path keeps its (wider) contact box; the KILL decision is
+        # the ROM's own test, not a centred box.  ROM sub_066B (0x066B) reads
+        # the object's shadow SAT bytes and needs SAT X in [0x73, 0x7D),
+        # SAT Y < 0x63 AND SAT Y + (ix+0x1C) >= 0x5F - see
+        # game.enemy.hits_player.  That height term is what makes a player
+        # jumping beneath a platform immune to an enemy standing on it: the
+        # head probe stops the ascent with the platform's top row at screen 94,
+        # so the enemy's bottom row is at most 93 while the ROM needs 95.
         px, py = self.player.x, self.player.y
         for e in self.enemies.enemies:
             ex, ey = e.screen_pos(self.cam, self.player.vscroll)
@@ -381,7 +389,8 @@ class PlayScene(Scene):
                         if g.get('enemy') is e:
                             g['collected'] += 1
                             g['done'] = True
-                elif e.is_lethal():
+                elif e.is_lethal() and \
+                        hits_player(ex, ey, e.body_h):
                     self._die()
                     return
 
