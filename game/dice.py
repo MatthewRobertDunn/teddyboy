@@ -708,6 +708,16 @@ class DiceManager:
                 'free-slot scan overflow: %d live dice monsters fill all %d ' \
                 'dice slots (records 4-11, 0xC2C0-0xC40F)' % (
                     live, C.DIE_MONSTER_SLOTS)
+            # ROM 0x077D-0x0783: the direction toggle 0xC043 increments
+            # ONCE per tick, before the DJNZ batch loop, and `and 1` becomes
+            # the DIR bit every copy of the batch stores into +0x17
+            # (sub_079CH 0x079F `ld (iy+017h),h`).  The whole group therefore
+            # faces the same way during the 16-frame emerge and beyond -- a
+            # per-copy alternating variant would split the group in the
+            # horizontal drift (native round-2/round-11: all four copies
+            # carry +0x17 = 0x21 at spawn).
+            variant = self.spawns
+            self.spawns += 1
             for i in range(batch):
                 # Per-copy ordinal: the Z80 B loop counter runs from the
                 # batch size down to 1, so the first-spawned copy gets
@@ -716,13 +726,12 @@ class DiceManager:
                 # (native round-2/round-11 object dumps).
                 ordinal = batch - i
                 copy_timer_b = (batch - ordinal) * 4 + 1
-                m = DiceMonster(die, self, variant=self.spawns,
+                m = DiceMonster(die, self, variant=variant,
                                 spawn_batch=ordinal,
                                 timer_b=copy_timer_b)
                 self.enemies.enemies.append(m)
                 die.pips -= 1              # ROM sub_079CH: dec (ix+0)/copy
                 self.budget -= 1           # ROM 0x0792: dec (hl)/copy
-                self.spawns += 1
                 ev.append((self.frame,
                            'hatch die=%d species=%d at (%d,%d) ordinal=%d '
                            'timer_b=%d'

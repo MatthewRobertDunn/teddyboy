@@ -178,7 +178,12 @@ class Enemy:
         self.flags1 = 0                # ROM ix+0x01
         self.pose = 0                  # ROM ix+0x07 (0/1 facing, 2..4 hit)
         self.hit_count = 0             # ROM ix+0x16 (TIMER16) during the hit
-        self.timer_b = 0               # ROM ix+0x1D (TIMER_B)
+        # ROM sub_079CH gives every spawned object +0x1D = (L-B)*4+1, where L
+        # is the batch size and B the per-copy loop counter.  A batch-1 spawn
+        # (species 1-5, 8) therefore leaves +0x1D = 1; the spawner's stagger
+        # (1/5/9/13 for a batch of 4) is written per copy and must survive the
+        # species handler's first-entry init (0x233F does NOT touch +0x1D).
+        self.timer_b = 1
         self.anim_timer = 0            # ROM ix+0x05
         self.anim_reload = 0           # ROM ix+0x06
         self.anim_frame = 0            # ROM ix+0x04: the frame index the SAT
@@ -317,7 +322,15 @@ class Enemy:
         promotion frame still draws the species' 0x2016 egg (native
         /tmp/sp/g_r11 f00484 egg 0x13 -> f00485 state 7 with 0x13 -> f00486
         the 0x3B.. walker block).
+
+        The shared sprite reload (sub_058DH 0x0597-0x05C4) runs after EVERY
+        handler call, including this one, and its last instruction is
+        ``set 0,(ix+001h)`` (0x05C0).  So +0x01 bit0 ("shape reloaded") is set
+        on every emerge frame; the native records hold +0x01 = 0x01 from the
+        spawn frame through the last emerge tick, and 0x00 only on the
+        promotion frame (0x1D43 clears it).
         """
+        self.flags1 |= 0x01          # 0x05C0 sprite-reload flag (every frame)
         self.hatch_timer -= 1
         if self.hatch_timer <= 0:
             # ROM 0x1D39: promote -- state := +0x11 (the engine's active flag),
@@ -326,6 +339,19 @@ class Enemy:
             self.hatch_frame_pending = True
             self.pose = 1 if self.dir > 0 else 0     # ROM 0x1D47/0x1D64
             self.flags1 = 0                          # ROM 0x1D43
+            # 0x1D5B/0x1D60: FLAGS3 is masked to the DIR bit only, so every
+            # other +0x17 flag (airborne/wall/re-jump/no-ceiling-bounce) is
+            # cleared on the promotion frame; each species init re-sets the
+            # bits its own ROM init sets (0x217C/0x226B/0x2B77 for 5/3/1).
+            self._f17_bit2 = False
+            self.airborne = False
+            self._wall_hit = False
+            # 0x1D39 does NOT touch +0x14/+0x15: the shared flight accumulator
+            # keeps the last emerge VY (0x0150).  Species 6's first walk step
+            # (0x22B5 -> l1EF4H) adds gravity to it, which is why the first
+            # hop frame moves Y by +1 (0x0150+0x30 = 0x0180 -> 1.5 px) and not
+            # by 0.19 px: native round-2 f489/f493/f497/f501, all four copies.
+            self._vy_acc = self.hatch_vy_8_8
             return
         # l1EF4H velocity work (steps 2-4 above)
         vy = self.hatch_vy_8_8
@@ -552,6 +578,9 @@ class Enemy:
         self.body_h = C.ENEMY_BODY_H_PX            # 0x2155: +0x1C = 0x17
         self.anim_timer = C.SPECIES5_ANIM_RELOAD   # 0x2159: +0x05 = 0x0A
         self.anim_reload = C.SPECIES5_ANIM_RELOAD  # 0x215D: +0x06 = 0x0A
+        # 0x217C (the init falls through into it): FLAGS3 |= 4 (no ceiling
+        # bounce).  The promotion (0x1D60) cleared bit2, so re-set it here.
+        self._f17_bit2 = True
         self._vx_8_8 = C.ENEMY_SPEED_8_8          # 0x2181/0x2186 +-0x0100
         self.pose = 1 if self.dir > 0 else 0       # hatch +0x07 = 1, then DIR
         self.flags1 |= 0x01                        # script-load "initialised"
@@ -611,6 +640,9 @@ class Enemy:
         self.anim_timer = C.SPECIES3_ANIM_TIMER
         self.anim_reload = C.SPECIES3_ANIM_TIMER
         self.body_h = C.SPECIES3_BODY_H            # 0x2250: +0x1C = 0x10
+        # 0x2268/0x226B: FLAGS3 |= 4 (no ceiling bounce); the promotion
+        # (0x1D60) cleared bit2, so re-set it here like the ROM init does.
+        self._f17_bit2 = True
         # POSE is the DIR bit: the emerge promotion (0x1D47/0x1D5B) copies it
         # and 0x2250 leaves it alone (native f612: dirbit 0 -> pose 0).
         self.pose = 1 if self.dir > 0 else 0
@@ -1071,12 +1103,14 @@ class Enemy:
         +0x1C = 0x10, script 0xD2CC, ANIM_MODE = 7 (one-shot reload),
         VX = +-0x0140 (8.8 big-endian: +0x12 pixel byte, +0x13 fraction
         byte) at 0x2355/0x2359 (dir=1) or 0x235E/0x2362 (dir=0).
+        +0x1D (TIMER_B) is NOT touched here: the spawner's per-copy stagger
+        (1/5/9/13 for a batch of 4) must survive so the group members start
+        their hop 0/4/8/12 frames apart (native round-2/round-11).
         """
         self.body_h = C.SPECIES6_BODY_H             # 0x233F: +0x1C = 0x10
         self._vx_8_8 = C.SPECIES6_VX_8_8            # 0x2355/0x235E: +-0x0140
         self.anim_timer = 0
         self.anim_reload = 0
-        self.timer_b = 1                            # ROM 0x079C spawner: TIMER_B = 1
         self.flags1 |= 0x01                         # 0x05C0 shape-reload "initialised"
         self._f17_bit2 = False                      # species 6 emerges with FLAGS3 bit2 clear
         self._species6_initialised = True
@@ -1140,7 +1174,9 @@ class Enemy:
             if self._wall_hit:
                 self._turn()                  # flips dir and clears bit6
                 self.pose = 1 if self.dir > 0 else 0  # 0x22FF/0x2301
-                self.flags1 |= 0x04           # 0x2304: anim mode 3 (one-shot)
+                # 0x2304 writes ANIM_MODE (+0x02) = 3, NOT FLAGS1: the native
+                # +0x01 byte for a species-6 object is only ever bit0|bit6.
+                self.anim_mode = 3
             return
         # 0x22C0: grounded -> set up hop
         self._species6_hop()
@@ -1171,8 +1207,9 @@ class Enemy:
         unchanged the stuck counter (ix+0x16) increments; at >= 6 it resets
         to 3 and the hop vy becomes 0xFB00 (-5.0 px/f), otherwise 0xFD00
         (-3.0 px/f).  If Y changed the counter resets to 0 and vy = 0xFD00.
-        Then bit7 (airborne) is set, bit2 is cleared, and the wall-hit flag
-        (bit6, from l1ef4h) is checked for a direction flip.
+        Then bit7 (airborne) is set and the FLAGS3 ground latch (bit1) is
+        cleared (0x22EE ``and 0xFD`` runs on ix+0x17, not on FLAGS1), and the
+        wall-hit flag (bit6, from l1ef4h) is checked for a direction flip.
         """
         y0 = int(self.wy)
         if y0 == self._ground_y:
@@ -1188,15 +1225,15 @@ class Enemy:
             self._hop_counter = 0             # 0x22DE
             vy = C.SPECIES6_HOP_VY_8_8        # 0x22E2: 0xFD00
         self._ground_y = y0                   # 0x22C6: store takeoff Y
-        # 0x22E5: store vy, set bit7 (airborne), clear bit2
+        # 0x22E5: store vy, set bit7 (airborne) of FLAGS3, clear its bit1
+        # (0x22EE ``and 0xFD`` operates on ix+0x17; FLAGS1 is untouched here)
         self._vy_acc = vy
         self.airborne = True                   # 0x22EC: or 0x80
-        self.flags1 &= ~0x04                   # 0x22EE: and 0xFD (clear bit2)
         # 0x22F4: check wall hit (from l1ef4h)
         if self._wall_hit:
             self._turn()
             self.pose = 1 if self.dir > 0 else 0   # ROM 0x23C5/0x23CF
-            self.flags1 |= 0x04
+            self.anim_mode = 3                 # 0x2304: +0x02 = 3 (ANIM_MODE)
 
     # ------------------------------------------------------- species 7 (0x2424)
     def _sp7_band_idx(self):
@@ -1223,7 +1260,9 @@ class Enemy:
         self._vx_8_8 = C.SPECIES7_VX_8_8           # 0x2590/0x2599: +-0x0130
         self.anim_mode = C.SPECIES7_ANIM_MODE_INIT  # 0x2586: +0x02 = 7
         self.pose = 1 if self.dir > 0 else 0        # emerge pose (walk facing)
-        self._f17_bit2 = True                       # walker: no ceiling bounce
+        # 0x2561 does NOT touch FLAGS3: bit2 stays clear (the promotion
+        # 0x1D60 masked it) until the first re-jump launch sets it
+        # (0x24DD `or 0x84`), exactly like the native records.
         self._sp7_rejump_latch = False               # +0x17 bit4 clear
         self.flags1 |= 0x01                         # 0x05C0 script reload
         self._species7_initialised = True
