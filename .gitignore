@@ -6,3 +6,6 @@ __pycache__/
 # screenshot referenced by README.md is committed
 verification/*
 !verification/play_vs_emulator.png
+# the golden replay baseline is deliberate, provenance-carrying input to
+# tools/test_pause.py, not generated output - it must be committed
+!verification/replay_baseline.json

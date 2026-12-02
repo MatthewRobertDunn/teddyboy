@@ -84,7 +84,7 @@ class Hud:
         strip.fill((0, 0, 0, 120))
         surf.blit(strip, (0, 0))
         atlas.text(surf, '1UP', 8, 2, bg)
-        atlas.text(surf, '%06d' % self.p1.score, 32, 2, bg)
+        atlas.text(surf, '%06d' % self.p1.score, 40, 2, bg)
         atlas.text(surf, 'TOP', 96, 2, bg)
         atlas.text(surf, 'ROUND', 136, 2, bg)
         atlas.text(surf, '%02d' % self.p1.round, 176, 2, bg)

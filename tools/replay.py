@@ -54,11 +54,19 @@ def parse_script(path):
 
 
 def run(frames, outdir, script, shot_every=60, trace_out=None,
-        start_immediately=True):
-    """Drive the real App loop headlessly, dumping frames + a state trace."""
+         start_immediately=True, seed=None):
+    """Drive the real App loop headlessly, dumping frames + a state trace.
+
+    ``seed`` pins the global RNG (enemy AI + particles draw from the
+    ``random`` module) so a replay is byte-for-byte reproducible and can be
+    compared across commits."""
     import main as game
     import config
     import game.constants as C
+
+    if seed is not None:
+        import random
+        random.seed(seed)
 
     if start_immediately and not any(b == 'start' for (_, _, b) in script):
         # auto-start like a player would: start on the title, start on the card
@@ -135,12 +143,16 @@ def main(argv=None):
                     help='save a PNG every N frames, 0 = none (default 60)')
     ap.add_argument('--trace', action='store_true',
                     help='write trace.json (per-frame state) into OUTDIR')
+    ap.add_argument('--seed', type=int, default=None, metavar='N',
+                    help='pin the RNG seed for a byte-reproducible replay '
+                         '(default: unseeded)')
     args = ap.parse_args(argv)
     script = parse_script(args.script) if args.script else []
     trace_out = os.path.join(args.outdir, 'trace.json') if args.trace else None
     if trace_out:
         os.makedirs(args.outdir, exist_ok=True)
-    trace = run(args.frames, args.outdir, script, args.shot, trace_out)
+    trace = run(args.frames, args.outdir, script, args.shot, trace_out,
+                seed=args.seed)
     scenes = {}
     for r in trace:
         scenes[r['scene']] = scenes.get(r['scene'], 0) + 1
