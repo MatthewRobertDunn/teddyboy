@@ -76,6 +76,64 @@ def _s16(v):
     return v - 0x10000 if v & 0x8000 else v
 
 
+def hits_player(sat_x, sat_y, body_h):
+    """ROM sub_066B (0x066B): does this object's sprite block touch the player?
+
+    The ROM does **not** use a centred box.  It reads the object's own
+    shadow-SAT bytes (``sub_04BBh``/``sub_053Dh`` write them every frame) and
+    requires all three of:
+
+    * SAT X (screen, top-left cell) in ``[0x73, 0x7D)`` = [115, 125)
+      -- 0x0671/0x0673 ``cp 0x73 / ret c`` and 0x0674/0x0676
+      ``cp 0x7D / ret nc``;
+    * SAT Y (screen, top row) ``< 0x63`` = 99 -- 0x067C/0x067E
+      ``cp 0x63 / ret nc``;
+    * SAT Y + ``(ix+0x1C)`` ``>= 0x5F`` = 95 -- 0x067F..0x0685
+      ``ld l,(ix+1Ch) / add a,l / cp 0x5F / ret c``.
+
+    ``(ix+0x1C)`` is the object's BODY_H (the same field the terrain probes
+    use): 0x17 = 23 for the 16x24 walker (0x2155), 0x10 for the 16x16
+    species (0x2250/0x233F/0x2565/0x23E8), 0x0D for species 1 (0x2BEE),
+    0x0C/0x08 for species 4 (0x2817/0x25B5), 0x09 for the shrunk body
+    (0x1DB5) and 0x0F for the egg (0x1D4F).
+
+    The ``[0x5F, 0x63)`` band is the player's head/torso (his sprite top is
+    SAT Y 0x56 = 86).  Because the object's own height is *added* to its top,
+    an object standing on a platform above the player's head can never reach
+    the band: the ascent's head probe (0x1ADC-0x1B0E, cell offset 0x5E = the
+    row containing screen y 94) stops the jump with the platform's top row at
+    screen 94 at the deepest, so the enemy's bottom row is at most 93 < 95.
+    That is the whole "jump under a platform" immunity -- no platform test is
+    involved, and a shrunk body (state 0x0F) is flagged instead of killing
+    (0x0686/0x0698).
+    """
+    return (0x73 <= sat_x < 0x7D and sat_y < 0x63
+            and sat_y + body_h >= 0x5F)
+
+
+def touches_player_collect(sat_x, sat_y, body_h):
+    """ROM sub_06FD (0x06FD): does the player touch this *shrunk* body?
+
+    The collect decision is a SEPARATE window from the kill test.  sub_06FD is
+    called only from the shrink handler (0x1DCD inside 0x1DC6) and returns
+    B=0 ("touching" -> SHRINK_COLLECT 0x1E84) iff all three hold:
+
+    * SAT X (screen, top-left cell) in ``[0x75, 0x83)`` = [117, 131)
+      -- 0x0705/0x0707 ``cp 0x75 / ret c`` and 0x0708/0x070A
+      ``cp 0x83 / ret nc``;
+    * SAT Y (screen, top row) ``< 0x6E`` = 110 -- 0x0710/0x0712
+      ``cp 0x6E / ret nc`` (SAT Y wraps mod 224, so a wrapped row never
+      collects either);
+    * SAT Y + ``(ix+0x1C)`` ``>= 0x5A`` = 90 -- 0x0713..0x0719.
+
+    For the shrunk body ``(ix+0x1C)`` is 9 (SHRINK_INIT 0x1DB5), so the window
+    is SAT Y in [81, 110) - lower than the kill window's 95, because the 8x8
+    blob is collected rather than lethal.
+    """
+    return (0x75 <= sat_x < 0x83 and sat_y < 0x6E
+            and sat_y + body_h >= 0x5A)
+
+
 class Enemy:
     ALIVE, SHRUNK, COLLECTED, DYING = 0, 1, 2, 3
     # NOTE: the ROM has no separate enemy "jump state".  In a fresh round-1
@@ -2198,6 +2256,11 @@ class Enemy:
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
         self._shrink_on_ground = False
+        # ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H,
+        # the value sub_066B/sub_06FD add to its SAT Y.  Only the contact
+        # tests read body_h outside the ALIVE handlers, so this does not
+        # touch the bounce probes (they use SHRUNK_BODY_*).
+        self.body_h = C.SHRUNK_BODY_D
 
     def on_shot(self, shot_dir=None):
         """Bullet hit: start shrinking (arcade: shoot -> shrink -> collect).
