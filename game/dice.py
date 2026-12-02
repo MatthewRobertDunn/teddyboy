@@ -213,6 +213,11 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
         self.eb_bite_phase = 0            # ROM +0x16 in state 0x18 (bites left)
         self.eb_bite_timer = 0            # ROM +0x1D in state 0x18 (0x0A reload)
         self.eb_s18_init = False          # first 0x18 frame = init only
+        self.bonus_round = False          # the bonus snail eyeball (ROM 0x3E6D):
+                                          # 0xC016 == 0x86, so the 0x2ECB init
+                                          # takes the 0x2ED8 branch (phase 0x10)
+                                          # and the bite calls l3955h (0x2EB8);
+                                          # 0xC047/0xC048 are never incremented.
         self.has_block = False           # the 3x3 block is BG, not this sprite
         # ENEMYPHYS: shrink physics state lives in the shared Enemy fields
         # (_shrink_vx / _shrink_vy_acc / _shrink_on_ground; ROM +0x12/0x13 vx,
@@ -410,7 +415,17 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
     def _init_eyeball_bite(self):
         """ROM 0x2ECB (type 0x18 init): phase +0x16 = (min(C048,8)+1)/2+1,
         +0x1D = 0x0A.  With 3 live eyeballs (C048=3) the phase is 3 -> two
-        bites then a despawn on the third tick (measured k10 f2242/2252/2262)."""
+        bites then a despawn on the third tick (measured k10 f2242/2252/2262).
+
+        In the BONUS round (0xC016 == 0x86) the same init takes the 0x2ED8
+        branch and sets a FIXED phase of 0x10 (16) - C048 is never incremented
+        there, so the formula would give 1.  Measured /tmp/br11: the snail
+        eyeball's 0x18 init (f1036) has phase 0x10, bites every 10 frames and
+        despawns on the 16th tick (f1196)."""
+        if self.bonus_round:
+            self.eb_bite_phase = C.EYEBALL_BONUS_S18_PHASE   # 0x10
+            self.eb_bite_timer = C.EYEBALL_S18_BITE_FRAMES    # 0x0A
+            return
         total = self.manager.eyeballs_total if self.manager else 0
         phase = (min(total, 8) + 1) // 2 + 1
         self.eb_bite_phase = phase
@@ -759,10 +774,17 @@ class DiceManager:
                             % (die.index, die.collected)))
         return True
 
-    def to_eyeball(self, monster):
+    def to_eyeball(self, monster, bonus=False):
         """Shrunk expiry (ROM 0x1EC4): type 0x10 eyeball bug.  NO timer refill
         on this path; the die's collected count still increments (0x1EE0) so
         the round can clear without collecting everything.
+
+        ``bonus=True`` arms the BONUS-ROUND snail eyeball (ROM 0x3E6D -> 0x3EFF
+        -> 0x3F5F -> 0x2D20).  The bonus spawns the SAME shared type-0x10
+        object and the SAME 0x2D20 anchor; only the normal-play-only bookkeeping
+        is skipped here - 0x1EC4's 0xC047/0xC048 increments and the die's
+        collected/done bookkeeping (measured /tmp/br11: C047 stays 00 through
+        the whole fly-away and wraps to 0xFF at the 0x2EBB despawn).
 
         ROM 0x2D20 (the type-0x10 first frame) re-anchors the eyeball to the
         sprite-table slot and derives the fly-away velocity and the phase from
@@ -783,8 +805,10 @@ class DiceManager:
         monster.eyeball_state = DiceMonster.EB_S10
         monster.eyeball_frames = 0
         monster.eyeball_frame_in_state = 0
-        self.eyeballs_alive += 1                     # ROM 0xC047
-        self.eyeballs_total += 1                     # ROM 0xC048
+        monster.bonus_round = bool(bonus)
+        if not bonus:
+            self.eyeballs_alive += 1                 # ROM 0xC047
+            self.eyeballs_total += 1                 # ROM 0xC048
         # ROM 0x2D3D/0x2D42: SAT X = (C022 + objX) & 0xFF, SAT Y = the same
         # byte add on C023.  The engine camera is cam = -C022 (the world blits
         # at -cam), so the object's SCREEN bytes are
@@ -826,11 +850,15 @@ class DiceManager:
         # object Y 195 on the first moving frame f2390).
         monster.wx = sx
         monster.wy = sy - SAT_Y_BIAS if sy >= SAT_WRAP - SAT_Y_BIAS else sy
-        die = monster.die
-        die.collected += 1
-        if die.collected >= die.required:
-            die.done = True
-        self.events.append((self.frame, 'eyeball die=%d' % die.index))
+        if not bonus:
+            # ROM 0x1EE0/0x1EE8: the normal-play eyeball path still marks the
+            # die collected so the round can clear without collecting it.
+            die = monster.die
+            die.collected += 1
+            if die.collected >= die.required:
+                die.done = True
+        self.events.append((self.frame, 'eyeball (bonus=%s) die=%d'
+                            % (bonus, monster.die.index)))
 
     def bite_timer(self):
         """ROM 0x149B (the shared TIME-bar routine, called from the eyeball's

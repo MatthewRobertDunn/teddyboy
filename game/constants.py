@@ -210,6 +210,12 @@ EYEBALL_S17_FRAMES = 24                  # type 0x17: steeper descent
 EYEBALL_S18_FRAMES = 31                  # type 0x18: arrive at bar, bite, despawn
 EYEBALL_S18_BITE_FRAMES = 10             # ROM 0x2E98: +0x1D reload 0x0A -> one
                                          # TIME-bar bite every 10 frames
+# BONUS ROUND (ROM 0xC016 == 0x86): the type-0x18 bite init (0x2ECB) takes the
+# 0x2ED8 branch and sets a FIXED bite phase of 0x10 (16) instead of the
+# normal-play (min(C048,8)+1)/2+1 - C048 is never incremented in the bonus
+# (the 0x1EC4 counter bump is normal-play only, measured /tmp/br11: C047 stays
+# 00 through the whole eyeball life and wraps to 0xFF at the 0x2EBB despawn).
+EYEBALL_BONUS_S18_PHASE = 0x10
 
 # State-chain velocities (8.8 fixed-point, ROM object +0x12/0x13 vx, +0x14/0x15 vy)
 EYEBALL_S10_VX = 0x0200                  # 2.0 px/f
