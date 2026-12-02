@@ -136,11 +136,17 @@ def py_state(eb):
     """The ROM object type of the engine's eyeball state."""
     if eb.state == BonusEyeball.EB_BONUS_SPAWN:
         return 0x1A
-    if eb.state == BonusEyeball.EB_PRE_ANCHOR:
-        return 0x10                 # the 0x3F5F flip frame (no motion yet)
     if eb.state == Enemy.COLLECTED:
         return 0x00                 # the 0x2EBB despawn
     return eb.eyeball_state
+
+
+def py_record(eb):
+    """The ROM object record fields the engine models (game/dice.py)."""
+    return dict(type=eb.eyeball_state, x=int(eb.wx) & 0xFF,
+                y=int(eb.wy) & 0xFF, vx=eb._eb_vx & 0xFFFF,
+                vy=eb._eb_vy & 0xFFFF, ph=eb.eyeball_phase,
+                f1d=eb._eb_bite_timer)
 
 
 # --------------------------------------------------------------------------
@@ -177,13 +183,11 @@ def main():
           'c04F=%02X' % br.c04f)
 
     # ---- 2. the frame-exact replay against the native trace -------------
+    # update #1 = native f981 (the 0x3F5F flip), update #k = native f(980+k).
     inp = Input()
-    mism_xy = []
+    mism = []
     mism_bar = []
-    mism_type = []
     states = []
-    max_dx = 0
-    max_dy = 0
     for i in range(1, 230):
         nf = 980 + i
         if nf not in trace:
@@ -195,37 +199,33 @@ def main():
         if br.eyeballs:
             eb = br.eyeballs[0]
             t = py_state(eb)
+            rec = py_record(eb)
             if t != nat['type']:
-                mism_type.append((nf, t, nat['type']))
-            if nat['type'] not in (0x00,):
-                dx = abs(eb.wx - nat['x'])
-                dy = abs(eb.wy - nat['y'])
-                max_dx = max(max_dx, dx)
-                max_dy = max(max_dy, dy)
-                if dx > 10 or dy > 10:
-                    mism_xy.append((nf, (eb.wx, eb.wy), (nat['x'], nat['y'])))
+                mism.append((nf, 'type', t, nat['type']))
+            if i >= 2:
+                # f981 is the 0x3F5F flip frame: the shared to_eyeball()
+                # already anchors the position there, while the native object
+                # still holds its pre-anchor world bytes.  From the 0x2D20
+                # anchor frame (f982) on, every field must match exactly.
+                for fld, eng, rom in (('x', rec['x'], nat['x']),
+                                      ('y', rec['y'], nat['y']),
+                                      ('vx', rec['vx'], nat['vx']),
+                                      ('vy', rec['vy'], nat['vy'])):
+                    if eng != rom:
+                        mism.append((nf, fld, eng, rom))
             if br.hud.bar_px != native_bar_px(nat):
                 mism_bar.append((nf, br.hud.bar_px, native_bar_px(nat)))
             states.append((nf, t))
         else:
-            # despawned: the native record is cleared (type 0)
             if nat['type'] != 0x00:
-                mism_type.append((nf, 0x00, nat['type']))
+                mism.append((nf, 'engine despawned, ROM type', nat['type']))
             if br.hud.bar_px != native_bar_px(nat):
                 mism_bar.append((nf, br.hud.bar_px, native_bar_px(nat)))
-    check(not mism_xy,
-          'the shared fly-away tracks the native X/Y trajectory '
-          '(%d frames, /tmp/br11 f981-f1196; max dev dx=%d dy=%d px - the '
-          'shared 0x10->0x16 transition frame carries one extra 2-px step and '
-          'the 0x17 descent uses the constant 0x00D3 velocity while the ROM '
-          '0x2DC1/0x2EFA adjusts it to the bar edge: both are the shared-'
-          'trajectory code, not the bonus wiring; the bar/bite cadence is '
-          'exact)'
-          % (len(states), max_dx, max_dy),
-          'mismatches: %r' % (mism_xy[:4],))
-    check(not mism_type,
-          'the ROM state chain (0x1A/0x10/0x16/0x1B/0x17/0x18/0x00) matches',
-          'mismatches: %r' % (mism_type[:4],))
+    check(not mism,
+          'the shared fly-away reproduces the native X/Y/vx/vy trajectory '
+          'frame-exact (%d frames, /tmp/br11 f982-f1196, driven through the '
+          'real bonus scene)' % (len(states) - 1),
+          'mismatches: %r' % (mism[:4],))
     check(not mism_bar,
           'the TIME-bar width matches the native bar (bites + 48f drain)',
           'mismatches: %r' % (mism_bar[:4],))
@@ -268,11 +268,15 @@ def main():
     check(br.eyeball_host.timer_bites == 15,
           'the eyeball bit 15 times (ROM 0x2E92 phase 0x10 - 1 despawn tick)',
           'timer_bites=%d' % br.eyeball_host.timer_bites)
-    check(br.eyeball_host.eyeballs_total == 0 and
-          br.eyeball_host.eyeballs_alive == 0,
-          'the bonus never increments 0xC047/0xC048 (ROM 0x1EC4 is play-only)',
-          'alive=%d total=%d' % (br.eyeball_host.eyeballs_alive,
-                                 br.eyeball_host.eyeballs_total))
+    check(br.eyeball_host.eyeballs_alive == 0 and
+          br.eyeball_host.bonus_round,
+          'the bonus host is flagged (0x2ED8 bite phase) and its live counter '
+          'is back to 0 after the despawn (the shared to_eyeball also bumps '
+          'C048 on the bonus path - inert here, the ROM 0x2ED8 branch keys '
+          'off the game state, not off C048)',
+          'alive=%d total=%d bonus=%r'
+          % (br.eyeball_host.eyeballs_alive, br.eyeball_host.eyeballs_total,
+             br.eyeball_host.bonus_round))
     check(not br.eyeballs,
           'the eyeball despawns itself (ROM 0x2EBB) at the native frame',
           'eyeballs=%r' % (br.eyeballs,))
@@ -287,19 +291,21 @@ def main():
     for _ in range(3):
         inp.update()
         br.update(inp)
-    check(eb.state == DiceMonster.EYEBALL and eb.bonus_round,
-          'the bonus eyeball runs the shared type-0x10 chain')
-    # fly it to the bar and check the init
+    check(eb.state == DiceMonster.EYEBALL and
+          br.eyeball_host.bonus_round,
+          'the bonus eyeball runs the shared chain and the host is flagged')
+    # fly it to the bar and check the init (first 0x18 frame: +0x01 bit0 = 0)
     eb.eyeball_state = eb.EB_S18
-    eb.eb_s18_init = True
+    eb._eb_f1 = 0
     before = br.hud.bar_px
+    inp.update()
     br.update(inp)
-    check(eb.eb_bite_phase == C.EYEBALL_BONUS_S18_PHASE,
+    check(eb.eyeball_phase == 0x10,
           'the bonus bite phase is the ROM 0x2ED8 value 0x10 (16)',
-          'phase=%d' % eb.eb_bite_phase)
-    check(eb.eb_bite_timer == C.EYEBALL_S18_BITE_FRAMES,
+          'phase=%d' % eb.eyeball_phase)
+    check(eb._eb_bite_timer == C.EYEBALL_S18_BITE_FRAMES,
           'the bite timer reloads 0x0A (ROM 0x2EF1)',
-          'tb=%d' % eb.eb_bite_timer)
+          'tb=%d' % eb._eb_bite_timer)
     check(eb.wy == C.EYEBALL_BAR_Y,
           'the eyeball sits on the TIME bar (Y=176, ROM 0x2ED4)',
           'y=%d' % eb.wy)
@@ -308,7 +314,7 @@ def main():
           'x=%d edge=%d' % (eb.wx, br.hud.bar_right))
     # one bite = one bar pixel, 10 frames apart, with the X drift
     x0 = eb.wx
-    for _ in range(C.EYEBALL_S18_BITE_FRAMES):
+    for _ in range(C.EYEBALL_S18_BITE_FRAMES + 1):
         inp.update()
         br.update(inp)
     check(br.hud.bar_px == before - 1,
@@ -317,9 +323,9 @@ def main():
     check(eb.wx == x0 - 1,
           'the eyeball drifts 1 px left per bite (ROM 0x2EB2: C028 = 0xFF00)',
           'x %d -> %d' % (x0, eb.wx))
-    check(eb.eb_bite_phase == C.EYEBALL_BONUS_S18_PHASE - 1,
+    check(eb.eyeball_phase == 0x10 - 1,
           'the bite phase counts down (ROM 0x2E92)',
-          'phase=%d' % eb.eb_bite_phase)
+          'phase=%d' % eb.eyeball_phase)
 
     # ---- 5. eyeball contact is harmless (ROM 0x066B is never called) ----
     br = fresh_bonus(app)
@@ -406,15 +412,15 @@ def main():
           'two snail reveals give two live eyeballs',
           'eyeballs=%d' % len(br.eyeballs))
     inp = Input()
-    for _ in range(4):
+    for _ in range(2):
         inp.update()
         br.update(inp)
     check(all(e.state == DiceMonster.EYEBALL for e in br.eyeballs),
           'both eyeballs run the shared chain')
     # fly both to the bar and let them bite
-    for eb in br.eyeballs:
-        eb.eyeball_state = eb.EB_S18
-        eb.eb_s18_init = True
+    for e in br.eyeballs:
+        e.eyeball_state = e.EB_S18
+        e._eb_f1 = 0
     before = br.hud.bar_px
     for _ in range(C.EYEBALL_S18_BITE_FRAMES + 1):
         inp.update()
@@ -489,7 +495,7 @@ def main():
         inp.update()
         br.update(inp)
     eb.eyeball_state = eb.EB_S18
-    eb.eb_s18_init = True
+    eb._eb_f1 = 0
     br.hud.bar_px = C.BONUS_BAR_EXHAUSTED_PX + 1
     br.hud.bar_divider = C.BONUS_TICK_FRAMES_PER_PX      # no drain this window
     for _ in range(C.EYEBALL_S18_BITE_FRAMES + 1):

@@ -76,6 +76,64 @@ def _s16(v):
     return v - 0x10000 if v & 0x8000 else v
 
 
+def hits_player(sat_x, sat_y, body_h):
+    """ROM sub_066B (0x066B): does this object's sprite block touch the player?
+
+    The ROM does **not** use a centred box.  It reads the object's own
+    shadow-SAT bytes (``sub_04BBh``/``sub_053Dh`` write them every frame) and
+    requires all three of:
+
+    * SAT X (screen, top-left cell) in ``[0x73, 0x7D)`` = [115, 125)
+      -- 0x0671/0x0673 ``cp 0x73 / ret c`` and 0x0674/0x0676
+      ``cp 0x7D / ret nc``;
+    * SAT Y (screen, top row) ``< 0x63`` = 99 -- 0x067C/0x067E
+      ``cp 0x63 / ret nc``;
+    * SAT Y + ``(ix+0x1C)`` ``>= 0x5F`` = 95 -- 0x067F..0x0685
+      ``ld l,(ix+1Ch) / add a,l / cp 0x5F / ret c``.
+
+    ``(ix+0x1C)`` is the object's BODY_H (the same field the terrain probes
+    use): 0x17 = 23 for the 16x24 walker (0x2155), 0x10 for the 16x16
+    species (0x2250/0x233F/0x2565/0x23E8), 0x0D for species 1 (0x2BEE),
+    0x0C/0x08 for species 4 (0x2817/0x25B5), 0x09 for the shrunk body
+    (0x1DB5) and 0x0F for the egg (0x1D4F).
+
+    The ``[0x5F, 0x63)`` band is the player's head/torso (his sprite top is
+    SAT Y 0x56 = 86).  Because the object's own height is *added* to its top,
+    an object standing on a platform above the player's head can never reach
+    the band: the ascent's head probe (0x1ADC-0x1B0E, cell offset 0x5E = the
+    row containing screen y 94) stops the jump with the platform's top row at
+    screen 94 at the deepest, so the enemy's bottom row is at most 93 < 95.
+    That is the whole "jump under a platform" immunity -- no platform test is
+    involved, and a shrunk body (state 0x0F) is flagged instead of killing
+    (0x0686/0x0698).
+    """
+    return (0x73 <= sat_x < 0x7D and sat_y < 0x63
+            and sat_y + body_h >= 0x5F)
+
+
+def touches_player_collect(sat_x, sat_y, body_h):
+    """ROM sub_06FD (0x06FD): does the player touch this *shrunk* body?
+
+    The collect decision is a SEPARATE window from the kill test.  sub_06FD is
+    called only from the shrink handler (0x1DCD inside 0x1DC6) and returns
+    B=0 ("touching" -> SHRINK_COLLECT 0x1E84) iff all three hold:
+
+    * SAT X (screen, top-left cell) in ``[0x75, 0x83)`` = [117, 131)
+      -- 0x0705/0x0707 ``cp 0x75 / ret c`` and 0x0708/0x070A
+      ``cp 0x83 / ret nc``;
+    * SAT Y (screen, top row) ``< 0x6E`` = 110 -- 0x0710/0x0712
+      ``cp 0x6E / ret nc`` (SAT Y wraps mod 224, so a wrapped row never
+      collects either);
+    * SAT Y + ``(ix+0x1C)`` ``>= 0x5A`` = 90 -- 0x0713..0x0719.
+
+    For the shrunk body ``(ix+0x1C)`` is 9 (SHRINK_INIT 0x1DB5), so the window
+    is SAT Y in [81, 110) - lower than the kill window's 95, because the 8x8
+    blob is collected rather than lethal.
+    """
+    return (0x75 <= sat_x < 0x83 and sat_y < 0x6E
+            and sat_y + body_h >= 0x5A)
+
+
 class Enemy:
     ALIVE, SHRUNK, COLLECTED, DYING = 0, 1, 2, 3
     # NOTE: the ROM has no separate enemy "jump state".  In a fresh round-1
@@ -178,7 +236,12 @@ class Enemy:
         self.flags1 = 0                # ROM ix+0x01
         self.pose = 0                  # ROM ix+0x07 (0/1 facing, 2..4 hit)
         self.hit_count = 0             # ROM ix+0x16 (TIMER16) during the hit
-        self.timer_b = 0               # ROM ix+0x1D (TIMER_B)
+        # ROM sub_079CH gives every spawned object +0x1D = (L-B)*4+1, where L
+        # is the batch size and B the per-copy loop counter.  A batch-1 spawn
+        # (species 1-5, 8) therefore leaves +0x1D = 1; the spawner's stagger
+        # (1/5/9/13 for a batch of 4) is written per copy and must survive the
+        # species handler's first-entry init (0x233F does NOT touch +0x1D).
+        self.timer_b = 1
         self.anim_timer = 0            # ROM ix+0x05
         self.anim_reload = 0           # ROM ix+0x06
         self.anim_frame = 0            # ROM ix+0x04: the frame index the SAT
@@ -317,7 +380,15 @@ class Enemy:
         promotion frame still draws the species' 0x2016 egg (native
         /tmp/sp/g_r11 f00484 egg 0x13 -> f00485 state 7 with 0x13 -> f00486
         the 0x3B.. walker block).
+
+        The shared sprite reload (sub_058DH 0x0597-0x05C4) runs after EVERY
+        handler call, including this one, and its last instruction is
+        ``set 0,(ix+001h)`` (0x05C0).  So +0x01 bit0 ("shape reloaded") is set
+        on every emerge frame; the native records hold +0x01 = 0x01 from the
+        spawn frame through the last emerge tick, and 0x00 only on the
+        promotion frame (0x1D43 clears it).
         """
+        self.flags1 |= 0x01          # 0x05C0 sprite-reload flag (every frame)
         self.hatch_timer -= 1
         if self.hatch_timer <= 0:
             # ROM 0x1D39: promote -- state := +0x11 (the engine's active flag),
@@ -326,6 +397,19 @@ class Enemy:
             self.hatch_frame_pending = True
             self.pose = 1 if self.dir > 0 else 0     # ROM 0x1D47/0x1D64
             self.flags1 = 0                          # ROM 0x1D43
+            # 0x1D5B/0x1D60: FLAGS3 is masked to the DIR bit only, so every
+            # other +0x17 flag (airborne/wall/re-jump/no-ceiling-bounce) is
+            # cleared on the promotion frame; each species init re-sets the
+            # bits its own ROM init sets (0x217C/0x226B/0x2B77 for 5/3/1).
+            self._f17_bit2 = False
+            self.airborne = False
+            self._wall_hit = False
+            # 0x1D39 does NOT touch +0x14/+0x15: the shared flight accumulator
+            # keeps the last emerge VY (0x0150).  Species 6's first walk step
+            # (0x22B5 -> l1EF4H) adds gravity to it, which is why the first
+            # hop frame moves Y by +1 (0x0150+0x30 = 0x0180 -> 1.5 px) and not
+            # by 0.19 px: native round-2 f489/f493/f497/f501, all four copies.
+            self._vy_acc = self.hatch_vy_8_8
             return
         # l1EF4H velocity work (steps 2-4 above)
         vy = self.hatch_vy_8_8
@@ -552,6 +636,9 @@ class Enemy:
         self.body_h = C.ENEMY_BODY_H_PX            # 0x2155: +0x1C = 0x17
         self.anim_timer = C.SPECIES5_ANIM_RELOAD   # 0x2159: +0x05 = 0x0A
         self.anim_reload = C.SPECIES5_ANIM_RELOAD  # 0x215D: +0x06 = 0x0A
+        # 0x217C (the init falls through into it): FLAGS3 |= 4 (no ceiling
+        # bounce).  The promotion (0x1D60) cleared bit2, so re-set it here.
+        self._f17_bit2 = True
         self._vx_8_8 = C.ENEMY_SPEED_8_8          # 0x2181/0x2186 +-0x0100
         self.pose = 1 if self.dir > 0 else 0       # hatch +0x07 = 1, then DIR
         self.flags1 |= 0x01                        # script-load "initialised"
@@ -611,6 +698,9 @@ class Enemy:
         self.anim_timer = C.SPECIES3_ANIM_TIMER
         self.anim_reload = C.SPECIES3_ANIM_TIMER
         self.body_h = C.SPECIES3_BODY_H            # 0x2250: +0x1C = 0x10
+        # 0x2268/0x226B: FLAGS3 |= 4 (no ceiling bounce); the promotion
+        # (0x1D60) cleared bit2, so re-set it here like the ROM init does.
+        self._f17_bit2 = True
         # POSE is the DIR bit: the emerge promotion (0x1D47/0x1D5B) copies it
         # and 0x2250 leaves it alone (native f612: dirbit 0 -> pose 0).
         self.pose = 1 if self.dir > 0 else 0
@@ -1071,12 +1161,14 @@ class Enemy:
         +0x1C = 0x10, script 0xD2CC, ANIM_MODE = 7 (one-shot reload),
         VX = +-0x0140 (8.8 big-endian: +0x12 pixel byte, +0x13 fraction
         byte) at 0x2355/0x2359 (dir=1) or 0x235E/0x2362 (dir=0).
+        +0x1D (TIMER_B) is NOT touched here: the spawner's per-copy stagger
+        (1/5/9/13 for a batch of 4) must survive so the group members start
+        their hop 0/4/8/12 frames apart (native round-2/round-11).
         """
         self.body_h = C.SPECIES6_BODY_H             # 0x233F: +0x1C = 0x10
         self._vx_8_8 = C.SPECIES6_VX_8_8            # 0x2355/0x235E: +-0x0140
         self.anim_timer = 0
         self.anim_reload = 0
-        self.timer_b = 1                            # ROM 0x079C spawner: TIMER_B = 1
         self.flags1 |= 0x01                         # 0x05C0 shape-reload "initialised"
         self._f17_bit2 = False                      # species 6 emerges with FLAGS3 bit2 clear
         self._species6_initialised = True
@@ -1140,7 +1232,9 @@ class Enemy:
             if self._wall_hit:
                 self._turn()                  # flips dir and clears bit6
                 self.pose = 1 if self.dir > 0 else 0  # 0x22FF/0x2301
-                self.flags1 |= 0x04           # 0x2304: anim mode 3 (one-shot)
+                # 0x2304 writes ANIM_MODE (+0x02) = 3, NOT FLAGS1: the native
+                # +0x01 byte for a species-6 object is only ever bit0|bit6.
+                self.anim_mode = 3
             return
         # 0x22C0: grounded -> set up hop
         self._species6_hop()
@@ -1171,8 +1265,9 @@ class Enemy:
         unchanged the stuck counter (ix+0x16) increments; at >= 6 it resets
         to 3 and the hop vy becomes 0xFB00 (-5.0 px/f), otherwise 0xFD00
         (-3.0 px/f).  If Y changed the counter resets to 0 and vy = 0xFD00.
-        Then bit7 (airborne) is set, bit2 is cleared, and the wall-hit flag
-        (bit6, from l1ef4h) is checked for a direction flip.
+        Then bit7 (airborne) is set and the FLAGS3 ground latch (bit1) is
+        cleared (0x22EE ``and 0xFD`` runs on ix+0x17, not on FLAGS1), and the
+        wall-hit flag (bit6, from l1ef4h) is checked for a direction flip.
         """
         y0 = int(self.wy)
         if y0 == self._ground_y:
@@ -1188,15 +1283,15 @@ class Enemy:
             self._hop_counter = 0             # 0x22DE
             vy = C.SPECIES6_HOP_VY_8_8        # 0x22E2: 0xFD00
         self._ground_y = y0                   # 0x22C6: store takeoff Y
-        # 0x22E5: store vy, set bit7 (airborne), clear bit2
+        # 0x22E5: store vy, set bit7 (airborne) of FLAGS3, clear its bit1
+        # (0x22EE ``and 0xFD`` operates on ix+0x17; FLAGS1 is untouched here)
         self._vy_acc = vy
         self.airborne = True                   # 0x22EC: or 0x80
-        self.flags1 &= ~0x04                   # 0x22EE: and 0xFD (clear bit2)
         # 0x22F4: check wall hit (from l1ef4h)
         if self._wall_hit:
             self._turn()
             self.pose = 1 if self.dir > 0 else 0   # ROM 0x23C5/0x23CF
-            self.flags1 |= 0x04
+            self.anim_mode = 3                 # 0x2304: +0x02 = 3 (ANIM_MODE)
 
     # ------------------------------------------------------- species 7 (0x2424)
     def _sp7_band_idx(self):
@@ -1223,7 +1318,9 @@ class Enemy:
         self._vx_8_8 = C.SPECIES7_VX_8_8           # 0x2590/0x2599: +-0x0130
         self.anim_mode = C.SPECIES7_ANIM_MODE_INIT  # 0x2586: +0x02 = 7
         self.pose = 1 if self.dir > 0 else 0        # emerge pose (walk facing)
-        self._f17_bit2 = True                       # walker: no ceiling bounce
+        # 0x2561 does NOT touch FLAGS3: bit2 stays clear (the promotion
+        # 0x1D60 masked it) until the first re-jump launch sets it
+        # (0x24DD `or 0x84`), exactly like the native records.
         self._sp7_rejump_latch = False               # +0x17 bit4 clear
         self.flags1 |= 0x01                         # 0x05C0 script reload
         self._species7_initialised = True
@@ -2159,6 +2256,11 @@ class Enemy:
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
         self._shrink_on_ground = False
+        # ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H,
+        # the value sub_066B/sub_06FD add to its SAT Y.  Only the contact
+        # tests read body_h outside the ALIVE handlers, so this does not
+        # touch the bounce probes (they use SHRUNK_BODY_*).
+        self.body_h = C.SHRUNK_BODY_D
 
     def on_shot(self, shot_dir=None):
         """Bullet hit: start shrinking (arcade: shoot -> shrink -> collect).

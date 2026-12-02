@@ -34,6 +34,14 @@ The mechanic, one frame-exact loop per round:
   chain (0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18, handlers 0x2CF2/0x2DC1/0x2EFA/
   0x2E30/0x2E82, measured shoot3 k10 f2159-2262 = 104 frames) ending in a
   despawn at the TIME bar (ROM 0x2EBB grants the scheduler one extra tick).
+  The chain is an exact port of the ROM's object record (see DiceMonster's
+  _eb_h10/_eb_h16/_eb_h1b/_eb_h17/_eb_h18 and the shared body sub_0471h):
+  the phase counter is decremented BEFORE the move (so the frame that reaches
+  phase 0 promotes without moving), the 0x16/0x1B handlers decelerate the
+  velocity toward the LIVE bar edge and the 0x17 init re-derives the descent
+  velocity from that target (0x00D3 in k10/k9, 0x00C8 in k4, 0x004B in k8,
+  0x0137 in the bonus episode - it is NOT a constant), and the sprite is a
+  two-frame animation (patterns 0x0C/0x0D, switching every 5 frames).
   In its final state (0x18) the eyeball SITS ON the TIME bar and BITES it:
   handler 0x2E82 calls the shared bar routine 0x149B every 10 frames (+0x1D
   reload 0x0A), removing one bar pixel per bite - the manual's "takes bites
@@ -73,9 +81,9 @@ from game.enemy import Enemy
 #     screenX = (wx - cam) & 0xFF       screenY = (wy - vscroll) & 0xFF
 # with the engine camera cam = -C022 (scenes/play.py) and vscroll = C023.
 SAT_WRAP = 0x100            # SAT X/Y are bytes: they wrap at 256, not at 224
-SAT_Y_BIAS = 0x20           # sub_049dh adds 0x20 to a SAT Y >= 0xC0 so rows
-                            # 192..223 stay visible on the 224-line screen:
-                            # a SAT Y byte >= 0xE0 therefore means "row +0x20"
+SAT_Y_BIAS = 0x20           # sub_049dh's row bias: a Y integer byte >= 0xE0
+                            # is remapped by +0x20 (vy>0) or +0xE0 (vy<0) -
+                            # applied exactly in DiceMonster._eb_integrate_y
 
 
 class Die:
@@ -171,8 +179,15 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
 
     EMERGING, EYEBALL = 4, 5        # ids beyond Enemy.ALIVE/SHRUNK/COLLECTED/DYING
 
+    # Class-level defaults for the eyeball record, so a DiceMonster built
+    # without __init__ (the sprite-fixture tests) can still be drawn.
+    _eb_pat = C.EYEBALL_PATTERNS[0]
+    _eb_xf = 0
+    _eb_yf = 0
+
     # Eyeball state-chain types (ROM object +0x00, measured shoot3 k10)
     EB_S10, EB_S16, EB_S1B, EB_S17, EB_S18 = 0x10, 0x16, 0x1B, 0x17, 0x18
+    EB_S1C = 0x1C                                  # ROM 0x2E2B (vx<0 variant)
 
     def __init__(self, die, manager, variant=0, spawn_batch=1, timer_b=1):
         super().__init__(die.species, die.col, die.row, variant,
@@ -202,26 +217,78 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
         self.shrink_timer = 0            # ROM +0x1D (init 0x78 on the shot)
         self.shrink_phase = 0            # ROM +0x16 (init 4)
         self.shot_dir = 1
+        # ---- eyeball fly-away state chain (exact ROM port of the object
+        # record: +0x00 type, +0x01 flags, +0x02 anim selector, +0x03 anim
+        # frames, +0x04 anim frame, +0x05/+0x06 anim timer/reload, +0x08/+0x09
+        # X 8.8, +0x0A/+0x0B Y 8.8, +0x12/13 vx, +0x14/15 vy, +0x16 phase,
+        # +0x19 target, +0x1D bite timer).  Handlers 0x2CF2/0x2DC1/0x2EFA/
+        # 0x2E30/0x2E82 + shared sub_0471h/sub_049dh/sub_053dh/0x149B.
         self.eyeball_frames = 0
-        self.eyeball_state = self.EB_S10  # current state in the chain
+        self.eyeball_state = self.EB_S10  # ROM +0x00
         self.eyeball_frame_in_state = 0   # frames within the current state
-        self.eyeball_phase = C.EYEBALL_S10_FRAMES  # ROM +0x16 at spawn (46 k10)
-        self._eb_vx = C.EYEBALL_S10_VX     # per-spawn vx (8.8; k10 0x0200)
-        self._eb_vy = C.EYEBALL_S10_VY     # per-spawn vy (8.8; k10 0x0148)
-        self._eb_vx_acc = 0               # 8.8 fixed-point vx accumulator
-        self._eb_vy_acc = 0               # 8.8 fixed-point vy accumulator
-        self.eb_bite_phase = 0            # ROM +0x16 in state 0x18 (bites left)
-        self.eb_bite_timer = 0            # ROM +0x1D in state 0x18 (0x0A reload)
-        self.eb_s18_init = False          # first 0x18 frame = init only
-        self.bonus_round = False          # the bonus snail eyeball (ROM 0x3E6D):
-                                          # 0xC016 == 0x86, so the 0x2ECB init
-                                          # takes the 0x2ED8 branch (phase 0x10)
-                                          # and the bite calls l3955h (0x2EB8);
-                                          # 0xC047/0xC048 are never incremented.
+        self.eyeball_phase = 0            # ROM +0x16 (phase/bite phase)
+        self._eb_f1 = 0                   # ROM +0x01 (bit0 = "initialised")
+        self._eb_f2 = 0                   # ROM +0x02 (bit2 = script pending)
+        self._eb_vx = 0                   # ROM +0x12/13 (signed 8.8)
+        self._eb_vy = 0                   # ROM +0x14/15 (signed 8.8)
+        self._eb_xf = 0                   # ROM +0x08 (X fraction)
+        self._eb_yf = 0                   # ROM +0x0A (Y fraction)
+        self._eb_target = 0               # ROM +0x19 (bar edge + 8)
+        self._eb_bite_timer = 0           # ROM +0x1D (0x0A reload)
+        self._eb_anim_frame = 0           # ROM +0x04
+        self._eb_anim_timer = 0           # ROM +0x05
+        self._eb_anim_reload = 0          # ROM +0x06
+        self._eb_anim_frames = 0          # ROM +0x03
+        self._eb_C028 = 0                 # per-frame vx register (sub_053dh)
+        self._eb_C02A = 0                 # per-frame vy register (sub_049dh)
+        self._eb_C027 = 0                 # per-frame VDP reg5 + flags (sub_0471h)
+        self._eb_pat = C.EYEBALL_PATTERNS[0]  # current sprite pattern byte
         self.has_block = False           # the 3x3 block is BG, not this sprite
         # ENEMYPHYS: shrink physics state lives in the shared Enemy fields
         # (_shrink_vx / _shrink_vy_acc / _shrink_on_ground; ROM +0x12/0x13 vx,
         # +0x14/0x15 vy, +0x17 flags)
+
+    # ------------------------------------------------------- ROM 0x2D64/0x2D90
+    @staticmethod
+    def _eb_axis_vel(dx, dy):
+        """Phase = major/2, dominant axis +-0x200, minor axis
+        (minor<<8)//(major>>1) via the 17-step restoring division sub_03EEh.
+
+        ``dx``/``dy`` are the raw byte differences from the target (0x80 - SAT
+        for the spawn, +0x19 - X / 0xB0 - Y for the 0x17 init); they are
+        interpreted as SIGNED bytes exactly like the ROM's `neg`/`bit 7`.
+        Returns (phase, vx, vy) as signed 8.8 ints."""
+        sdx = dx if dx < 0x80 else dx - 0x100
+        sdy = dy if dy < 0x80 else dy - 0x100
+        adx, ady = abs(sdx), abs(sdy)
+        if ady >= adx:                       # ROM 0x2D60 `cp e` / jp nc 0x2D90
+            ph = ady >> 1
+            vy = 0x0200 if sdy >= 0 else -0x0200
+            vx = ((adx << 8) // ph) if ph else 0
+            if sdx < 0:
+                vx = -vx
+        else:                                # ROM 0x2D64
+            ph = adx >> 1
+            vx = 0x0200 if sdx >= 0 else -0x0200
+            vy = ((ady << 8) // ph) if ph else 0
+            if sdy < 0:
+                vy = -vy
+        return ph, vx, vy
+
+    @property
+    def eb_s18_init(self):
+        """ROM +0x01 bit0: the first type-0x18 frame is the 0x2ECB init.
+
+        Kept as a settable property so the lifecycle tests can drive the
+        init frame directly (they set it True and call update once)."""
+        return not (self._eb_f1 & 0x01)
+
+    @eb_s18_init.setter
+    def eb_s18_init(self, value):
+        if value:
+            self._eb_f1 &= ~0x01
+        else:
+            self._eb_f1 |= 0x01
 
     # -------------------------------------------------------------- lifecycle
     def on_shot(self, shot_dir=None):
@@ -264,6 +331,9 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
         self._shrink_on_ground = False
+        # ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H
+        # that sub_066B/sub_06FD add to its SAT Y.
+        self.body_h = C.SHRUNK_BODY_D
 
     def update(self, level):
         if not self.active:
@@ -305,166 +375,275 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
                 return
             self.shrink_timer = C.SHRINK_LIFE_PHASE_FRAMES   # 0xF0
 
+    # ------------------------------------------------- eyeball state chain
     def _update_eyeball(self):
-        # ROM fly-away chain: 0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18 -> despawn.
-        # Measured frame-exact in shoot3 (k10 f2159-2262 = 104 f, k9
-        # f2165-2261, k4 f2186-2304, k8 f2389-2541):
-        #
-        #   0x10  phase f  (object +0x16 set at spawn = max(|dx|,|dy|)/2 where
-        #                   dx,dy = 0x80 - screen pos; 46 k10, 39 k9, 61 k4,
-        #                   50 k8) velocity vx/vy also per-spawn: 2 px/f on
-        #                   the dominant axis, proportional on the other
-        #                   (k10 vx=0x0200 vy=0x0148: X+2, Y +1/+1/+2)
-        #   0x16   1 f  no movement (transition frame)
-        #   0x1B   1 f  one step with the 0x10 velocity
-        #   0x17  24 f  vx=0x00D3 vy=0x0200  X mostly +1, Y+2 (steeper)
-        #   0x18  up to 30 f  reaches Y=176 (TIME bar), then BITES the bar
-        #                every 10 frames and despawns (ROM 0x2EBB)
-        #
-        # The ROM moves each axis by the integer part of an 8.8 accumulator
-        # (velocity in the object record, +0x12/0x13 vx, +0x14/0x15 vy).  The
-        # engine reproduces the trajectory with the same 8.8 accumulation: the
-        # fractional part carries, which yields the measured +1/+1/+2 Y cadence
-        # in 0x10 and the +1/+0 X cadence in 0x17 without hard-coding a zig-zag.
+        """One frame of the ROM eyeball chain: the type handler + sub_0471h.
+
+        Exact port of ROM 0x2CF2 (0x10) / 0x2DC1 (0x16) / 0x2EFA (0x1B) /
+        0x2E30 (0x17) / 0x2E82 (0x18) plus the shared movement body
+        sub_0471h -> sub_049dh (Y) + sub_053dh (X) and the shared TIME-bar
+        routine 0x149B.  Every field of the object record is mirrored here so
+        the per-frame trajectory, the sprite pose and the bar cadence are the
+        ROM's, not a re-derived approximation.
+
+        Frame shape (validated frame-exact against the four native shoot3
+        episodes k10 f2158-2262, k9 f2164-2261, k4 f2185-2304, k8 f2388-2541;
+        see tools/test_eyeball_lifecycle.py):
+
+          0x10  phase decremented FIRST; the phase==0 frame promotes to 0x16
+                and does NOT move, so it contributes exactly `phase` frames
+                but only `phase-1` steps.
+          0x16  one frame that DOES move (with the 0x10 velocity) while it
+                decelerates toward the live bar edge / bar Y, then promotes
+                to 0x1B (0x1C when vx < 0).
+          0x1B  one moving frame; promotes to 0x17 when the two axis
+                quotients agree, otherwise nudges the slower axis by 0x20.
+          0x17  1 init frame (reuses the 0x2D64/0x2D90 derivation against
+                +0x19 / 0xB0, no movement) + `phase` frames, the last of
+                which promotes to 0x18 without moving.  Its per-frame vy
+                register carries the ROM's 0x2E4E quirk (see _eb_h17).
+          0x18  1 init frame (snap X to *(0xC044)+8, Y to 0xB0, no movement)
+                + bite frames: +0x1D counts 0x0A down, each expiry decrements
+                the bite phase and (unless it hit 0 -> despawn 0x2EBB) reloads
+                and calls 0x149B, moving X by the one-shot C028 = 0xFF00.
+        """
         self.eyeball_frames += 1
         self.eyeball_frame_in_state += 1
+        self._eb_C028 = self._eb_C02A = self._eb_C027 = 0
         st = self.eyeball_state
+        if st == self.EB_S10:
+            self._eb_h10()
+        elif st == self.EB_S16:
+            self._eb_h16()
+        elif st == self.EB_S1B:
+            self._eb_h1b()
+        elif st == self.EB_S17:
+            self._eb_h17()
+        elif st == self.EB_S18:
+            self._eb_h18()
+        self._eb_move_and_anim()
 
-        if st == self.EB_S16:
-            # transition frame: no movement, promote to 0x1B on the next frame
-            if self.eyeball_frame_in_state >= C.EYEBALL_S16_FRAMES:
-                self.eyeball_state = self.EB_S1B
-                self.eyeball_frame_in_state = 0
+    # ------------------------------------------------------------ sub_0471h
+    def _eb_move_and_anim(self):
+        """ROM sub_0471h: per-frame integrate + sub_057fh sprite script/anim."""
+        if self.state == Enemy.COLLECTED:
             return
+        if not (self._eb_f2 & 0x04):
+            # C027 is the handler's VDP-reg5 byte; bits 6/4 select the move.
+            # All five eyeball handlers write 0x50, so both axes always move.
+            if not (self._eb_C027 & 0x40) or (self._eb_C027 & 0x10):
+                self._eb_integrate_y()
+                self._eb_integrate_x()
+        if self._eb_f2 & 0x04:
+            self._eb_script_load()
+            self._eb_write_pattern()         # sub_057fh `jp l05ebh`
+        elif self._eb_f2 & 0x03:
+            if self._eb_anim_tick():         # ROM sub_061C + anim routine 0
+                self._eb_write_pattern()
+        self._eb_C028 = self._eb_C02A = self._eb_C027 = 0
 
-        if st == self.EB_S1B:
-            # one movement step with the 0x10 velocity, then promote to 0x17
-            self._eb_step(self._eb_vx, self._eb_vy)
-            if self.eyeball_frame_in_state >= C.EYEBALL_S1B_FRAMES:
-                self.eyeball_state = self.EB_S17
-                self.eyeball_frame_in_state = 0
+    def _eb_integrate_y(self):
+        """ROM sub_049dh: 16-bit 8.8 Y accumulation + the 0xE0/0x20 row bias."""
+        hl = (((self.wy & 0xFF) << 8) | self._eb_yf) + (self._eb_C02A & 0xFFFF)
+        hl &= 0xFFFF
+        self._eb_yf = hl & 0xFF
+        a = (hl >> 8) & 0xFF
+        if a >= 0xE0:                        # ROM 0x04AB-0x04B7
+            if self._eb_C02A & 0x8000:       # vy negative -> row-0x20 space
+                a = (a + 0xE0) & 0xFF
+            else:
+                a = (a + 0x20) & 0xFF
+        self.wy = a
+
+    def _eb_integrate_x(self):
+        """ROM sub_053dh: 16-bit 8.8 X accumulation (C027 bit7 off = no
+        off-screen despawn probe; every eyeball handler writes 0x50)."""
+        hl = (((self.wx & 0xFF) << 8) | self._eb_xf) + (self._eb_C028 & 0xFFFF)
+        hl &= 0xFFFF
+        self._eb_xf = hl & 0xFF
+        self.wx = (hl >> 8) & 0xFF
+
+    def _eb_script_load(self):
+        """ROM sub_057fh l0597h: read the 3-byte script at ROM 0x2DBC."""
+        self._eb_f2 &= ~0x04
+        self._eb_anim_frames = C.EYEBALL_SCRIPT[2]
+        self._eb_anim_frame = 0
+        self._eb_f1 |= 0x01
+
+    def _eb_anim_tick(self):
+        """ROM sub_061C + anim routine 0 (0x05D6): +0x05 counts down; on 0 it
+        reloads from +0x06 and advances +0x04 modulo +0x03."""
+        self._eb_anim_timer = (self._eb_anim_timer - 1) & 0xFF
+        if self._eb_anim_timer != 0:
+            return False
+        self._eb_anim_timer = self._eb_anim_reload
+        self._eb_anim_frame = (self._eb_anim_frame + 1) % self._eb_anim_frames
+        return True
+
+    def _eb_write_pattern(self):
+        """ROM 0x05EB: pattern = ROM[+0x0C/+0x0D + offset].  The eyeball's
+        script pointer advanced to 0x2DBF, so the frames are 0x0C / 0x0D."""
+        self._eb_pat = C.EYEBALL_PATTERNS[self._eb_anim_frame]
+
+    # ------------------------------------------------------------- handlers
+    def _eb_h10(self):
+        """ROM 0x2CF2 (type 0x10): fly away from the screen centre."""
+        self._eb_C027 = 0x50
+        if not (self._eb_f1 & 0x01):
+            self._eb_enter_s10()             # ROM 0x2D20 (first frame)
             return
-
-        if st == self.EB_S17:
-            # ROM 0x2E30: the phase counts down and the object moves while
-            # phase>0; on the frame the phase hits 0 the type flips to 0x18
-            # with NO movement (measured f2230->f2231: X,Y unchanged).
-            if self.eyeball_frame_in_state >= C.EYEBALL_S17_FRAMES:
-                self.eyeball_state = self.EB_S18
-                self.eyeball_frame_in_state = 0
-                self._eb_vx_acc = 0
-                self._eb_vy_acc = 0
-                self.eb_s18_init = True      # first 0x18 frame = init only
-                return
-            self._eb_step(C.EYEBALL_S17_VX, C.EYEBALL_S17_VY)
-            return
-
-        if st == self.EB_S18:
-            if self.eb_s18_init:
-                # ROM 0x2ECB (first type-0x18 frame, `bit 0,(ix+1); jp z`):
-                # snap onto the bar sprite - Y = 0xB0 (176) and
-                # X = *(0xC044) + 8 (`ld hl,(0c044h); ld a,(hl); add a,008h;
-                # ld (ix+009h),a`), where 0xC044 points at the X byte of the
-                # CURRENTLY VISIBLE rightmost bar cell (0x145F leaves it on the
-                # last cell, 0x149B decrements it and steps it back one cell
-                # when the cell is eaten).  So the target is the LIVE right
-                # edge - TIMER_X + bar_px - sampled on THIS frame, not the
-                # fly-away arrival X and not a spawn-time/full-bar value.
-                # Measured: k10 f2231/2232 X 148 = 140+8; k4 f2274 X 144 =
-                # 136+8 (it moves 1 px BACK from the f2273 arrival 145); k8
-                # f2511 X 140 = 132+8 (back from 141).  No countdown on this
-                # frame.
-                self.eb_s18_init = False
-                self.wy = C.EYEBALL_BAR_Y
-                edge = self.manager.bar_end_x() if self.manager else None
-                if edge is not None:
-                    self.wx = edge % C.MAP_W_PX     # screen X, not world X
-                self._init_eyeball_bite()
-                return
-            # ROM 0x2E82: +0x1D counts down from 0x0A; when it hits 0 the
-            # handler decrements the bite phase +0x16 and, if that is still
-            # non-zero, reloads +0x1D = 0x0A, sets the one-shot velocity
-            # C028 = 0xFF00 (X -= 1) and calls 0x149B - the SHARED TIME-bar
-            # routine - which drops the visible bar by one pixel.  The bite
-            # moves the edge left by exactly 1, so the -1 px drift keeps the
-            # eyeball ON the moving edge (measured k4 X 144->143->142 with the
-            # bar 136->135->134 at f2284/f2294; k8 X 140->139->138 with the bar
-            # 132->131->130 at f2521/f2531).  When +0x16 reaches 0 the eyeball
-            # despawns (0x2EBB: C047--, C041++).  Y stays clamped at 176.
-            # Measured: two live eyeballs drop the bar 140->136 over
-            # f2242-2253 while the normal drain (1 px / 128 f) contributes
-            # nothing in that window.
-            self._eb_descend(C.EYEBALL_S18_VY, C.EYEBALL_BAR_Y)
-            self.eb_bite_timer -= 1
-            if self.eb_bite_timer <= 0:
-                self.eb_bite_phase -= 1
-                if self.eb_bite_phase <= 0:
-                    self.manager.despawn_eyeball(self)       # ROM 0x2EBB
-                    return
-                self.eb_bite_timer = C.EYEBALL_S18_BITE_FRAMES   # 0x0A
-                self.wx = (self.wx - 1) % C.MAP_W_PX   # measured X drift
-                self.manager.bite_timer()              # ROM 0x149B
-            return
-
-        # st == EB_S10: initial fly-away, duration = the spawn phase
-        self._eb_step(self._eb_vx, self._eb_vy)
-        if self.eyeball_frame_in_state >= self.eyeball_phase:
+        self.eyeball_phase = (self.eyeball_phase - 1) & 0xFF
+        if self.eyeball_phase == 0:          # ROM 0x2D01 -> 0x2D17
             self.eyeball_state = self.EB_S16
-            self.eyeball_frame_in_state = 0
+            self._eb_f1 = 0
+            return
+        self._eb_C028 = self._eb_vx           # ROM 0x2D04-0x2D13
+        self._eb_C02A = self._eb_vy
+
+    def _eb_enter_s10(self):
+        """ROM 0x2D20: re-anchor to the object's SAT bytes and derive the
+        fly-away phase/velocity from the screen position vs (0x80, 0x80)."""
+        self._eb_f2 = 0x05                   # ROM 0x2D39 (+0x02 = 5)
+        self._eb_anim_timer = C.EYEBALL_ANIM_RELOAD      # +0x05 = 5
+        self._eb_anim_reload = C.EYEBALL_ANIM_RELOAD     # +0x06 = 5
+        self._eb_anim_frames = C.EYEBALL_SCRIPT[2]
+        self._eb_anim_frame = 0
+        sx = self.wx & 0xFF
+        sy = self.wy & 0xFF
+        ph, vx, vy = self._eb_axis_vel((0x80 - sx) & 0xFF,
+                                       (0x80 - sy) & 0xFF)
+        self.eyeball_phase = ph & 0xFF
+        self._eb_vx = vx & 0xFFFF
+        self._eb_vy = vy & 0xFFFF
+
+    def _eb_h16(self):
+        """ROM 0x2DC1 (type 0x16): track the live bar edge, decelerate the
+        velocity toward it, promote to 0x1B/0x1C when both axes agree."""
+        self._eb_C027 = 0x50
+        self._eb_C02A = self._eb_vy           # ROM 0x2DC6-0x2DCC
+        self._eb_C028 = self._eb_vx           # ROM 0x2DD0-0x2DD6
+        target = self.manager.bar_end_x() if self.manager else 0
+        target &= 0xFF                        # ROM 0x2DD9-0x2DE0 (+0x19)
+        self._eb_target = target
+        a = ((target - (self.wx & 0xFF)) & 0xFF) ^ ((self._eb_vx >> 8) & 0xFF)
+        c = 0
+        if a & 0x80:                          # ROM 0x2DEC-0x2DFD
+            de = 0x0020 if (self._eb_vx & 0x8000) else 0xFFE0
+            self._eb_vx = (self._eb_vx + de) & 0xFFFF
+            c = 1
+        a = ((0xB0 - (self.wy & 0xFF)) & 0xFF) ^ ((self._eb_vy >> 8) & 0xFF)
+        if not (a & 0x80):                    # ROM 0x2E06 -> 0x2E1B
+            if (self._eb_vy >> 8) == 0:       # ROM 0x2E1D -> 0x2E10
+                self._eb_vy = (self._eb_vy + 0x0020) & 0xFFFF
+                return
+            if c:                             # ROM 0x2E23 `ret nz`
+                return
+            self.eyeball_state = self.EB_S1B   # ROM 0x2E24
+            if not (self._eb_vx & 0x8000):    # ROM 0x2E28 `bit 7,h`
+                return
+            self.eyeball_state = self.EB_S1C   # ROM 0x2E2B
+            return
+        de = 0x0020 if (self._eb_vy & 0x8000) else 0xFFE0
+        self._eb_vy = (self._eb_vy + de) & 0xFFFF
+
+    def _eb_h1b(self):
+        """ROM 0x2EFA (type 0x1B): divide each velocity by the remaining
+        distance; promote to 0x17 when the high bytes agree, else decelerate
+        the slower axis by 0x20."""
+        self._eb_C027 = 0x50
+        e = (self._eb_target - (self.wx & 0xFF)) & 0xFF
+        # sub_03EEh is a 16-bit/8-bit restoring division; divisor 0 -> 0.
+        q1 = ((self._eb_vx & 0xFFFF) // e) & 0xFFFF if e else 0
+        d = (q1 >> 8) & 0xFF
+        e = (0xB0 - (self.wy & 0xFF)) & 0xFF
+        q2 = ((self._eb_vy & 0xFFFF) // e) & 0xFFFF if e else 0
+        self._eb_C028 = self._eb_vx
+        self._eb_C02A = self._eb_vy
+        a = (q2 >> 8) & 0xFF
+        if a == d:                            # ROM 0x2F28 -> 0x2F50
+            self.eyeball_state = self.EB_S17
+            self._eb_f1 = 0
+            return
+        if a > d:                             # ROM 0x2F2B `jp nc, 0x2F3F`
+            self._eb_vx = (self._eb_vx + 0x0020) & 0xFFFF
+            return
+        self._eb_vy = (self._eb_vy + 0x0020) & 0xFFFF
+
+    def _eb_h17(self):
+        """ROM 0x2E30 (type 0x17): steep descent toward the bar."""
+        self._eb_C027 = 0x50
+        if not (self._eb_f1 & 0x01):
+            # ROM 0x2E5E: reuse the 0x2D64/0x2D90 derivation with the target
+            # +0x19 (bar edge + 8) and the bar row 0xB0.  No movement here.
+            self._eb_f1 |= 0x01
+            ph, vx, vy = self._eb_axis_vel(
+                (self._eb_target - (self.wx & 0xFF)) & 0xFF,
+                (0xB0 - (self.wy & 0xFF)) & 0xFF)
+            self.eyeball_phase = ph & 0xFF
+            self._eb_vx = vx & 0xFFFF
+            self._eb_vy = vy & 0xFFFF
+            return
+        self.eyeball_phase = (self.eyeball_phase - 1) & 0xFF
+        if self.eyeball_phase == 0:           # ROM 0x2E3F -> 0x2E55
+            self.eyeball_state = self.EB_S18
+            self._eb_f1 = 0
+            return
+        self._eb_C028 = self._eb_vx           # ROM 0x2E42-0x2E48
+        # ROM 0x2E4E `ld l,(ix+0x14)` loads +0x14 into BOTH halves of HL, so
+        # the per-frame vy register is (vy_high << 8) | vy_high - with
+        # vy = 0x0200 that is 0x0202, i.e. 2.0078 px/f, not 2.0.  Measured
+        # k10 f2209 Y 131.93 = 129.91 + 0x0202 (a plain 0x0200 gives 131.91).
+        hi = (self._eb_vy >> 8) & 0xFF
+        self._eb_C02A = (hi << 8) | hi
 
     def _init_eyeball_bite(self):
-        """ROM 0x2ECB (type 0x18 init): phase +0x16 = (min(C048,8)+1)/2+1,
-        +0x1D = 0x0A.  With 3 live eyeballs (C048=3) the phase is 3 -> two
-        bites then a despawn on the third tick (measured k10 f2242/2252/2262).
+        """ROM 0x2ECB (type 0x18 init): +0x16 = (min(C048,8)+1)/2+1, or the
+        fixed 0x10 on the bonus branch (0x2ED8, game state 0xC016 == 0x86);
+        +0x1D = 0x0A.  Measured shoot3 k10 (C048=3): phase 3 -> two bites then
+        a despawn on the third tick (f2242/2252/2262)."""
+        mgr = self.manager
+        if mgr is not None and getattr(mgr, 'bonus_round', False):
+            phase = 0x10                         # ROM 0x2ED8/0x2EDF
+        else:
+            total = mgr.eyeballs_total if mgr is not None else 0
+            phase = ((min(total, 8) + 1) >> 1) + 1
+        self.eyeball_phase = phase & 0xFF
+        self._eb_bite_timer = C.EYEBALL_S18_BITE_FRAMES      # 0x0A
 
-        In the BONUS round (0xC016 == 0x86) the same init takes the 0x2ED8
-        branch and sets a FIXED phase of 0x10 (16) - C048 is never incremented
-        there, so the formula would give 1.  Measured /tmp/br11: the snail
-        eyeball's 0x18 init (f1036) has phase 0x10, bites every 10 frames and
-        despawns on the 16th tick (f1196)."""
-        if self.bonus_round:
-            self.eb_bite_phase = C.EYEBALL_BONUS_S18_PHASE   # 0x10
-            self.eb_bite_timer = C.EYEBALL_S18_BITE_FRAMES    # 0x0A
+    def _eb_h18(self):
+        """ROM 0x2E82 (type 0x18): sit on the TIME bar and bite it."""
+        self._eb_C027 = 0x50
+        if not (self._eb_f1 & 0x01):
+            # ROM 0x2ECB: X = *(0xC044)+8 (the LIVE right edge), Y = 0xB0,
+            # phase = (min(C048,8)+1)/2+1, +0x1D = 0x0A.  No movement.
+            self.wx = (self.manager.bar_end_x() if self.manager else 0) & 0xFF
+            self.wy = C.EYEBALL_BAR_Y
+            self._init_eyeball_bite()
+            self._eb_f1 |= 0x01
             return
-        total = self.manager.eyeballs_total if self.manager else 0
-        phase = (min(total, 8) + 1) // 2 + 1
-        self.eb_bite_phase = phase
-        self.eb_bite_timer = C.EYEBALL_S18_BITE_FRAMES      # 0x0A
-
-    def _eb_descend(self, vy_8_8, clamp_y):
-        """Descend toward the TIME bar (ROM type-0x18 handler 0x2E82).  Only
-        the Y axis moves; X is pinned to the bar and drifts per bite."""
-        self._eb_vy_acc = (self._eb_vy_acc + vy_8_8) & 0xFFFF
-        dy = self._eb_vy_acc >> 8
-        self._eb_vy_acc &= 0xFF
-        ny = self.wy + dy
-        if ny >= clamp_y:
-            ny = clamp_y
-        self.wy = ny % SAT_WRAP
-
-    def _eb_step(self, vx_8_8, vy_8_8, clamp_y=None):
-        """Advance the eyeball by one frame of 8.8 velocity.
-
-        The ROM adds the velocity to the object's position accumulator each
-        frame and moves by the integer (high byte) part; the low byte carries.
-        This reproduces the measured X/Y cadence (e.g. vy=0x0148 -> +1,+1,+2).
-        ``clamp_y`` pins the descent at the TIME bar (state 0x18).
-
-        Both axes are SAT bytes, so both wrap at 256 (SAT_WRAP), not at the
-        224-row name-table height: a negative 8.8 velocity carries as a byte
-        (vy = 0xFE00 gives dy = 0xFE, i.e. -2 through the wrap) and k8's
-        screen Y runs 229 -> 195 -> 193 ... inside one 256-byte field."""
-        self._eb_vx_acc = (self._eb_vx_acc + vx_8_8) & 0xFFFF
-        self._eb_vy_acc = (self._eb_vy_acc + vy_8_8) & 0xFFFF
-        dx = self._eb_vx_acc >> 8
-        dy = self._eb_vy_acc >> 8
-        self._eb_vx_acc &= 0xFF
-        self._eb_vy_acc &= 0xFF
-        self.wx = (self.wx + dx) % C.MAP_W_PX
-        ny = self.wy + dy
-        if clamp_y is not None and ny >= clamp_y:
-            ny = clamp_y
-        self.wy = ny % SAT_WRAP
+        self._eb_bite_timer = (self._eb_bite_timer - 1) & 0xFF
+        if self._eb_bite_timer != 0:          # ROM 0x2E91 `ret nz`
+            return
+        self.eyeball_phase = (self.eyeball_phase - 1) & 0xFF
+        if self.eyeball_phase == 0:
+            # ROM 0x2EBB -> 0x050F: C047--, C041++, type 0, +0xB = 0xE0 and
+            # both sub-pixel fractions cleared (measured k10 f2262: X 146
+            # unchanged, Y 224, +8/+0xA = 0).
+            if self.manager is not None:
+                self.manager.despawn_eyeball(self)
+            self.wy = 0xE0
+            self._eb_xf = self._eb_yf = 0
+            return
+        self._eb_bite_timer = C.EYEBALL_S18_BITE_FRAMES          # 0x0A
+        # ROM 0x2EA3-0x2EA8: refuse the bite when the bar pointer is at the
+        # last biteable cell.  (0xC016 == 0x86 is the bonus-round branch,
+        # 0x2EB2 -> 0x3955, owned by the bonus-round work.)
+        if self.manager is not None and \
+                self.manager.bar_ptr_low() == C.EYEBALL_BAR_PTR_MIN:
+            return
+        self._eb_C028 = 0xFF00                # ROM 0x2EA9-0x2EAC (X -= 1)
+        if self.manager is not None:
+            self.manager.bite_timer()         # ROM 0x2EAF -> 0x149B
 
     # --------------------------------------------------------------- queries
     def can_collect(self):
@@ -492,10 +671,12 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
         C022 back).  So during the EYEBALL state wx/wy already ARE the screen
         bytes - subtracting cam/vscroll here would double-convert.
 
-        The % 224 on Y is not a conversion: it is sub_049dh's +0x20 bias for
-        rows 192..223 (a stored row >= 224 is drawn at row-0x20)."""
+        The Y byte is returned raw (mod 256, not mod 224): ROM sub_049dh keeps
+        the object row in a 256-byte field with its own 0xE0/0x20 bias, so a
+        spawn with SAT Y >= 0xE0 (measured k8: 229) is stored and drawn as
+        that raw byte and only lands on a real row on the first move."""
         if self.state == self.EYEBALL:
-            return (int(self.wx) % C.MAP_W_PX, int(self.wy) % C.VSCROLL_WRAP)
+            return (int(self.wx) % SAT_WRAP, int(self.wy) % SAT_WRAP)
         return super().screen_pos(cam, vscroll)
 
     # ------------------------------------------------------------------ draw
@@ -503,13 +684,13 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
         if self.state == Enemy.COLLECTED:
             return
         if self.state == self.EYEBALL:
-            # eyeball bug: 8x8 sprite pattern 0x0C (circular eyeball with
-            # pupil, verified against SAT slot 51 at shoot3 f2159).
-            # The old code drew BG tile 0x6D which rendered as a red square.
-            # This is a DIFFERENT sprite from the mini - keep it separate.
+            # eyeball bug: 8x8 sprite, 2-frame ROM animation (the pattern
+            # table at ROM 0x2DBF holds the bytes 0x0C / 0x0D, advanced every
+            # 5 frames by sub_061C).  Measured shoot3 slot 51: f2159 0x0C,
+            # f2164 0x0D, f2169 0x0C, ...  The old code drew a fixed 0x0C.
+            # (The old-old code drew BG tile 0x6D, a red square.)
             x, y = self.screen_pos(cam, vscroll)
-            surf.blit(atlas.sprite_pattern(C.EYEBALL_SPRITE_PATTERN,
-                                          spr_pal), (x, y + 1))
+            surf.blit(atlas.sprite_pattern(self._eb_pat, spr_pal), (x, y + 1))
             return
         # EMERGING (state 0x11) and SHRUNK (state 0x0F) are the ROM's shared
         # descriptor 0x2016 mini - pose = species-1, one 8x8 tile at the
@@ -553,6 +734,10 @@ class DiceManager:
         # ---- eyeball counters (ROM 0xC047 live / 0xC048 total)
         self.eyeballs_alive = 0
         self.eyeballs_total = 0
+        # ROM 0xC016 == 0x86 is the bonus round; the type-0x18 init (0x2ECB)
+        # takes its 0x2ED8 branch there (fixed bite phase 0x10 instead of
+        # (min(C048,8)+1)/2+1).  Normal play leaves this False.
+        self.bonus_round = False
         # ---- TIME-bar bite integration (ROM 0x149B, called from 0x2E82)
         self.hud = None                # set by PlayScene; None = no bar to bite
         self.timer_bites = 0
@@ -723,6 +908,16 @@ class DiceManager:
                 'free-slot scan overflow: %d live dice monsters fill all %d ' \
                 'dice slots (records 4-11, 0xC2C0-0xC40F)' % (
                     live, C.DIE_MONSTER_SLOTS)
+            # ROM 0x077D-0x0783: the direction toggle 0xC043 increments
+            # ONCE per tick, before the DJNZ batch loop, and `and 1` becomes
+            # the DIR bit every copy of the batch stores into +0x17
+            # (sub_079CH 0x079F `ld (iy+017h),h`).  The whole group therefore
+            # faces the same way during the 16-frame emerge and beyond -- a
+            # per-copy alternating variant would split the group in the
+            # horizontal drift (native round-2/round-11: all four copies
+            # carry +0x17 = 0x21 at spawn).
+            variant = self.spawns
+            self.spawns += 1
             for i in range(batch):
                 # Per-copy ordinal: the Z80 B loop counter runs from the
                 # batch size down to 1, so the first-spawned copy gets
@@ -731,13 +926,12 @@ class DiceManager:
                 # (native round-2/round-11 object dumps).
                 ordinal = batch - i
                 copy_timer_b = (batch - ordinal) * 4 + 1
-                m = DiceMonster(die, self, variant=self.spawns,
+                m = DiceMonster(die, self, variant=variant,
                                 spawn_batch=ordinal,
                                 timer_b=copy_timer_b)
                 self.enemies.enemies.append(m)
                 die.pips -= 1              # ROM sub_079CH: dec (ix+0)/copy
                 self.budget -= 1           # ROM 0x0792: dec (hl)/copy
-                self.spawns += 1
                 ev.append((self.frame,
                            'hatch die=%d species=%d at (%d,%d) ordinal=%d '
                            'timer_b=%d'
@@ -779,13 +973,6 @@ class DiceManager:
         on this path; the die's collected count still increments (0x1EE0) so
         the round can clear without collecting everything.
 
-        ``bonus=True`` arms the BONUS-ROUND snail eyeball (ROM 0x3E6D -> 0x3EFF
-        -> 0x3F5F -> 0x2D20).  The bonus spawns the SAME shared type-0x10
-        object and the SAME 0x2D20 anchor; only the normal-play-only bookkeeping
-        is skipped here - 0x1EC4's 0xC047/0xC048 increments and the die's
-        collected/done bookkeeping (measured /tmp/br11: C047 stays 00 through
-        the whole fly-away and wraps to 0xFF at the 0x2EBB despawn).
-
         ROM 0x2D20 (the type-0x10 first frame) re-anchors the eyeball to the
         sprite-table slot and derives the fly-away velocity and the phase from
         the SCREEN position relative to the screen centre (0x80,0x80):
@@ -805,10 +992,10 @@ class DiceManager:
         monster.eyeball_state = DiceMonster.EB_S10
         monster.eyeball_frames = 0
         monster.eyeball_frame_in_state = 0
-        monster.bonus_round = bool(bonus)
-        if not bonus:
-            self.eyeballs_alive += 1                 # ROM 0xC047
-            self.eyeballs_total += 1                 # ROM 0xC048
+        self.eyeballs_alive += 1                     # ROM 0xC047
+        self.eyeballs_total += 1                     # ROM 0xC048
+        if bonus:                                    # ROM 0xC016 == 0x86
+            self.bonus_round = True
         # ROM 0x2D3D/0x2D42: SAT X = (C022 + objX) & 0xFF, SAT Y = the same
         # byte add on C023.  The engine camera is cam = -C022 (the world blits
         # at -cam), so the object's SCREEN bytes are
@@ -817,48 +1004,46 @@ class DiceManager:
         # to work for a camera at 0 / vscroll 16.
         sx = (int(monster.wx) - int(self.cam)) % SAT_WRAP
         sy = (int(monster.wy) - int(self.vscroll)) % SAT_WRAP
-        dx = 0x80 - sx
-        dy = 0x80 - sy
-        adx, ady = abs(dx), abs(dy)
-        major = max(adx, ady)
-        minor = min(adx, ady)
-        # phase (+0x16) = major/2 (ROM 0x2D64/0x2D90 `srl d` / `srl e`)
-        monster.eyeball_phase = major // 2
-        # the dominant axis gets exactly +-2 px/f (0x0200, sign away from the
-        # screen centre); the minor axis gets sub_03EEh(minor<<8, major/2),
-        # the ROM's 17-step restoring division = (minor<<8) // (major//2).
-        minor_vel = (minor << 8) // (major // 2) if major >= 2 else 0
-        if adx >= ady:
-            monster._eb_vx = C.EYEBALL_S10_VX * (1 if dx >= 0 else -1)
-            monster._eb_vy = minor_vel * (1 if dy >= 0 else -1)
-        else:
-            monster._eb_vy = C.EYEBALL_S10_VX * (1 if dy >= 0 else -1)
-            monster._eb_vx = minor_vel * (1 if dx >= 0 else -1)
+        # ROM 0x2D4E-0x2D5F: signed byte differences from the screen centre.
+        ph, vx, vy = DiceMonster._eb_axis_vel((0x80 - sx) & 0xFF,
+                                              (0x80 - sy) & 0xFF)
+        monster.eyeball_phase = ph & 0xFF
+        monster._eb_vx = vx & 0xFFFF
+        monster._eb_vy = vy & 0xFFFF
         # ROM 0x2D20 only rewrites the integer bytes +9/+0xB - the 8.8
         # sub-pixel fractions at +8/+0xA survive the switch and keep carrying
         # in the fly-away (measured k8: +8 = 0x40 at f2389, and the X step
-        # lands on f2393/f2396, not f2392/f2395).  Carry them over.
-        monster._eb_vx_acc = int(round(
+        # lands on f2393/f2396, not f2392/f2395).  The shrunk monster's wx/wy
+        # are floats in this engine, so their fractional part IS the ROM's
+        # +8/+0xA bytes - carry them verbatim.
+        monster._eb_xf = int(round(
             (monster.wx - int(monster.wx)) * 256)) & 0xFF
-        monster._eb_vy_acc = int(round(
+        monster._eb_yf = int(round(
             (monster.wy - int(monster.wy)) * 256)) & 0xFF
         # ROM 0x2D43/0x2D4B store the SAT bytes back into +9/+0xB: from here on
         # the object position IS the screen position (see screen_pos), so the
         # fly-away runs in screen space and the sprite writer adds cam back.
-        # A SAT Y byte >= 0xE0 carries sub_049dh's +0x20 wrap bias; the object
-        # row it stands for is byte-0x20 (measured k8: SAT Y 229 at f2389 ->
-        # object Y 195 on the first moving frame f2390).
+        # +0xB keeps the RAW SAT Y byte - sub_049dh applies its 0xE0/0x20 row
+        # bias on the first moving frame (measured k8: SAT Y 229 at f2389 ->
+        # 195 on the first moving frame f2390).
         monster.wx = sx
-        monster.wy = sy - SAT_Y_BIAS if sy >= SAT_WRAP - SAT_Y_BIAS else sy
-        if not bonus:
-            # ROM 0x1EE0/0x1EE8: the normal-play eyeball path still marks the
-            # die collected so the round can clear without collecting it.
-            die = monster.die
-            die.collected += 1
-            if die.collected >= die.required:
-                die.done = True
-        self.events.append((self.frame, 'eyeball (bonus=%s) die=%d'
-                            % (bonus, monster.die.index)))
+        monster.wy = sy
+        # reset the rest of the eyeball record the way 0x1EC4/0x2D20 leave it
+        monster._eb_f1 = 0
+        monster._eb_f2 = 0
+        monster._eb_target = 0
+        monster._eb_bite_timer = 0
+        monster._eb_anim_frame = 0
+        monster._eb_anim_timer = 0
+        monster._eb_anim_reload = 0
+        monster._eb_anim_frames = 0
+        monster._eb_C028 = monster._eb_C02A = monster._eb_C027 = 0
+        monster._eb_pat = C.EYEBALL_PATTERNS[0]
+        die = monster.die
+        die.collected += 1
+        if die.collected >= die.required:
+            die.done = True
+        self.events.append((self.frame, 'eyeball die=%d' % die.index))
 
     def bite_timer(self):
         """ROM 0x149B (the shared TIME-bar routine, called from the eyeball's
@@ -885,6 +1070,20 @@ class DiceManager:
         if self.hud is not None:
             return self.hud.bar_right
         return C.TIMER_X + C.TIMER_CELLS * C.TILE
+
+    def bar_ptr_low(self):
+        """Low byte of the ROM TIME-bar pointer 0xC044 (ROM 0x2EA3).
+
+        The bar is built in sub_145fh as 7 (X, pattern) pairs at 0xC680+2k
+        (X = 0x68+8k = 104+8k), so the pointer for the rightmost visible cell
+        is 0xC680 + 2*slot with slot = (bar_px - 1) // 8.  0x149B steps the
+        pointer back 2 when a cell is eaten, so the low byte is
+        0x80 + 2*slot.  The type-0x18 handler (0x2EA3) refuses to bite when
+        that byte is 0x82 (slot 1, the last biteable cell)."""
+        if self.hud is not None:
+            slot = (self.hud.bar_px - 1) // 8
+            return (0x80 + 2 * slot) & 0xFF
+        return 0x8C                            # full bar: 7th cell (slot 6)
 
     def despawn_eyeball(self, monster):
         """Eyeball despawn (ROM 0x2EBB): C047--, and the scheduler budget

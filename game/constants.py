@@ -163,8 +163,10 @@ DIE_MONSTER_SLOTS = 8                    # ROM object records 4-11: the
 # 0x2016 gives every species its own 8x8 tile (SHRINK_PATTERNS, pose =
 # species-1).  The old DIE_BLOB_PATTERN = 20 (= 0x14) constant was species 5's
 # tile applied to all seven species and is gone.
-EYEBALL_SPRITE_PATTERN = 0x0C             # 8x8 eyeball bug sprite (SAT pattern,
-                                           # measured shoot3 f2159 slot 51).
+EYEBALL_SPRITE_PATTERN = 0x0C             # 8x8 eyeball bug sprite, FIRST of the
+                                           # two ROM animation frames (EYEBALL_
+                                           # PATTERNS; measured shoot3 f2159
+                                           # slot 51, f2164 = 0x0D).
                                            # The ROM object record stores VRAM
                                            # address 0x2DBF at +0x0C/0x0D; the
                                            # SAT builder resolves it to pattern 0x0C
@@ -186,47 +188,83 @@ SHRUNK_SPEED_8_8 = 0x200                 # ROM 0x1D69 velocity +-0x200 = +-2 px/
 
 # ------------------------------------------------- eyeball fly-away state chain
 # ROM handlers: type 0x10 -> 0x2CF2, 0x16 -> 0x2DC1, 0x1B -> 0x2EFA,
-# 0x17 -> 0x2E30, 0x18 -> 0x2E82, despawn -> 0x2EBB.  Measured frame-exact in
-# shoot3 k10 f2159-2262:
-#   type 0x10  46 f  vx=0x0200 vy=0x0148  X+2, Y pattern +1/+1/+2 (zig-zag down)
-#   type 0x16   1 f  no movement (transition frame)
-#   type 0x1B   1 f  dx=+2 dy=+1 (transition with movement)
-#   type 0x17  24 f  vx=0x00D3 vy=0x0200  X+1 mostly, Y+2 (steeper descent)
-#   type 0x18  up to 30 f  vx=0x00D3 vy=0x0200  reaches Y=176 (TIME bar),
-#           then BITES the bar: 0x2E82 calls the shared bar routine 0x149B
-#           every 10 frames (its +0x1D reload 0x0A), phase +0x16 starts at
-#           (min(C048,8)+1)/2+1 = 3 for 3 live eyeballs, decrements per bite,
-#           despawns at 0.  Measured: 2 eyeballs -> bar X 140->136 over
-#           f2242-2253 (4 px in 12 f) vs the normal 1 px / 128 f drain.
-# Total 104 frames (f2159 -> f2262).  The phase counter at object +0x16
-# counts down within each state; the state byte at +0x00 drives the chain.
+# 0x17 -> 0x2E30, 0x18 -> 0x2E82, despawn -> 0x2EBB, plus the shared body
+# sub_0471h -> sub_049dh (Y) + sub_053dh (X) and the shared TIME-bar routine
+# 0x149B.  Every rule below is the ROM's, re-verified frame-exact against the
+# five native episodes (shoot3 k10/k9/k4/k8 and the bonus /tmp/br11 snail) -
+# see tools/test_eyeball_animation.py and evidence/eyeball_animation_trace.json.
+#
+#   type 0x10  phase (+0x16) frames.  The phase is decremented FIRST and the
+#               frame on which it reaches 0 promotes to 0x16 WITHOUT moving,
+#               so the state contributes `phase` frames but only `phase-1`
+#               steps.  The first frame is the 0x2D20 init: it re-anchors the
+#               object to its SAT bytes and derives the velocity from the
+#               screen position vs the screen centre (0x80, 0x80):
+#               phase = max(|dx|,|dy|)/2, the dominant axis gets +-0x0200 and
+#               the minor axis (minor<<8)//(major/2) (the ROM's 17-step
+#               restoring division sub_03EEh).
+#   type 0x16  1+ frames that DO move (with the 0x10 velocity) while the
+#               handler samples the LIVE bar edge into +0x19 and decelerates
+#               vx/vy toward it by 0x20 per frame; it promotes to 0x1B (0x1C
+#               when vx < 0).
+#   type 0x1B  1+ moving frames; promotes to 0x17 when the two axis quotients
+#               (velocity / distance to the target) agree, otherwise nudges
+#               the slower axis by 0x20.
+#   type 0x17  1 init frame (the 0x2D64/0x2D90 derivation again, this time
+#               against +0x19 and the bar row 0xB0, so the descent velocity is
+#               TARGET-DERIVED - it is 0x00D3 in shoot3 k10/k9, 0x00C8 in k4,
+#               0x004B in k8 and 0x0137 in the bonus episode) + `phase` frames,
+#               the last of which promotes to 0x18 without moving.  Its
+#               per-frame vy register carries the ROM's 0x2E4E quirk: both
+#               halves are the vy high byte, so vy = 0x0200 moves 0x0202.
+#   type 0x18  1 init frame (X = *(0xC044)+8 = the LIVE bar edge, Y = 0xB0,
+#               phase = (min(C048,8)+1)/2+1, or 0x10 on the bonus branch
+#               0x2ED8) + bite frames: +0x1D counts 0x0A down, each expiry
+#               decrements the bite phase and (unless it hit 0 -> despawn
+#               0x2EBB) reloads and calls 0x149B, moving X by the one-shot
+#               C028 = 0xFF00 (1 px left, with the bar edge).
+#
+# Total 104 frames (shoot3 k10 f2159 -> f2262).
 EYEBALL_LIFE_FRAMES = 104                # MEASURED 2159 -> 2262 (0x2CF2 chain)
 
 # State-chain durations (frames within each type, measured shoot3 k10)
 EYEBALL_S10_FRAMES = 46                  # type 0x10: initial fly-away
-EYEBALL_S16_FRAMES = 1                   # type 0x16: transition (no move)
-EYEBALL_S1B_FRAMES = 1                   # type 0x1B: transition (one move)
+EYEBALL_S16_FRAMES = 1                   # type 0x16: aim (it DOES move)
+EYEBALL_S1B_FRAMES = 1                   # type 0x1B: homing (it moves)
 EYEBALL_S17_FRAMES = 24                  # type 0x17: steeper descent
 EYEBALL_S18_FRAMES = 31                  # type 0x18: arrive at bar, bite, despawn
 EYEBALL_S18_BITE_FRAMES = 10             # ROM 0x2E98: +0x1D reload 0x0A -> one
                                          # TIME-bar bite every 10 frames
-# BONUS ROUND (ROM 0xC016 == 0x86): the type-0x18 bite init (0x2ECB) takes the
-# 0x2ED8 branch and sets a FIXED bite phase of 0x10 (16) instead of the
-# normal-play (min(C048,8)+1)/2+1 - C048 is never incremented in the bonus
-# (the 0x1EC4 counter bump is normal-play only, measured /tmp/br11: C047 stays
-# 00 through the whole eyeball life and wraps to 0xFF at the 0x2EBB despawn).
-EYEBALL_BONUS_S18_PHASE = 0x10
+# (The BONUS ROUND's fixed type-0x18 bite phase 0x10 - ROM 0x2ED8, game state
+# 0xC016 == 0x86 - lives in game/dice.py: DiceManager.to_eyeball(bonus=True)
+# sets the manager's bonus_round flag and DiceMonster._init_eyeball_bite takes
+# the 0x2ED8 branch there.  Measured /tmp/br11: C047 stays 00 through the whole
+# bonus eyeball life and wraps to 0xFF at the 0x2EBB despawn.)
 
 # State-chain velocities (8.8 fixed-point, ROM object +0x12/0x13 vx, +0x14/0x15 vy)
-EYEBALL_S10_VX = 0x0200                  # 2.0 px/f
-EYEBALL_S10_VY = 0x0148                  # 1.28125 px/f (Y pattern +1/+1/+2)
-EYEBALL_S17_VX = 0x00D3                  # 0.824 px/f (X mostly +1, occasional +0)
-EYEBALL_S17_VY = 0x0200                  # 2.0 px/f
+EYEBALL_S10_VX = 0x0200                  # 2.0 px/f (the dominant axis of 0x2D20)
+EYEBALL_S10_VY = 0x0148                  # 1.28125 px/f (k10's minor axis)
+EYEBALL_S17_VX = 0x00D3                  # 0.824 px/f - k10/k9 only; the real
+                                         # value is derived from the target
+EYEBALL_S17_VY = 0x0200                  # 2.0 px/f (the ROM moves 0x0202)
 EYEBALL_S18_VX = 0x00D3                  # 0.824 px/f (slides left along bar)
 EYEBALL_S18_VY = 0x0200                  # 2.0 px/f (reaches bar Y=176)
 
 # Timer bar Y where the eyeball arrives and slides (ROM TIME bar at Y=176)
 EYEBALL_BAR_Y = TIMER_Y                  # 176
+
+# ---- eyeball sprite animation (ROM sub_057fh / 0x05EB) ---------------------
+# The eyeball's 3-byte script at ROM 0x2DBC is 01 01 02: +0x0E = tiles per
+# row, +0x0F = rows, +0x03 = anim frames.  After the script load the pattern
+# table pointer (+0x0C/+0x0D) advances to 0x2DBF, i.e. straight into the
+# type-0x16 handler's code bytes, so the two animation frames are the ROM
+# bytes 0x0C and 0x0D (measured shoot3 slot 51: f2159 pat 0x0C, f2164 0x0D,
+# alternating every 5 frames = +0x05/+0x06 reload).
+EYEBALL_SCRIPT = (0x01, 0x01, 0x02)
+EYEBALL_PATTERNS = (0x0C, 0x0D)
+EYEBALL_ANIM_RELOAD = 5                  # ROM +0x05/+0x06 (sub_061C reload)
+EYEBALL_BAR_PTR_MIN = 0x82               # ROM 0x2EA3/0x2EA6: no bite when
+                                         # the bar pointer's low byte == 0x82
 
 TIMER_UNIT_INIT = 0x32                   # ROM 0xC030 reload 0x32 per collect
                                           # (0x1E90); 0xC031 counts expiries
@@ -668,6 +706,10 @@ SHRUNK_BODY_W = 8
 SHRUNK_BODY_H = 8
 SHRUNK_BODY_X_OFF = 4
 SHRUNK_BODY_Y_OFF = 9
+# ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H, the value
+# sub_066B/sub_06FD add to its SAT Y.  Distinct from SHRUNK_BODY_H (8, the
+# sprite height the engine's own bounce probes use).
+SHRUNK_BODY_D = 9
 
 # Entity type -> behaviour class (ROM 0x0CEE ENTITY_TYPE_TABLE).
 # Only types 0-6 are valid: each places a 3x3 BG block (ROM 0x529D+9i) and
@@ -875,6 +917,17 @@ FLOOR_FIRE_CELLS = 3             # ROM PLAYER_DRAW writes 3 nametable cells
 FLOOR_FIRE_MAX_TILE = 0x83       # ROM 0x2FE0/0x2FF6: first tile < 0x84 wins
 FLOOR_FIRE_SCAN_X = 124          # ROM 0x2FD2: DE = 0x727C, E = screen X
 FLOOR_FIRE_SCAN_Y = 114          # ROM 0x2FD2: D = screen Y (2 px below feet)
+
+# -------------------------------------------------------- P-PAUSE OVERLAY
+# The remake-only pause screen (the ROM has no pause).  Its font is inked
+# through the atlas recolour API exactly like the bonus tally above:
+# atlas.text(surf, s, x, y, pal, color=INK) expects pal to be a 16-entry CRAM
+# palette (glyph() maps the font art's ink pixels through pal[color]), so a
+# bare RGB tuple can never be passed.  PAUSE_INK is the CRAM index 1 of the
+# 'gameplay' state palette: 0x3F = white, the same ink the ROM gives the font
+# on the round-intro screen (glyph() docstring), so the labels stay readable
+# on the dimmed frame whatever scene is under the overlay.
+PAUSE_INK = 1                            # 'gameplay' CRAM 1 = white font ink
 
 # --------------------------------------------------------------- presentation
 DEFAULT_SCALE = 4

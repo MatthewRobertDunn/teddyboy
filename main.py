@@ -172,9 +172,20 @@ class App:
             self.set_scene('title')
 
     def set_scene(self, name):
+        prev = self.scene
         if name == 'pause':
             # remember what we paused so the pause scene can resume it
-            self.scenes['pause'].under = self.scene
+            self.scenes['pause'].under = prev
+            # freeze the soundtrack without restarting the track
+            self.audio.pause_music()
+        elif prev is not None and prev.name == 'pause':
+            # leaving the pause overlay: resume the song from its cursor and
+            # put the frozen scene straight back - its per-round state is
+            # still live, so re-entering it (enter() reloads the round)
+            # would throw the pause away instead of resuming from it.
+            self.audio.resume_music()
+            self.scene = self.scenes[name]
+            return
         self.scene = self.scenes[name]
         # every scene re-initialises its per-entry state through enter()
         enter = getattr(self.scene, 'enter', None)

@@ -301,6 +301,34 @@ ROM_BAR_EDGE = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Native TIME-bar width per frame, read from the shoot3 Gearsystem dumps
+# (*(0xC044) - 96 = bar_px).  The eyeball handlers sample the LIVE edge
+# (0x2DC1/0x2E5E set +0x19 = *(0xC044)+8; 0x2ECB snaps X to it), so the test
+# has to feed the engine the same width the ROM had on each frame.
+# ---------------------------------------------------------------------------
+NATIVE_BAR_PX = {
+    'k10': [(2158, 45), (2213, 44), (2241, 43), (2242, 42),
+            (2251, 41), (2252, 40)],
+    'k9':  [(2164, 45), (2213, 44), (2241, 43), (2242, 42),
+            (2251, 41), (2252, 40)],
+    'k4':  [(2185, 45), (2213, 44), (2241, 43), (2242, 42),
+            (2251, 41), (2252, 40), (2284, 39), (2294, 38)],
+    'k8':  [(2388, 37), (2469, 36), (2521, 35), (2531, 34)],
+}
+
+
+def native_bar_px(label, frame):
+    """bar_px the ROM had at ``frame`` (the last transition at or before it)."""
+    val = NATIVE_BAR_PX[label][0][1]
+    for f, v in NATIVE_BAR_PX[label]:
+        if f <= frame:
+            val = v
+        else:
+            break
+    return val
+
+
 def make_hud(bar_px=None):
     """A Hud on a stub player state; ``bar_px`` sets the visible bar width."""
     from game.hud import Hud
@@ -332,7 +360,8 @@ def make_manager(bar_px=ROM_BAR_EDGE[0]['bar_px']):
     return dm, em, lv
 
 
-def make_eyeball(dm, wx, wy, phase=None, vx=None, vy=None, total=None):
+def make_eyeball(dm, wx, wy, phase=None, vx=None, vy=None, total=None,
+                 xf=0, yf=0):
     """A DiceMonster placed directly into the eyeball state at (wx, wy).
 
     ``wx``/``wy`` are the ROM trace values, i.e. the object's SAT (screen)
@@ -353,12 +382,26 @@ def make_eyeball(dm, wx, wy, phase=None, vx=None, vy=None, total=None):
     m.wx, m.wy = wx, wy
     dm.cam, dm.vscroll = 0, 0          # identity world -> screen mapping
     dm.to_eyeball(m)
+    # to_eyeball leaves the record in the ROM's PRE-init state (+0x01 bit0
+    # clear) so the FIRST update runs the 0x2D20 init, exactly like the ROM.
+    # The traces below start at the ROM's POST-init frame (rom[1]), so mark
+    # the object initialised here and install the traced phase/vx/vy and the
+    # sub-pixel fractions (+8/+0xA) that the ROM carried across the switch.
+    m._eb_f1 |= 0x01
+    m._eb_f2 = 0x01
+    m._eb_anim_timer = C.EYEBALL_ANIM_RELOAD
+    m._eb_anim_reload = C.EYEBALL_ANIM_RELOAD
+    m._eb_anim_frames = C.EYEBALL_SCRIPT[2]
+    if xf is not None:
+        m._eb_xf = xf
+    if yf is not None:
+        m._eb_yf = yf
     if phase is not None:
         m.eyeball_phase = phase
     if vx is not None:
-        m._eb_vx = vx
+        m._eb_vx = vx & 0xFFFF
     if vy is not None:
-        m._eb_vy = vy
+        m._eb_vy = vy & 0xFFFF
     if total is not None:
         dm.eyeballs_total = total
     return m
@@ -403,27 +446,39 @@ def test_state_chain_transitions(rom, label, phase, vx, vy):
 # ---------------------------------------------------------------------------
 # (b) Per-frame X/Y trajectory vs ROM
 # ---------------------------------------------------------------------------
-def test_trajectory(rom, label, phase, vx, vy, tol_x=3, tol_y=3):
-    """Engine X/Y must track the ROM trajectory within tolerance."""
+def test_trajectory(rom, label, phase, vx, vy, xf=0, yf=0):
+    """Engine X/Y must match the ROM trajectory EXACTLY, frame by frame.
+
+    Every one of the engine's update frames is compared with the
+    corresponding ROM dump frame (integer bytes AND the 8.8 sub-pixel
+    fractions, so the +1/+1/+2 Y cadence is checked too, not just the
+    endpoints).  Zero tolerance."""
     dm, em, lv = make_manager()
     first = rom[1]
-    m = make_eyeball(dm, first[2], first[3], phase=phase, vx=vx, vy=vy, total=3)
+    m = make_eyeball(dm, first[2], first[3], phase=phase, vx=vx, vy=vy,
+                     total=3, xf=xf, yf=yf)
     mismatches = []
+    n = 0
     for i in range(1, len(rom) - 1):
+        # the handlers sample the LIVE bar edge on every frame
+        dm.hud.bar_px = native_bar_px(label, rom[i + 1][0])
         m.update(lv)
         if m.state == Enemy.COLLECTED:
             break
-        rx, ry = rom[i + 1][2], rom[i + 1][3]
-        dx = abs(m.wx - rx)
-        dy = abs(m.wy - ry)
-        if dx > 128:
-            dx = 256 - dx
-        if dx > tol_x or dy > tol_y:
-            mismatches.append((rom[i + 1][0], round(m.wx, 1), rx, round(m.wy, 1), ry))
+        n += 1
+        r = rom[i + 1]
+        rx, ry = r[2], r[3]
+        # the hardcoded tables carry only the integer bytes; the sub-pixel
+        # cadence itself is asserted frame-exact in test_eyeball_animation.py
+        # against the raw dumps.
+        if int(m.wx) != rx or int(m.wy) != ry:
+            mismatches.append((r[0], int(m.wx), rx, int(m.wy), ry))
     if mismatches:
-        fail(f'{label}: {len(mismatches)} trajectory mismatches (first 5): {mismatches[:5]}')
+        fail(f'{label}: {len(mismatches)}/{n} trajectory mismatches (first 6): '
+             f'{mismatches[:6]}')
     else:
-        ok(f'{label}: trajectory matches ROM for all {len(rom)-2} frames (tol x<={tol_x}, y<={tol_y})')
+        ok(f'{label}: trajectory matches ROM EXACTLY for all {n} frames '
+           f'(x,y integer bytes, zero tolerance)')
 
 
 # ---------------------------------------------------------------------------
@@ -711,10 +766,20 @@ def _place(dm, em, wx, wy):
     return m
 
 
+def _init_frame(m, lv):
+    """Run the ROM 0x2D20 init frame: the first type-0x10 handler frame, which
+    re-anchors to the SAT bytes, derives phase/vx/vy, sets +0x02 = 5 and does
+    NOT move.  After it the record is in the ROM's post-init state (f1 bit0=1,
+    +0x02 = 1) and the next update is the first MOVING frame."""
+    m.update(lv)
+    return m
+
+
 def _expect_pos(sat_x, sat_y):
-    """Stored screen row: a SAT Y byte >= 0xE0 carries the writer's +0x20
-    bias, so the object row is byte-0x20 (measured k8: SAT 229 -> 195)."""
-    return sat_x, (sat_y - 0x20 if sat_y >= 0xE0 else sat_y)
+    """ROM 0x2D4B stores the RAW SAT Y byte into +0xB; sub_049dh's 0xE0/0x20
+    row bias is applied on the first MOVING frame, not at spawn (measured k8:
+    SAT Y 229 stored at f2389, first move f2390 lands on 195 = 229-0x20-2)."""
+    return sat_x, sat_y
 
 
 def test_spawn_screen_mapping():
@@ -729,6 +794,7 @@ def test_spawn_screen_mapping():
         dm.cam = (-c022) % C.MAP_W_PX
         dm.vscroll = c023
         dm.to_eyeball(m)
+        _init_frame(m, lv)             # ROM 0x2D20 init frame (no move)
         esx, esy, ephase, evx, evy = (m.wx, m.wy, m.eyeball_phase,
                                       m._eb_vx, m._eb_vy)
         rsx, rsy, rphase, rvx, rvy = rom_spawn(world[0], world[1], c022, c023)
@@ -769,6 +835,7 @@ def test_spawn_velocity_vscroll():
         m = _place(dm, em, world[0], world[1])
         dm.cam, dm.vscroll = cam, c023
         dm.to_eyeball(m)
+        _init_frame(m, lv)             # ROM 0x2D20 init frame (no move)
         rsx, rsy, rphase, rvx, rvy = rom_spawn(world[0], world[1], c022, c023)
         got = (m.eyeball_phase, m._eb_vx & 0xFFFF, m._eb_vy & 0xFFFF)
         seen.add(got)
@@ -807,6 +874,7 @@ def test_spawn_wrapped_cam():
         dm.cam = (-c022) % C.MAP_W_PX
         dm.vscroll = c023
         dm.to_eyeball(m)
+        _init_frame(m, lv)             # ROM 0x2D20 init frame (no move)
         rsx, rsy, rphase, rvx, rvy = rom_spawn(wx, wy, c022, c023)
         got = (m.eyeball_phase, m._eb_vx & 0xFFFF, m._eb_vy & 0xFFFF)
         # the engine's (wx - cam) must equal the ROM writer's (C022 + objX)
@@ -837,12 +905,16 @@ def test_spawn_bias_and_k8_flyaway():
     dm.cam = (-93) % C.MAP_W_PX
     dm.vscroll = 48
     dm.to_eyeball(m)
-    if (int(m.wx), int(m.wy)) == (145, 197):
-        ok('k8 bias: SAT Y 229 -> stored screen row 197 (ROM first move)')
+    if (int(m.wx), int(m.wy)) == (145, 229):
+        ok('k8 bias: the raw SAT Y byte 229 is stored in +0xB at spawn '
+           '(ROM f2389), sub_049dh biases it on the first move')
     else:
-        fail(f'k8 bias: spawn position {(m.wx, m.wy)}, expected (145, 197)')
+        fail(f'k8 bias: spawn position {(m.wx, m.wy)}, expected (145, 229)')
     # The ROM keeps the 8.8 sub-pixel fractions across the switch (+8 = 0x40,
     # +0xA = 0x09 at f2389), so the X steps land on f2393/f2396 as measured.
+    # The first update is the 0x2D20 init frame (no move); the 6 following
+    # frames are f2390-2395.
+    m.update(lv)                       # init frame (ROM f2389 -> no move)
     rom = [(144, 195), (144, 193), (144, 191), (143, 189), (143, 187),
            (143, 185)]
     got = []
@@ -850,7 +922,7 @@ def test_spawn_bias_and_k8_flyaway():
         m.update(lv)
         got.append((int(m.wx), int(m.wy)))
     if got == rom:
-        ok(f'k8 fly-away: 6 frames {got} match ROM f2390-2395')
+        ok(f'k8 fly-away: 6 frames {got} match ROM f2390-2395 exactly')
     else:
         fail(f'k8 fly-away: {got}, ROM {rom}')
 
@@ -957,6 +1029,7 @@ def test_playscene_spawn_mapping():
     if 'world' not in seen:
         fail('PlayScene: the shrunk monster never became an eyeball')
         return
+    scene.update(FakeInput())     # the ROM 0x2D20 init frame (no move)
     if seen['cam'] == 149 and seen['vscroll'] == 144:
         ok(f"PlayScene: dice manager had this frame's mapping at the timeout "
            f"(cam {seen['cam']}, vscroll {seen['vscroll']})")
@@ -1017,6 +1090,7 @@ def test_spawn_velocity():
         m = _place(dm, em, sx, sy)
         dm.cam, dm.vscroll = 0, 0
         dm.to_eyeball(m)
+        _init_frame(m, lv)             # ROM 0x2D20 init frame (no move)
         # signed 16-bit compare
         gvx = m._eb_vx & 0xFFFF
         gvy = m._eb_vy & 0xFFFF
@@ -1329,8 +1403,8 @@ def main():
     test_state_chain_transitions(EYEBALL_ROM_K10, 'k10', 46, 0x0200, 0x0148)
     # k9 fresh episode: phase=39, vx=0x0200, vy=0x0183 (measured f2165)
     test_state_chain_transitions(EYEBALL_ROM_K9, 'k9 (fresh)', 39, 0x0200, 0x0183)
-    test_trajectory(EYEBALL_ROM_K10, 'k10', 46, 0x0200, 0x0148)
-    test_trajectory(EYEBALL_ROM_K9, 'k9 (fresh)', 39, 0x0200, 0x0183)
+    test_trajectory(EYEBALL_ROM_K10, 'k10', 46, 0x0200, 0x0148, xf=0xC2, yf=0x59)
+    test_trajectory(EYEBALL_ROM_K9, 'k9', 39, 0x0200, 0x0183, xf=0xA2, yf=0x59)
     test_timer_behaviour()
     test_lethality()
     test_spawn_velocity()

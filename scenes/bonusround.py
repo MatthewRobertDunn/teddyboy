@@ -61,22 +61,37 @@ class _BonusEyeballHost(DiceManager):
     so the only manager methods the shared eyeball chain needs are the anchor
     (to_eyeball), the bar endpoint (bar_end_x), the bite (bite_timer) and the
     despawn (despawn_eyeball) - all inherited unchanged from DiceManager.
+    ``to_eyeball(monster, bonus=True)`` also sets ``bonus_round`` here, which
+    is what makes the shared type-0x18 init take the ROM 0x2ED8 branch (fixed
+    bite phase 0x10).
     """
 
     def _build(self, level):
         pass
 
+    def bar_ptr_low(self):
+        """ROM 0x2EA3-0x2EA8 (refuse the bite at the last biteable cell) is
+        the NORMAL-play branch of the type-0x18 handler only.  The bonus
+        branch (0x2EB8) always bites: it jumps to l3955h, whose own
+        `cp 082h / jp z,0x363A` ends the bonus at that cell instead.  The
+        bonus scene implements that as its ``bar_px <= BONUS_BAR_EXHAUSTED_PX``
+        exit, so the bonus host never reports the "last biteable cell"
+        pointer and the shared handler always lets the bite through.
+        """
+        return 0x8C                      # the full-bar pointer (never 0x82)
+
 
 class _BonusEyeballDie:
-    """Die-record fields DiceMonster's constructor reads (ROM sub_0BF6
-    +0/+2/+5/+6).  The bonus snail eyeball is NOT a hatched monster - it is
-    spawned as object type 0x1A with a sprite-block configuration (+2 = 5),
-    never a species - so its species byte is never dispatched on.  Enemy
-    __init__ still requires a legal 1..7 value, so any valid species works;
-    the shared chain dispatches on type 0x10..0x18 only.
+    """Die-record fields DiceMonster's constructor and to_eyeball() read
+    (ROM sub_0BF6 +0/+2/+5/+6).  The bonus snail eyeball is NOT a hatched
+    monster - it is spawned as object type 0x1A with a sprite-block
+    configuration (+2 = 5), never a species - so its species byte is never
+    dispatched on.  Enemy __init__ still requires a legal 1..7 value, so any
+    valid species works; the shared chain dispatches on type 0x10..0x18 only.
     """
 
-    __slots__ = ('index', 'species', 'col', 'row', 'spawn_x', 'spawn_y')
+    __slots__ = ('index', 'species', 'col', 'row', 'spawn_x', 'spawn_y',
+                 'collected', 'required', 'done')
 
     def __init__(self, die):
         self.index = die.index
@@ -86,6 +101,11 @@ class _BonusEyeballDie:
         # ROM record +5/+6: spawn X = (col+1)*8, spawn Y = row*8
         self.spawn_x = (die.col + 1) * C.TILE
         self.spawn_y = die.row * C.TILE
+        # the shared to_eyeball() marks the die collected (ROM 0x1EE0); the
+        # bonus dice never hatch, so this record just has to be inert.
+        self.collected = 0
+        self.required = 0xFF
+        self.done = False
 
 
 class BonusEyeball(DiceMonster):
@@ -94,14 +114,13 @@ class BonusEyeball(DiceMonster):
     The reveal spawns an object of type 0x1A at X = (col+1)*8, Y = row*8+6 in
     WORLD coordinates (measured /tmp/br11 f980: rec 17, col 8 row 24 -> X=72,
     Y=198); the 0x1A handler (0x3F5F) turns it into the shared type-0x10
-    eyeball on the next frame and the 0x2D20 anchor arms the fly-away.  The
-    one-frame 0x1A state is the bonus-only prelude; everything after it is the
-    shared chain, so the bonus scene only has to tick this object and draw it
-    with the snail's own sprite pattern (0x0D).
+    eyeball on the next frame and the shared 0x2D20 anchor arms the fly-away.
+    The one-frame 0x1A state is the bonus-only prelude; everything after it is
+    the shared chain (DiceMonster._update_eyeball), so the bonus scene only has
+    to tick this object and draw it with the snail's own sprite pattern.
     """
 
     EB_BONUS_SPAWN = 0x1A                   # ROM object type 0x1A (one frame)
-    EB_PRE_ANCHOR = 6                       # the 0x3F5F flip frame (no motion)
 
     def __init__(self, die, manager):
         super().__init__(_BonusEyeballDie(die), manager,
@@ -114,13 +133,10 @@ class BonusEyeball(DiceMonster):
     def update(self, level):
         if self.state == self.EB_BONUS_SPAWN:
             # ROM 0x3F5F: the 0x1A handler flips the object to the shared
-            # type-0x10 eyeball (bit0 of +1 cleared); no position change.
-            self.state = self.EB_PRE_ANCHOR
-            return
-        if self.state == self.EB_PRE_ANCHOR:
-            # ROM 0x2CF2 -> 0x2D20 on the next frame: the shared anchor runs
-            # (position <- sprite SAT bytes, phase/velocity from the screen
-            # position) and does NOT move on that frame.
+            # type-0x10 eyeball (no position change).  to_eyeball(bonus=True)
+            # performs the 0x1EC4/0x2D20 switch and leaves +0x01 bit0 clear,
+            # so the NEXT update is the 0x2D20 anchor frame - exactly the
+            # native f981 (flip) -> f982 (anchor, no motion) -> f983 (move).
             self.manager.to_eyeball(self, bonus=True)
             return
         super().update(level)
@@ -345,10 +361,12 @@ class BonusRoundScene(Scene):
 
     # -------------------------------------------------------------- update
     def update(self, inp):
-        super().update(inp)
-        self.frame_in_scene += 1
+        if inp.pressed('pause'):
+            return 'pause'
         if inp.pressed('mute'):
             self.audio.toggle_mute()
+        super().update(inp)
+        self.frame_in_scene += 1
         if self.mode == 'play':
             return self._update_play(inp)
         if self.mode == 'message':
@@ -680,14 +698,15 @@ class BonusRoundScene(Scene):
             for eb in self.eyeballs:
                 ex, ey = eb.screen_pos(self.cam, self.player.vscroll)
                 # ROM /tmp/br11: the snail's eyeball bug is a single 8x8 SAT
-                # sprite, not a background tile.  The bonus reveal was measured
-                # in phase 0x0D (f01000), while gameplay's timeout eyeball is
-                # measured in phase 0x0C (shoot3 f2159 = C.EYEBALL_SPRITE_PATTERN).
-                # Same ROM object, so the bonus scene keeps the phase it was
-                # verified against (and the shared screen_pos handles the
-                # world->screen mapping, which flips once the anchor runs).
-                surf.blit(atlas.sprite_pattern(C.BONUS_EYEBALL_PATTERN, spr),
-                          (ex, ey + 1))
+                # sprite, not a background tile.  The shared eyeball object
+                # animates the two ROM frames 0x0C / 0x0D (the script table at
+                # ROM 0x2DBF, advanced every 5 frames by sub_061C); the bonus
+                # reveal was measured in phase 0x0D (br11 f01000) and 0x0C
+                # (f01005).  The one-frame 0x1A spawn state keeps the first
+                # measured phase.
+                pat = eb._eb_pat if eb.state == eb.EYEBALL \
+                    else C.BONUS_EYEBALL_PATTERN
+                surf.blit(atlas.sprite_pattern(pat, spr), (ex, ey + 1))
         # player + bullets
         self.player.draw(surf, spr)
         self.bullets.draw(surf, spr)
