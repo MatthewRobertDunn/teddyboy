@@ -1,0 +1,109 @@
+{
+ "source": "/tmp/br13 - Gearsystem libretro bonus round, natural TIME-out (no input); RAM base 0xC000, dumps every 20 frames",
+ "rom": "l3955h: dec (hl) / and 007h / ret nz / ld a,l / cp 082h / jp z,l363ah - the tally fires when the bar pointer 0xC044 reaches 0xC682 (the SECOND of the seven cells from sub_145F) with (X & 7) == 0, i.e. after 6 whole cells (48 px) are eaten",
+ "bar_cells": "sub_145F: 7 (X, pattern) pairs at 0xC680: X = 0x68, 0x70, 0x78, 0x80, 0x88, 0x90, 0x98; the pointer starts at 0xC68C",
+ "bar_px": "visible width = *(0xC044) - TIMER_X + 8 (the cell X byte is the rightmost visible edge minus 8)",
+ "dumps_head": [
+  {
+   "frame": 700,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50828,
+   "cell_x": 150,
+   "bar_px": 54,
+   "c037": 120
+  },
+  {
+   "frame": 720,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50828,
+   "cell_x": 150,
+   "bar_px": 54,
+   "c037": 120
+  },
+  {
+   "frame": 740,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50828,
+   "cell_x": 150,
+   "bar_px": 54,
+   "c037": 120
+  }
+ ],
+ "dumps_tail": [
+  {
+   "frame": 3500,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50818,
+   "cell_x": 104,
+   "bar_px": 8,
+   "c037": 48
+  },
+  {
+   "frame": 3520,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50818,
+   "cell_x": 104,
+   "bar_px": 8,
+   "c037": 48
+  },
+  {
+   "frame": 3540,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50818,
+   "cell_x": 104,
+   "bar_px": 8,
+   "c037": 48
+  },
+  {
+   "frame": 3560,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50818,
+   "cell_x": 104,
+   "bar_px": 8,
+   "c037": 48
+  },
+  {
+   "frame": 3580,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50818,
+   "cell_x": 104,
+   "bar_px": 8,
+   "c037": 48
+  },
+  {
+   "frame": 3600,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50818,
+   "cell_x": 104,
+   "bar_px": 8,
+   "c037": 48
+  },
+  {
+   "frame": 3620,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50818,
+   "cell_x": 104,
+   "bar_px": 8,
+   "c037": 48
+  },
+  {
+   "frame": 3640,
+   "c016": 134,
+   "c04f": 0,
+   "c044": 50818,
+   "cell_x": 104,
+   "bar_px": 8,
+   "c037": 48
+  }
+ ]
+}

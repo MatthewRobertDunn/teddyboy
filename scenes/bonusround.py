@@ -20,11 +20,126 @@ import random
 
 import game.constants as C
 from game import atlas
+from game.dice import DiceMonster, DiceManager
+from game.enemy import Enemy
 from game.level import Level
 from game.player import Player
 from game.projectile import BulletManager
 from game.hud import Hud
 from scenes import Scene
+
+
+# The bonus round's snail eyeball (item 7) runs the SAME shared object code as
+# a normal-play eyeball (ROM 0x2CF2/0x2DC1/0x2EFA/0x2E30/0x2E82/0x2EBB):
+# measured /tmp/br11 f980-f1196 shows the identical 0x1A -> 0x10 -> 0x16 -> 0x1B
+# -> 0x17 -> 0x18 chain with the 0x2D20 anchor (phase 27, vx 0x0200, vy 0x015E)
+# and the 0x2ECB type-0x18 init (phase 0x10, X = *(0xC044)+8, Y = 176).  The
+# only bonus-specific wiring is the spawn (0x3E6D/0x3EFF/0x3F5F) and the
+# three places the shared code branches on 0xC016 == 0x86 (see DiceMonster):
+#   * the 0x18 bite init phase = 0x10 (0x2ED8), not (min(C048,8)+1)/2+1;
+#   * the bite calls the bonus bar routine l3955h (0x2EB8) instead of l149Bh;
+#   * 0xC047/0xC048 are never incremented here (0x1EC4 is normal-play only).
+
+
+class _StubEnemies:
+    """Empty enemy list for the bonus eyeball host.
+
+    The bonus round has no hatched monsters (the scheduler is OFF), so the
+    host's ``enemies`` list is never walked - it only exists so the
+    DiceManager constructor has something to hold.
+    """
+
+    enemies = []
+
+
+class _BonusEyeballHost(DiceManager):
+    """The DiceManager used ONLY as the eyeball host in the bonus round.
+
+    The bonus scene owns its own die records (BonusDie) and stamps the 3x3
+    blocks itself, so no die is built here - the ROM's bonus round runs the
+    hatch scheduler OFF (C041/C042 = 0x00, measured every frame of br2/br11),
+    so the only manager methods the shared eyeball chain needs are the anchor
+    (to_eyeball), the bar endpoint (bar_end_x), the bite (bite_timer) and the
+    despawn (despawn_eyeball) - all inherited unchanged from DiceManager.
+    ``to_eyeball(monster, bonus=True)`` also sets ``bonus_round`` here, which
+    is what makes the shared type-0x18 init take the ROM 0x2ED8 branch (fixed
+    bite phase 0x10).
+    """
+
+    def _build(self, level):
+        pass
+
+    def bar_ptr_low(self):
+        """ROM 0x2EA3-0x2EA8 (refuse the bite at the last biteable cell) is
+        the NORMAL-play branch of the type-0x18 handler only.  The bonus
+        branch (0x2EB8) always bites: it jumps to l3955h, whose own
+        `cp 082h / jp z,0x363A` ends the bonus at that cell instead.  The
+        bonus scene implements that as its ``bar_px <= BONUS_BAR_EXHAUSTED_PX``
+        exit, so the bonus host never reports the "last biteable cell"
+        pointer and the shared handler always lets the bite through.
+        """
+        return 0x8C                      # the full-bar pointer (never 0x82)
+
+
+class _BonusEyeballDie:
+    """Die-record fields DiceMonster's constructor and to_eyeball() read
+    (ROM sub_0BF6 +0/+2/+5/+6).  The bonus snail eyeball is NOT a hatched
+    monster - it is spawned as object type 0x1A with a sprite-block
+    configuration (+2 = 5), never a species - so its species byte is never
+    dispatched on.  Enemy __init__ still requires a legal 1..7 value, so any
+    valid species works; the shared chain dispatches on type 0x10..0x18 only.
+    """
+
+    __slots__ = ('index', 'species', 'col', 'row', 'spawn_x', 'spawn_y',
+                 'collected', 'required', 'done')
+
+    def __init__(self, die):
+        self.index = die.index
+        self.species = 1                    # never dispatched on
+        self.col = die.col
+        self.row = die.row
+        # ROM record +5/+6: spawn X = (col+1)*8, spawn Y = row*8
+        self.spawn_x = (die.col + 1) * C.TILE
+        self.spawn_y = die.row * C.TILE
+        # the shared to_eyeball() marks the die collected (ROM 0x1EE0); the
+        # bonus dice never hatch, so this record just has to be inert.
+        self.collected = 0
+        self.required = 0xFF
+        self.done = False
+
+
+class BonusEyeball(DiceMonster):
+    """The bonus-round snail eyeball (ROM 0x3E6D -> 0x3EFF -> 0x3F58 -> 0x2D20).
+
+    The reveal spawns an object of type 0x1A at X = (col+1)*8, Y = row*8+6 in
+    WORLD coordinates (measured /tmp/br11 f980: rec 17, col 8 row 24 -> X=72,
+    Y=198); the 0x1A handler (0x3F5F) turns it into the shared type-0x10
+    eyeball on the next frame and the shared 0x2D20 anchor arms the fly-away.
+    The one-frame 0x1A state is the bonus-only prelude; everything after it is
+    the shared chain (DiceMonster._update_eyeball), so the bonus scene only has
+    to tick this object and draw it with the snail's own sprite pattern.
+    """
+
+    EB_BONUS_SPAWN = 0x1A                   # ROM object type 0x1A (one frame)
+
+    def __init__(self, die, manager):
+        super().__init__(_BonusEyeballDie(die), manager,
+                         variant=0, spawn_batch=1, timer_b=1)
+        # ROM 0x3EFF: the object Y gets an extra +6 over the record's +6.
+        self.wy += 6
+        self.active = True                       # no emerge phase in the bonus
+        self.state = self.EB_BONUS_SPAWN        # type 0x1A (one frame)
+
+    def update(self, level):
+        if self.state == self.EB_BONUS_SPAWN:
+            # ROM 0x3F5F: the 0x1A handler flips the object to the shared
+            # type-0x10 eyeball (no position change).  to_eyeball(bonus=True)
+            # performs the 0x1EC4/0x2D20 switch and leaves +0x01 bit0 clear,
+            # so the NEXT update is the 0x2D20 anchor frame - exactly the
+            # native f981 (flip) -> f982 (anchor, no motion) -> f983 (move).
+            self.manager.to_eyeball(self, bonus=True)
+            return
+        super().update(level)
 
 
 class BonusDie:
@@ -132,8 +247,8 @@ class BonusRoundScene(Scene):
         self.per_item = [0] * 6    # per-item points (for the tally screen)
         self.total = 0
         self.denden = None         # live denden sprite (item 8), if spawned
-        self.eyeball = None        # snail eyeball bug (item 7), if spawned
-        self.eyeball_frames = 0
+        self.eyeballs = []         # bonus snail eyeballs (item 7), if spawned
+        self.eyeball_host = None   # _BonusEyeballHost (the shared eyeball host)
 
     # ------------------------------------------------------------- set-up
     def enter(self):
@@ -162,6 +277,15 @@ class BonusRoundScene(Scene):
         # BONUSROUND: faster TIME-bar drain (ROM 0xC037 = 0x30 = 48 frames/px)
         self.hud.bar_divider = C.BONUS_TICK_FRAMES_PER_PX     # BONUSROUND
         self.hud.timer_frames = C.TIMER_START_UNITS * 256
+        # ---- EYEBALL host (ROM 0x2CF2..0x2EBB) -----------------------------
+        # The bonus snail eyeball runs the shared fly-away chain, so it needs
+        # the same DiceManager host a normal-play eyeball uses: the HUD for the
+        # bar bite (l3955h/0x149B) and the camera/vscroll for the 0x2D20
+        # anchor.  The bonus round's own dice (BonusDie) are NOT built here -
+        # the hatch scheduler is OFF (C041/C042 = 0x00).
+        self.eyeball_host = _BonusEyeballHost(self.level, self.level_surface,
+                                              self.pal[0], _StubEnemies())
+        self.eyeball_host.hud = self.hud
         # build the 20 dice and stamp their 3x3 blocks (no hatching)
         self.items = randomise_items()
         self.dice = []
@@ -185,10 +309,14 @@ class BonusRoundScene(Scene):
         self.per_item = [0] * 6
         self.total = 0
         self.denden = None
-        self.eyeball = None
-        self.eyeball_frames = 0
+        self.eyeballs = []
         self.audio.play_song('bonus')
         self.audio.play_sfx('0x92')      # ROM bonus-init SFX 0x92
+
+    @property
+    def eyeball(self):
+        """The most recent bonus snail eyeball (kept for the test suite)."""
+        return self.eyeballs[0] if self.eyeballs else None
 
     def _stamp_block(self, die):
         """Paint the 3x3 die block into block_bytes + the world surface."""
@@ -282,7 +410,15 @@ class BonusRoundScene(Scene):
         self.bullets.update()
         self._bullet_vs_world()
         self.bullets.bullets = [b for b in self.bullets.bullets if not b.dead]
-        # 6. denden / eyeball contact
+        # 6. bonus snail eyeballs (ROM 0x2CF2..0x2EBB) + denden contact
+        # The shared fly-away chain reads the camera/vscroll for the 0x2D20
+        # anchor and the HUD for the bar bite, so refresh them every frame
+        # (exactly like PlayScene does for its DiceManager).
+        self.eyeball_host.cam = self.cam
+        self.eyeball_host.vscroll = self.player.vscroll
+        self.eyeballs = [eb for eb in self.eyeballs if eb.state != Enemy.COLLECTED]
+        for eb in self.eyeballs:
+            eb.update(self.level)
         self._check_hazards()
         # 7. timer (BONUSROUND: faster drain, ROM 0x3951, divider 0xC037 = 0x30)
         self.hud.timer_frames -= 1
@@ -295,7 +431,15 @@ class BonusRoundScene(Scene):
             self.hud.bar_divider = C.BONUS_TICK_FRAMES_PER_PX
             if self.hud.bar_px > 0:
                 self.hud.bar_px -= 1
-        if self.hud.bar_px <= 0:
+        if self.hud.bar_px <= C.BONUS_BAR_EXHAUSTED_PX:
+            # ROM l3955h: the bonus bar routine (the per-frame drain 0x3951
+            # and the snail eyeball's bite 0x2EB8 both call it) jumps to the
+            # tally 0x363A when the bar pointer 0xC044 reaches 0xC682 - the
+            # SECOND of the seven cells - with (X & 7) == 0.  Six whole cells
+            # (48 px) are eaten that way, so the bonus ends with ONE cell
+            # (8 px) still on the bar; the first cell is never eaten.
+            # Measured /tmp/br13: the last 0x86 frame has C044 = 0xC682 and
+            # *(0xC044) = 0x68 = TIMER_X.
             self.c04f |= 1                       # ROM bit0: end bonus
             self.audio.play_sfx('0x93')           # ROM tally SFX 0x93
             self._start_tally()
@@ -353,10 +497,13 @@ class BonusRoundScene(Scene):
             if self.c04e >= C.BONUS_CHAIN_SLOTS:
                 self.c04f |= 1                     # ROM 0x3EAE: 12 -> end
         elif item == 7:
-            # snail: spawn the eyeball bug (ROM type 0x1A -> 0x10 fly-away)
+            # snail: spawn the shared eyeball bug (ROM 0x3E6D -> 0x3EFF ->
+            # 0x3F5F -> 0x2D20).  It flies off through the same 0x10->0x16->
+            # 0x1B->0x17->0x18 chain as a normal-play eyeball and nibbles the
+            # TIME bar (measured /tmp/br11 f980-f1196).  No chain slot
+            # (0xCE00 untouched).
             self.c04f |= 4                         # ROM 0x3E6D: bit2 special
-            self.eyeball = (die.col * C.TILE + 6, die.row * C.TILE)
-            self.eyeball_frames = 0
+            self.eyeballs.append(BonusEyeball(die, self.eyeball_host))
             self.audio.play_sfx('0x88')
         elif item == 8:
             # denden: spawn a live green denden (ROM type 0x19, lethal)
@@ -384,19 +531,20 @@ class BonusRoundScene(Scene):
         return dx, dy
 
     def _check_hazards(self):
-        """Contact with the denden (or eyeball) kills the player (ROM 0x066B)."""
+        """Contact with the live denden (item 8) kills the player (ROM 0x3F01
+        -> 0x066B -> 0x3F2B).
+
+        The snail's eyeball bug is HARMLESS, exactly like a normal-play
+        eyeball: the shared 0x10..0x18 chain (0x2CF2/0x2DC1/0x2EFA/0x2E30/
+        0x2E82) never calls the player-contact test 0x066B (measured shoot3
+        has direct eyeball/player SAT overlap at f2196-2231 with C016 staying
+        0x82), and the bonus uses the same handlers.  The eyeball's own state
+        machine lives in BonusEyeball; this method only handles the denden.
+        """
         if self.denden is not None:
             dx, dy = self._hazard_delta(self.denden)
             if dx < 14 and dy < 22:
                 self._die(denden_contact=True)
-        if self.eyeball is not None:
-            self.eyeball_frames += 1
-            ex, ey = self._hazard_delta(self.eyeball)
-            if ex < 10 and ey < 12:
-                self._die()
-            # eyeball flies off and despawns (~215 frames, ROM 0x2CF2 chain)
-            if self.eyeball_frames > 215:
-                self.eyeball = None
 
     def _die(self, denden_contact=False):
         """Death in the bonus round (ROM 0x3F2B): C04F = 3 -> SPECIAL BONUS.
@@ -546,16 +694,19 @@ class BonusRoundScene(Scene):
             # same X/Y, sprite base 0 (R6 = 0xFB).  /tmp/br7/f01048-f01080.
             img = atlas.sprite_block(C.BONUS_DENDEN_PATTERNS, spr)
             surf.blit(img, (dx, dy + 1))
-        if self.eyeball is not None:
-            ex = (self.eyeball[0] - self.cam) % C.MAP_W_PX
-            ey = (self.eyeball[1] - self.player.vscroll) % C.VSCROLL_WRAP
-            # ROM /tmp/br11: the snail's eyeball bug is a single 8x8 SAT
-            # sprite, not a background tile.  The bonus reveal was measured in
-            # phase 0x0D (f01000), while gameplay's timeout eyeball is measured
-            # in phase 0x0C (shoot3 f2159 = C.EYEBALL_SPRITE_PATTERN).  Same ROM
-            # object, so the bonus scene keeps the phase it was verified against.
-            surf.blit(atlas.sprite_pattern(C.BONUS_EYEBALL_PATTERN, spr),
-                      (ex, ey + 1))
+        if self.eyeballs:
+            for eb in self.eyeballs:
+                ex, ey = eb.screen_pos(self.cam, self.player.vscroll)
+                # ROM /tmp/br11: the snail's eyeball bug is a single 8x8 SAT
+                # sprite, not a background tile.  The shared eyeball object
+                # animates the two ROM frames 0x0C / 0x0D (the script table at
+                # ROM 0x2DBF, advanced every 5 frames by sub_061C); the bonus
+                # reveal was measured in phase 0x0D (br11 f01000) and 0x0C
+                # (f01005).  The one-frame 0x1A spawn state keeps the first
+                # measured phase.
+                pat = eb._eb_pat if eb.state == eb.EYEBALL \
+                    else C.BONUS_EYEBALL_PATTERN
+                surf.blit(atlas.sprite_pattern(pat, spr), (ex, ey + 1))
         # player + bullets
         self.player.draw(surf, spr)
         self.bullets.draw(surf, spr)
