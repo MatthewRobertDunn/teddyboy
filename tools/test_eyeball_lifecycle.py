@@ -43,7 +43,7 @@ os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
 import pygame  # noqa: E402
 import game.constants as C  # noqa: E402
 from game import atlas  # noqa: E402
-from game.enemy import Enemy  # noqa: E402
+from game.enemy import Enemy, hits_player, touches_player_collect  # noqa: E402
 from game.dice import DiceMonster, DiceManager  # noqa: E402
 from game.level import Level  # noqa: E402
 
@@ -634,16 +634,17 @@ def test_playscene_contact():
             return False
     dice = FakeDice()
 
-    def collide(e, px=120, py=86):
+    def collide(e):
+        """The merged PlayScene step-8 block: the ROM's own windowed tests
+        (sub_066B kill / sub_06FD collect on the object's SAT bytes), not a
+        centred box around the pinned player sprite."""
         ex, ey = e.screen_pos(0, C.VSCROLL_Y)
-        if not (abs(ex - px) < 14 and abs(ey - py) < 22):
-            return 'no-contact'
-        if dice.collect(e):
-            return 'collect'
-        if e.can_collect():
-            return 'collect'
-        elif e.is_lethal():
+        if e.is_lethal() and hits_player(ex, ey, e.body_h):
             return 'die'
+        if e.can_collect() and touches_player_collect(ex, ey, e.body_h):
+            if dice.collect(e):
+                return 'collect-dice'
+            return 'collect'
         return 'pass'
 
     eye = DiceMonster(dm.dice[0], dm, variant=0)
@@ -673,6 +674,18 @@ def test_playscene_contact():
         ok('contact: shrunk monster overlapping -> COLLECT')
     else:
         fail(f'contact: shrunk overlap gave {r_shrunk}, expected collect')
+
+    # an enemy just OUTSIDE the ROM kill window (SAT X 126 >= 0x7D) must not
+    # kill even though it sits inside the old centred box (|dx| = 6 < 14)
+    out = DiceMonster(dm.dice[0], dm, variant=1)
+    out.active = True
+    out.state = Enemy.ALIVE
+    out.wx, out.wy = 126, 86 + C.VSCROLL_Y
+    r_out = collide(out)
+    if r_out == 'pass':
+        ok('contact: enemy at SAT X 126 (outside [0x73,0x7D)) -> PASS')
+    else:
+        fail(f'contact: out-of-window enemy gave {r_out}, expected pass')
 
 
 # ---------------------------------------------------------------------------
