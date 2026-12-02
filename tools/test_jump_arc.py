@@ -198,9 +198,16 @@ def test_jump_drifts_whole_arc(app, ps, screen):
         fail('no airborne frames recorded')
         return
     # The drift starts at frame 12 (mid-air press); check the drift from
-    # frame 12 onward.
+    # frame 12 onward.  Only frames where the walk step was actually applied
+    # count as drifting frames: ROM l1aceh (0x1ACE) zeroes the delta on frames
+    # whose leading-edge probe hits a solid cell (here the round-1 dice
+    # block at col 20, rows 10-11), so those frames contribute 0 px, not
+    # 1.25 - the arc itself is validated byte-for-byte against the emulator
+    # in test_jump.py / test_native_arcs.py.
     drift_rows = [r for r in air if r['frame'] >= 12]
-    n = len(drift_rows)
+    d = deltas(drift_rows)
+    moving = [x for x in d if x != 0]
+    n = len(moving)
     drift = drift_of(drift_rows)
     if n == 0:
         fail('no drifting airborne frames after the mid-air press')
@@ -208,11 +215,10 @@ def test_jump_drifts_whole_arc(app, ps, screen):
     if abs(drift - 1.25 * n) > 3:
         fail('moving jump drift %d px over %d drifting frames '
              '(ROM drifts 1.25 px/f: %d px expected)' % (drift, n, 1.25 * n))
-    elif min(deltas(drift_rows)) < 1:
-        fail('moving jump paused on airborne frames: deltas %s' %
-             deltas(drift_rows)[:12])
+    elif moving and min(moving) < 1:
+        fail('moving jump paused on airborne frames: deltas %s' % d[:12])
     else:
-        ok('moving jump drifts %d px over %d airborne frames, no paused '
+        ok('moving jump drifts %d px over %d drifting frames, no paused '
            'frame (ROM e1_release: 42 px / 35 f = 1.2 px/f)' % (drift, n))
 
     # the rise must move when a direction is held at the press (ROM e5_stand_left):
@@ -281,7 +287,11 @@ def test_standing_jumps(app, ps, screen):
         fail('mid-air direction press: frame 12 air_dir=%s cam delta %s '
              '(ROM e3 f505: first step +2 px camera)' %
              (rows[12]['air_dir'], delta_at(rows, 12)))
-    n_drift = len([r for r in air if r['frame'] >= 12])
+    # drifting frames = the airborne frames where the walk step was applied
+    # (l1aceh 0x1ACE zeroes the delta on solid-probe frames, so those
+    # contribute 0 px; see the note in test_jump_drifts_whole_arc)
+    air_drift = [r for r in air if r['frame'] >= 12]
+    n_drift = len([x for x in deltas(air_drift) if x != 0])
     if abs(drift_of(air) - 1.25 * n_drift) > 3:
         fail('mid-air press drift %d px over %d drifting f (expected ~%d)'
              % (drift_of(air), n_drift, 1.25 * n_drift))

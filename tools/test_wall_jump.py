@@ -213,7 +213,7 @@ def test_round1_left_wall_jump():
 
 
 # ---------------------------------------------------------------------------
-# 3. both subpixel phases: the final step into the wall can be 1 or 2 px
+# 3. every subpixel phase: the final step into the wall can be 1 or 2 px
 # ---------------------------------------------------------------------------
 def test_wall_jump_both_phases():
     ok('--- round 1: jump works for BOTH subpixel phases at the wall ---')
@@ -236,6 +236,106 @@ def test_wall_jump_both_phases():
         else:
             ok('round 1: jump accepted at the col-0 wall (walk_frac %#x, '
                'cam %d)' % (wf, cam))
+
+
+def test_wall_jump_every_phase():
+    """All 256 walk-accumulator phases, both facings: the wall-adjacent jump
+    must be accepted at every stop camera (109/110 right, 138/139 left)."""
+    ok('--- round 1: wall-adjacent jump accepted for ALL 256 subpixel '
+       'phases, both facings ---')
+    lvl = Level(1)
+    bad = []
+    stops = {}
+    for direction in (1, -1):
+        for wf in range(256):
+            cam, rising = walk_and_jump_direct(lvl, direction, 0, wf)
+            stops.setdefault(direction, set()).add(cam)
+            if not rising:
+                bad.append((direction, wf, cam))
+    if bad:
+        fail('wall-adjacent jump rejected for %d phases, first %s'
+             % (len(bad), bad[0]))
+        return
+    ok('all 512 (direction, phase) combinations jump; right stops at %s, '
+       'left stops at %s' % (sorted(stops[1]), sorted(stops[-1])))
+
+
+# ---------------------------------------------------------------------------
+# 3b. landing probe (ROM 0x6E/0x76, cols 126/129): landing on a platform
+# ---------------------------------------------------------------------------
+def test_landing_probe_platform():
+    ok('--- landing probe 0x6E/0x76 (cols 126/129): lands on the row-12 '
+       'platform at the ROM vscroll ---')
+    lvl = Level(1)
+    # drifting right off a standing jump, the player reaches cam 29 where
+    # the row-12 0x83 platform (cols 18-22) is under the feet; the ROM
+    # lands there at vscroll 208 (tile row base), not on the dice block
+    # at col 20 that the old outer-edge probe hit.
+    p = Player()
+    p.state = p.STATE_JUMP
+    p.vscroll = 198                     # apex of a jump from vscroll 16
+    p.vacc = 0
+    p.vphase = 1
+    p.jsub = 1
+    cam = 29
+    for i in range(60):
+        p.vacc = (p.vacc + p.V_GRAVITY) % p.V_WRAP
+        if p.vacc > (C.FALL_CLAMP_DEFAULT << 8):
+            p.vacc = (C.FALL_CLAMP_DEFAULT << 8) | (p.vacc & 0xFF)
+        land = p.landing_probe(lvl, cam)
+        if land is not None:
+            p.state = p.STATE_GROUNDED
+            p.vscroll = (p.vscroll + p._int_part(land)) % C.VSCROLL_WRAP
+            p._snap_to_row()
+            if p.vscroll != 208:
+                fail('landing probe: landed at vscroll %d (expected 208 = the '
+                     'row-12 platform row base)' % p.vscroll)
+            else:
+                ok('landing probe: falls from the apex and lands on the '
+                   'row-12 platform at vscroll 208 (frame %d)' % i)
+            return
+        p.vscroll = (p.vscroll + p._int_part(p.vacc)) % C.VSCROLL_WRAP
+    fail('landing probe: never landed in 60 frames (vscroll %d)' % p.vscroll)
+
+
+# ---------------------------------------------------------------------------
+# 3c. support probe (ROM sub_186Dh 0x707E/0x7081, cols 126/129)
+# ---------------------------------------------------------------------------
+def test_support_probe_ledge():
+    ok('--- support probe sub_186Dh (cols 126/129): walking off a ledge '
+       'starts the fall ---')
+    lvl = Level(1)
+    # round 1: walking left from spawn the floor (row 16) ends and the
+    # player falls - the support test must report "no support" exactly when
+    # the ROM does (both inset columns out of the row-16 bricks).
+    p = Player()
+    p.state = p.STATE_GROUNDED
+    p.vscroll = 16
+    p.walk_frac = 0
+    p.air_dir = 0
+    cam = 0
+    fall_cam = None
+    for _ in range(400):
+        if not p.cell_solid(lvl, cam, 0x70):
+            fall_cam = cam
+            break
+        d = p.walk(lvl, -1, cam)
+        if d == 0:
+            break
+        cam = (cam + d) % C.MAP_W_PX
+    if fall_cam is None:
+        fail('support probe: never fell walking left (400 frames)')
+        return
+    # the fall must start with both inset columns (126/129 at this cam)
+    # outside the solid row-16 bricks
+    c0, c1 = p._vert_cols(fall_cam)
+    row = ((p.vscroll + 0x70) % C.VSCROLL_WRAP) // C.TILE
+    if lvl.solid(c0, row) or lvl.solid(c1, row):
+        fail('support probe: fell at cam %d but the inset cols %d/%d row %d '
+             'are still solid' % (fall_cam, c0, c1, row))
+        return
+    ok('support probe: fall starts at cam %d (inset cols %d/%d out of the '
+       'row-%d bricks) - state goes 8 -> 10' % (fall_cam, c0, c1, row))
 
 
 # ---------------------------------------------------------------------------
@@ -313,6 +413,9 @@ def main():
     test_round1_right_wall_solid()
     test_round1_left_wall_jump()
     test_wall_jump_both_phases()
+    test_wall_jump_every_phase()
+    test_landing_probe_platform()
+    test_support_probe_ledge()
     test_real_ceiling_still_cuts()
     test_round2_wall_jump()
     test_spawn_platform_unchanged()
