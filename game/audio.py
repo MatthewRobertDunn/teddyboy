@@ -55,6 +55,7 @@ class Audio:
         self._missing = set()
         self._current = None
         self._requested = None   # last song name asked for (even while muted)
+        self._music_paused = False  # P-pause holds the song for a resume
         if self.enabled:
             try:
                 with open(_MAP_PATH) as f:
@@ -84,6 +85,7 @@ class Audio:
             loops = -1 if key in LOOPING_SONGS else 0
             pygame.mixer.music.play(loops)
             self._current = ('song', key)
+            self._music_paused = False
         except Exception as e:                              # pragma: no cover
             self._warn(path, e)
 
@@ -129,6 +131,26 @@ class Audio:
                 pass
         self._current = None
 
+    def pause_music(self):
+        """Pause the current song (P key).  The track stays loaded so
+        resume_music() can continue from the current position without
+        restarting the OGG file."""
+        self._music_paused = True
+        if self.enabled and self._current is not None:
+            try:
+                pygame.mixer.music.pause()
+            except Exception:
+                pass
+
+    def resume_music(self):
+        """Resume the song held by pause_music() (P key again)."""
+        self._music_paused = False
+        if self.enabled and self._current is not None:
+            try:
+                pygame.mixer.music.unpause()
+            except Exception:
+                pass
+
     def toggle_mute(self):
         self.muted = not self.muted
         if self.muted:
@@ -136,9 +158,15 @@ class Audio:
             if self.enabled:
                 pygame.mixer.stop()
         elif self._requested is not None:
-            # unmute resumes the song that was requested last, instead of
-            # leaving the game silent until the next scene change
-            self.play_song(self._requested)
+            if self._music_paused:
+                # the song was held by the P-pause when it was muted: put it
+                # straight back on hold instead of restarting the track
+                self.play_song(self._requested)
+                self.pause_music()
+            else:
+                # unmute resumes the song that was requested last, instead of
+                # leaving the game silent until the next scene change
+                self.play_song(self._requested)
         return self.muted
 
     # ------------------------------------------------------------- internals

@@ -103,6 +103,37 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
 - Chiptune music + SFX via the extracted PSG data (audio/player.py).
 - No network, no telemetry.
 
+## Pause (P / Esc)
+
+The pause overlay is a thin scene (`scenes/pause.py`) drawn on top of a
+frozen gameplay scene.  Pressing P (or Esc) in `play`, `bonus` or
+`bonusround` switches to the pause scene; pressing P again (or Start)
+returns to the under scene.  Title, intro and game-over never pause.
+
+* **Freeze:** the under scene's `update()` is not called while the pause
+  scene is active, so every simulated value (camera, player, enemies, dice
+  scheduler, TIME bar, animations, scoring, scene transitions) stays
+  byte-identical to the frame the pause was requested on.  The pause check
+  runs *before* `super().update()` and `timer += 1` in `play.py`,
+  `bonus.py` and `bonusround.py`, so the pause frame itself does not
+  advance the frame counter or the timer.
+* **Audio:** `Audio.pause_music()` / `resume_music()` call
+  `mixer.music.pause()` / `unpause()` — the OGG track stays loaded and
+  resumes from its cursor instead of restarting.  Mute (M) during a pause
+  is handled by `toggle_mute()` which re-arms the pause flag when
+  unmuting.
+* **Input:** edge-triggered via `Input.pressed()` (the same mechanism as
+  jump/shoot).  Holding P across the pause boundary cannot re-trigger the
+  edge; keys pressed while paused do not queue jump/shot/movement on
+  resume because `pressed()` only fires on the down→up transition.
+* **Resume:** `App.set_scene()` detects the pause→scene transition and
+  skips `enter()` (which would reload the round), so the live scene object
+  is restored with all of its state intact.
+* **Tests:** `tools/test_pause.py` (10 checks) covers P press/hold/release/
+  re-press, full simulation freeze and exact resume, audio pause/resume,
+  active-scene scope and an unpaused baseline replay digest matching the
+  parent commit.
+
 ## Verification
 - tools/replay.py must reproduce the emulator's behaviour for a fixed input
   script: compare rendered frames against /workspace/d_* reference frames
