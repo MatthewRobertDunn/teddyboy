@@ -15,7 +15,8 @@ Covers:
     enters the 0x13 hit reaction, which runs 38+60 frames then 13 recovery
     frames and returns to state 1;
   * 16x16 geometry;
-  * per-round art: the four rounds that ship species 1 (16/35/39/45) resolve
+  * per-round VRAM placement: the four rounds that ship species 1
+    (16/35/39/45) resolve
     every pose pattern to the native emulator VRAM, and the round-16 native
     framebuffer crop is pixel-exact;
   * shared shrink -> collect -> eyeball lifecycle still works for a
@@ -481,7 +482,7 @@ def test_geometry():
 
 
 # ---------------------------------------------------------------------------
-# 6. per-round art
+# 6. per-round VRAM placement (shared artwork)
 # ---------------------------------------------------------------------------
 def _vram_pattern(vram, pattern):
     blob = vram[pattern * 32:(pattern + 1) * 32]
@@ -540,11 +541,12 @@ def test_per_round_art():
     elif total:
         ok('species-1 per-round art: %d/%d patterns pixel-exact vs VRAM'
            % (total - bad, total))
-    # The visible species-1 art is the same relative art in every round (the
-    # ROM base set and descriptor chunks are static), but the script's VRAM
-    # pattern numbers differ per round (0x63 in 16/39, 0x73 in 35, 0x7B in
-    # 45).  Resolving round-16 numbers on round 45 must give different art -
-    # that is what proves the per-round bank is actually wired.
+    # The species-1 ARTWORK is the same in every round (the ROM base set and
+    # descriptor chunks are static), but the script's VRAM pattern numbers
+    # differ per round (0x63 in 16/39, 0x73 in 35, 0x7B in 45) because C054
+    # accumulates across the round's descriptors.  Resolving round-16 numbers
+    # on round 45 must therefore give different chunks - that is what proves
+    # the per-round bank placement is actually wired.
     w16 = atlas.species1_walk_poses(16)[0][0]
     w45 = atlas.species1_walk_poses(45)[0][0]
     if w16 == w45:
@@ -557,11 +559,22 @@ def test_per_round_art():
     diff = sum(1 for y in range(16) for x in range(16)
                if correct.get_at((x, y)) != wrong.get_at((x, y)))
     if diff == 0:
-        fail('round-16 pattern numbers on round 45 draw the same art '
-             '(per-round bank not wired)')
+        fail('round-16 pattern numbers on round 45 resolve to the same chunk '
+             '(per-round placement not wired)')
     else:
-        ok('per-round bank isolation: round-16 numbers on round 45 differ '
-           'in %d px' % diff)
+        ok('per-round bank placement: round-16 numbers on round 45 resolve to '
+           'a different chunk (%d px differ)' % diff)
+    # and the artwork itself is shared: round 45's own numbers render the
+    # same pixels as round 16's
+    shared = atlas.species1_block(45, w45, pal)
+    ref16 = atlas.species1_block(16, w16, pal)
+    same = sum(1 for y in range(16) for x in range(16)
+               if shared.get_at((x, y)) != ref16.get_at((x, y)))
+    if same:
+        fail('species-1 artwork differs between round 16 and round 45')
+    else:
+        ok('species-1 artwork is round-invariant: round 16 0x63.. and round '
+           '45 0x7B.. render identical pixels')
 
 
 def test_native_crop():

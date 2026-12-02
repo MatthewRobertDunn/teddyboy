@@ -2308,7 +2308,11 @@ class Enemy:
         ANIM_TIMER/RELOAD = 0x0A, so pose 1 = right-facing (mirrored art),
         pose 0 = left-facing, and the frame flips every 10 frames.  Native
         /tmp/sp/g_r1 f00483+ confirms the 10-frame cadence and the pose/art
-        mapping; round 6 (0x48..) has different pattern numbers.
+        mapping.  The ARTWORK is identical in every round - rounds
+        1/6/17/27/38 all render the same pixels - only the script's VRAM
+        pattern numbers differ per round (0x38.. in round 1, 0x48.. in
+        round 6, 0x70.. in round 17) because C054 accumulates across the
+        round's descriptors.
         """
         poses = atlas.species5_poses(self.round)
         if poses is None:
@@ -2387,7 +2391,9 @@ class Enemy:
             # species 1: 16x16, per-round art bank (ROM 0x1572 + script
             # 0xD200 loaded from ROM 0x1658).  Poses come from the handler
             # state; species1_block resolves the script's VRAM numbers to
-            # either the static base set or the per-round descriptor chunks.
+            # the round's reloaded bank (base set and/or descriptor chunks).
+            # The artwork is shared across rounds; only the numeric VRAM
+            # placement of the script differs per round.
             pats = self._species1_patterns()
             img = atlas.species1_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
@@ -2395,7 +2401,8 @@ class Enemy:
         if self.species == 3:
             # species 3: 16x16, per-round art bank (ROM 0x1572).  The pattern
             # sets are the four 8x8 tiles of the 2x2 block; the bank resolves
-            # them to this round's reloaded art.
+            # them to this round's reloaded art (same artwork every round,
+            # different VRAM numbers).
             pats = self._species3_patterns()
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
@@ -2403,7 +2410,8 @@ class Enemy:
         if self.species == 6:
             # species 6: 16x16, per-round art bank (ROM 0x1572).  The pattern
             # sets are the four 8x8 tiles of the 2x2 block; pose 0/1 selects
-            # the facing direction.
+            # the facing direction (same artwork every round, different VRAM
+            # numbers: 0x38.. in round 2, 0x98.. in round 24).
             pats = self._species6_patterns()
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
@@ -2412,14 +2420,17 @@ class Enemy:
             # species 2: 16x16, per-round art bank (ROM 0x1572).  The pattern
             # sets are the four 8x8 tiles of the 2x2 block; pose 0/1 selects
             # the facing direction, and the animation alternates between the
-            # two frames of the 0xD2D7 script every ANIM_TIMER frames.
+            # two frames of the 0xD2D7 script every ANIM_TIMER frames (same
+            # artwork every round, different VRAM numbers).
             pats = self._species2_patterns()
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
             return
         if self.species == 7:
             # species 7: 16x16, per-round art bank (ROM 0x1572 + script
-            # 0xD315).  Pose 0/1 = walk left/right, 2/3 = jump left/right.
+            # 0xD315).  Pose 0/1 = walk left/right, 2/3 = jump left/right
+            # (same artwork every round, different VRAM numbers: 0x38.. in
+            # round 11, 0x78.. in round 47).
             pats = self._species7_patterns()
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
@@ -2427,7 +2438,8 @@ class Enemy:
         if self.species == 4:
             # species 4: 16x16, per-round art bank (ROM 0x1572).  The script
             # 0xD266 has 8 poses x 2 frames; pose 0/1 is the facing direction
-            # (FLAGS3 & 1) and the frame alternates every ANIM_RELOAD (9).
+            # (FLAGS3 & 1) and the frame alternates every ANIM_RELOAD (9)
+            # (same artwork every round, different VRAM numbers).
             pats = self._species4_patterns()
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))               # +1: SMS sprite Y rule
@@ -2435,8 +2447,10 @@ class Enemy:
         if self.species == 5:
             # species 5: 16x24, per-round art bank (ROM 0x1572 + script
             # 0xD328).  Six patterns per pose; pose = facing, frame flips
-            # every ANIM_RELOAD (0x0A) frames.  Round 1/27 share the static
-            # 0x3B.. art, later rounds (e.g. 6, 17, 38) reload different art.
+            # every ANIM_RELOAD (0x0A) frames.  The artwork is one and the
+            # same in every round - rounds 1/6/17/27/38 all render identical
+            # pixels - only the script's VRAM pattern numbers differ
+            # (0x38.. in round 1/27, 0x48.. in round 6, 0x70.. in round 17).
             pats = self._species5_patterns()
             img = atlas.enemy_block(self.round, pats, spr_pal)
             surf.blit(img, (x, y + 1))           # +1: SMS sprite Y rule

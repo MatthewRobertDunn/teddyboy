@@ -3,11 +3,14 @@
 
 Covers the fixes that removed the remaining stale/fallback art paths:
 
-  * species 5 draws its real per-round 16x24 six-pattern script (0xD328) in
-    every round: round 1/27 use the 0x3B../0x43.. art, round 6 reloads
-    0x4B../0x53.. (right) and 0x48../0x50.. (left).  Validated against the
-    native emulator framebuffer crops (evidence/enemy_sprite_frames.json,
-    /tmp/sp/g_r27 + /tmp/sp/g_r6), not just the static atlas;
+  * species 5 draws its real 16x24 six-pattern script (0xD328) in every round
+    it appears in.  The ARTWORK is one and the same in all of them: rounds
+    1/6/17/27/38 render pixel-identical blocks, only the numeric VRAM
+    placement differs - round 1/27 place it at 0x38../0x3B.., round 6 at
+    0x48../0x4B.., round 17 at 0x70../0x73.., because C054 accumulates across
+    the round's descriptors.  Validated against the native emulator
+    framebuffer crops (evidence/enemy_sprite_frames.json, /tmp/sp/g_r27 +
+    /tmp/sp/g_r6), not just the atlas;
   * species 5 facing/pose mapping (pose 1 = mirrored/right, pose 0 = left) and
     the 10-frame ANIM_RELOAD cadence measured on /tmp/sp/g_r1 f00483+;
   * the l2155h walker init (0x2155): ANIM_RELOAD = 0x0A, Y -= 8 on a real
@@ -118,7 +121,7 @@ def _native_crop_check(rec, round_no, pats, label):
 
 
 # ---------------------------------------------------------------------------
-# 1. species 5 per-round art (round 1/27 vs round 6) + native pixels
+# 1. species 5 art: one artwork, per-round VRAM placement + native pixels
 # ---------------------------------------------------------------------------
 def test_species5_per_round_art():
     ev = evidence()
@@ -138,7 +141,7 @@ def test_species5_per_round_art():
         else:
             ok('species 5 round %d: 16x24 pixel-exact vs evidence (0x3B..)'
                % rnd)
-    # round 27's script is the round-1 art (same pattern numbers)
+    # round 27's script equals round 1 (same pattern numbers -> same art)
     s27 = atlas.species5_poses(27)
     s1 = atlas.species5_poses(1)
     if s27 != s1:
@@ -146,7 +149,8 @@ def test_species5_per_round_art():
     else:
         ok('round 27 species-5 script equals round 1 (both 0x38../0x3B..)')
 
-    # Later-round art: round 6 reloads different VRAM numbers.
+    # Later-round placement: round 6 loads the SAME artwork at different
+    # VRAM numbers (C054 accumulates across its descriptors).
     for key, label in (('5_r6_right', 'right/pose1'), ('5_r6_left', 'left/pose0')):
         rec = ev['species'][key]
         pats = tuple(int(p, 16) for p in rec['patterns'])
@@ -167,20 +171,32 @@ def test_species5_per_round_art():
     _native_crop_check(r1, 27, tuple(int(p, 16) for p in r1['patterns']),
                        'species 5 round 27 (=round-1 art)')
 
-    # Isolation: the same pattern numbers draw different art per round.
-    p = (0x48, 0x4A, 0x4C, 0x4E, 0x50, 0x52)
-    if atlas.enemy_block(6, p, pal).get_at((0, 0)) == \
-            atlas.enemy_block(16, p, pal).get_at((0, 0)) and \
-            _surface_indices(atlas.enemy_block(6, p, pal)) == \
-            _surface_indices(atlas.enemy_block(16, p, pal)):
-        fail('species-5 round 6 and round 16 draw identical art for 0x48..')
+    # The artwork is SHARED: round 6's 0x48.. block renders pixel-identical
+    # to round 1's 0x38.. block (pose 0 frame 0).
+    if _surface_indices(atlas.enemy_block(6, (0x48, 0x4A, 0x4C, 0x4E,
+                                              0x50, 0x52), pal)) != \
+            _surface_indices(atlas.enemy_block(1, tuple(s1[0][0]), pal)):
+        fail('species-5 round 6 art differs from round 1 (shared artwork '
+             'broken)')
     else:
-        ok('per-round bank isolation: 0x48.. draws different art in round 6 '
-           'vs round 16')
+        ok('species-5 artwork is round-invariant: round 6 0x48.. renders the '
+           'same pixels as round 1 0x38..')
+
+    # Bank isolation: the same VRAM NUMBERS resolve to different descriptor
+    # chunks per round (round 6's 0x48.. is species-5 art, round 16's 0x48..
+    # is a different species' chunk) - that is placement, not different
+    # species artwork.
+    p = (0x48, 0x4A, 0x4C, 0x4E, 0x50, 0x52)
+    if _surface_indices(atlas.enemy_block(6, p, pal)) == \
+            _surface_indices(atlas.enemy_block(16, p, pal)):
+        fail('rounds 6 and 16 resolve pattern 0x48.. to the same chunk '
+             '(per-round placement not wired)')
+    else:
+        ok('per-round bank isolation: pattern numbers 0x48.. resolve to '
+           'different descriptor chunks in round 6 vs round 16')
 
     # The static round-1 atlas must NOT be used for the round-6 numbers.
     bank6 = atlas.enemy_bank_pattern(6, 0x48)
-    static48 = atlas._json('sprite_patterns.json')['tiles']
     if bank6 is None:
         fail('round 6 bank is missing 0x48')
     else:
@@ -234,21 +250,34 @@ def test_round1_native_sat_patterns():
 
 
 # ---------------------------------------------------------------------------
-# 1c. species 3 art is per round (not the round-11 static table)
+# 1c. species 3: per-round numeric scripts, one shared artwork
 # ---------------------------------------------------------------------------
 def test_species3_per_round_art():
-    # round 17 reloads the same 0x48.. numbers as round 11; round 10 does not.
+    # Round 17 re-uses the 0x48.. numbers round 11 uses; round 10 places the
+    # species-3 script at 0x9E.. instead.  That is the per-round numeric
+    # layout (C054 accumulation), NOT different artwork.
     s10 = atlas.species3_poses(10)
     s17 = atlas.species3_poses(17)
     if s10 is None or s17 is None:
         fail('species-3 script 0xD2EA missing for round 10/17')
         return
     if tuple(s10[1][0]) == tuple(s17[1][0]):
-        fail('round 10 and 17 species-3 walk art are identical')
+        fail('round 10 and 17 species-3 scripts resolve to the same pattern '
+             'numbers (numeric layouts should differ)')
     else:
-        ok('species 3 is per-round: round 10 %s vs round 17 %s'
+        ok('species-3 numeric script layout is per-round: round 10 %s vs '
+           'round 17 %s'
            % (['0x%02X' % p for p in s10[1][0]],
               ['0x%02X' % p for p in s17[1][0]]))
+    # ... and the artwork behind those numbers is pixel-identical.
+    pal = _unique_pal()
+    a = _surface_indices(atlas.enemy_block(10, tuple(s10[1][0]), pal))
+    b = _surface_indices(atlas.enemy_block(17, tuple(s17[1][0]), pal))
+    if a != b:
+        fail('species-3 round 10 and round 17 walk art differ in pixels')
+    else:
+        ok('species-3 artwork is round-invariant: round 10 0x9E.. and round '
+           '17 0x48.. render identical pixels')
     # the walk mapping matches the native SAT: dir right -> script pose 1
     got = _sat_patterns(17, 648, 8, count=4)   # right-facing species-3
     if got is None:
@@ -258,7 +287,7 @@ def test_species3_per_round_art():
              % (got, tuple(s17[1][0])))
     else:
         ok('round-17 native SAT f00648 = species-3 script pose 1 (right)')
-    # end-to-end: round 10 draws the 0x9E../0xA1.. art (no static fallback,
+    # end-to-end: round 10 draws the 0x9E../0xA1.. block (no static fallback,
     # no crash) -- the old table would have raised/looked wrong here.
     e = Enemy(4, 0, 0, species=3, rng=_FixedRng(1))
     e.round = 10
@@ -289,7 +318,7 @@ def test_species3_per_round_art():
         fail('species-3 round-10 draw: %d px differ from the round-10 bank'
              % bad)
     else:
-        ok('species-3 round-10 draw uses the round-10 bank art (0x9E../0xA1..)')
+        ok('species-3 round-10 draw uses the round-10 bank block (0x9E../0xA1..)')
 
 
 # ---------------------------------------------------------------------------
@@ -470,12 +499,11 @@ def test_bank_authoritative():
     else:
         fail('atlas.enemy_pattern silently substituted the static atlas')
     # every script pattern of every species in every shipped round resolves
-    bank = atlas.enemy_bank()
     missing = 0
     checked = 0
     for rnd in range(1, 51):
-        entry = bank.get(str(rnd))
-        for dest, sc in (entry or {}).get('scripts', {}).items():
+        for dest in atlas.enemy_bank().get(str(rnd), {}).get('scripts', {}):
+            sc = atlas.enemy_script(rnd, int(dest, 16))
             for pose in sc['poses']:
                 for frame in pose:
                     for p in frame:

@@ -23,6 +23,12 @@ the VRAM bases, that would swap the art:
    assets/sprite_patterns.json    sprite patterns 0..97 (VRAM 0x0000..;
                                   player 21-44, enemies 56-79, timer bar
                                   5-11, bullet 2)
+   assets/enemy_sprite_atlas.png  every unique 8x8 ENEMY tile ONCE, as an
+                                  8-bit palette PNG whose pixels are SMS
+                                  colour indices 0..15
+   assets/enemy_sprite_banks.json the per-round enemy VRAM bank -> atlas tile
+                                  mapping plus the per-round RAM sprite
+                                  scripts (compact manifest, see below)
 
 The ROM does not keep one background pattern table for the whole game: it
 rewrites tiles 352-375 when the bonus round starts (title logo -> item icons).
@@ -31,9 +37,9 @@ BG_BANK_BONUS and :func:`bg_tile` - and every drawing caller names the bank of
 the screen it paints, so the logo and the icons can never leak into each
 other's screens.
 
-All tile/sprite surfaces are built from the raw 4bpp rows in the JSON so that
-any palette can be applied at load time; they are cached per palette.  Any
-lookup that falls back to a blank surface (missing file/pattern/tile) is
+All tile/sprite surfaces are built from the raw colour indices in the assets
+so that any palette can be applied at load time; they are cached per palette.
+Any lookup that falls back to a blank surface (missing file/pattern/tile) is
 logged once through the warnings module (m14).
 
 There are no pre-rendered sprite PNGs: every 16x24 player/enemy block is
@@ -41,12 +47,21 @@ composed at runtime from sprite_patterns.json through :func:`sprite_pattern`
 (walk/idle/enemy art), :func:`death_pattern` (the ROM's white-ghost copies)
 and :func:`sprite_block`.  The old ``assets/sprites/*.png`` crops and their
 loader were dead and corrupt and have been removed.
+
+The ONE pre-rendered PNG in the pack is the enemy atlas
+``assets/enemy_sprite_atlas.png``: an 8-bit *palette* PNG that stores every
+unique enemy 8x8 tile exactly once as SMS colour indices (0..15, 0 =
+transparent).  It bakes in NO colours - the runtime applies the same dynamic
+CRAM palette to it as to the JSON atlases - and
+``enemy_sprite_banks.json`` maps each round's VRAM pattern numbers onto it.
 """
 import json
 import os
 import warnings
 
 import pygame
+
+from game import indexed_png
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), 'assets')
@@ -417,31 +432,110 @@ def sprite_block(patterns, spr_pal, flip=False):
 # ------------------------------------------------ per-round enemy sprite bank
 # The ROM reloads the enemy sprite patterns every round (loader 0x1572, see
 # docs/pseudocode/enemy-spawn-species.md section 13.3).  assets/
-# sprite_patterns.json only holds the first-seen (round-1) variant, so it
-# cannot draw species 1-4/6/7 in later rounds.  tools/extract_enemy_banks.py
-# decodes the loader into assets/enemy_sprite_banks.json:
+# sprite_patterns.json only holds the round-1 static pattern set, so later
+# rounds need the reloaded bank: tools/extract_enemy_banks.py decodes the
+# loader into a compact asset PAIR:
 #
-#     rounds[R].patterns["<hex vram pattern>"] = 32-byte 4bpp blob hex
+#     assets/enemy_sprite_atlas.png     every unique 8x8 enemy tile ONCE
+#                                       (8-bit palette PNG; each pixel is an
+#                                       SMS colour index 0..15, index 0
+#                                       transparent, so the runtime palette
+#                                       still decides every colour)
+#     assets/enemy_sprite_banks.json    per-round bank/script manifest
 #
-# The bank keys are VRAM pattern numbers 0x38.. (chunk k -> 0x38+2k raw /
-# 0x39+2k bit-reversed).  Rounds 51..100 reuse 1..50 (the loader wraps).
-_ENEMY_BANK = None
+# The 4,646 pattern slots across the 50 rounds hold only 245 distinct 32-byte
+# payloads (139 once horizontal bit-reversed copies are canonicalised), so the
+# old per-round hex+pixel JSON is gone.  The manifest stores, per round:
+#
+#     species    the descriptor/count order the loader walks
+#     base_set   the VRAM pattern the 32-tile count-1 base set lands on
+#     patterns   one atlas tile reference per VRAM pattern from 0x38;
+#                tile_id | 0x100 = the ROM loaded the mirrored (bit-reversed)
+#                copy, which is the exact horizontal flip of the stored tile
+#     scripts    per RAM destination, the flat pose/frame pattern numbers
+#                (width/height/frame_count live once in _meta.scripts)
+#
+# The ARTWORK is shared: each species has exactly one animation-script
+# artwork, identical in every round that loads it.  What differs per round is
+# the numeric VRAM placement (and with it the script's pattern numbers), which
+# is what the ROM/native SAT needs.  Rounds 51..100 reuse 1..50 (the loader
+# wraps).
+_ENEMY_MANIFEST = None
+_ENEMY_ATLAS = None
+_enemy_tile_cache = {}
+
+
+def _enemy_manifest():
+    """The whole enemy_sprite_banks.json document (manifest, not just rounds)."""
+    global _ENEMY_MANIFEST
+    if _ENEMY_MANIFEST is None:
+        _ENEMY_MANIFEST = _json('enemy_sprite_banks.json')
+    return _ENEMY_MANIFEST
 
 
 def enemy_bank():
-    global _ENEMY_BANK
-    if _ENEMY_BANK is None:
-        _ENEMY_BANK = _json('enemy_sprite_banks.json').get('rounds', {})
-    return _ENEMY_BANK
+    """The per-round enemy bank entries of the manifest (rounds 1..50)."""
+    return _enemy_manifest().get('rounds', {})
 
 
-def enemy_bank_pattern(round_no, pattern):
-    """(32-byte hex blob) for a VRAM pattern in a round's enemy bank, or None.
+def _enemy_atlas():
+    """(width, height, rows of palette indices) of the atlas PNG, read once."""
+    global _ENEMY_ATLAS
+    if _ENEMY_ATLAS is None:
+        path = os.path.join(ASSETS, 'enemy_sprite_atlas.png')
+        try:
+            _ENEMY_ATLAS = indexed_png.read(path)[:3]
+        except (OSError, ValueError) as e:
+            _warn_once('file:enemy_sprite_atlas.png',
+                       'enemy sprite atlas %s unreadable (%s)' % (path, e))
+            _ENEMY_ATLAS = (0, 0, [])
+    return _ENEMY_ATLAS
+
+
+def _enemy_tile_rows(tile_id, flip):
+    """8 rows of 8 hex colour indices for one atlas tile.
+
+    ``flip`` returns the horizontal mirror of the stored tile - the exact
+    bit-reversed 4bpp copy the ROM writes for every odd pattern of a chunk.
+    """
+    key = (tile_id, bool(flip))
+    if key in _enemy_tile_cache:
+        return _enemy_tile_cache[key]
+    w, h, rows = _enemy_atlas()
+    tiles = _enemy_manifest().get('tiles', [])
+    if tile_id >= len(tiles) or not rows:
+        raise KeyError('enemy sprite atlas has no tile %d' % tile_id)
+    col, row, _species = tiles[tile_id]
+    out = []
+    for y in range(TILE):
+        line = rows[row * TILE + y][col * TILE:col * TILE + TILE]
+        if flip:
+            line = line[::-1]
+        out.append(''.join('%x' % v for v in line))
+    _enemy_tile_cache[key] = out
+    return out
+
+
+def _rows_to_hex(rows):
+    """8 rows of 8 colour indices -> 32-byte 4bpp planar SMS pattern hex."""
+    out = bytearray()
+    for line in rows:
+        planes = [0, 0, 0, 0]
+        for x, ch in enumerate(line):
+            v = int(ch, 16)
+            bit = 7 - x
+            for p in range(4):
+                if v & (1 << p):
+                    planes[p] |= 1 << bit
+        out.extend(planes)
+    return out.hex()
+
+
+def _enemy_ref(round_no, pattern):
+    """(tile id, flip) for a VRAM pattern in a round's bank, or None.
 
     ``round_no`` is the 1-based round; rounds 51..100 wrap to 1..50 exactly
-    like the ROM loader (0x0E36 ``cp 0x33 / sub 0x32``).  Returns None when
-    the round's descriptor sequence does not load that pattern, so callers can
-    fall back to the static atlas instead of inventing art.
+    like the ROM loader (0x0E36 ``cp 0x33 / sub 0x32``).
     """
     if round_no is None:
         return None
@@ -453,10 +547,34 @@ def enemy_bank_pattern(round_no, pattern):
     entry = enemy_bank().get(str(r))
     if not entry:
         return None
-    return entry['patterns'].get('%02x' % (pattern & 0xFF))
+    base = _enemy_manifest().get('_meta', {}).get('pattern_base', 0x38)
+    i = (pattern & 0xFF) - base
+    refs = entry.get('patterns', [])
+    if i < 0 or i >= len(refs):
+        return None
+    ref = refs[i]
+    return ref & 0xFF, bool(ref & 0x100)
 
 
 _enemy_cache = {}
+
+
+def enemy_bank_pattern(round_no, pattern):
+    """(32-byte hex blob + pixel rows) for a VRAM pattern in a round, or None.
+
+    The blob is decoded straight out of the atlas PNG (``_rows_to_hex``), so a
+    caller that compares it with the native VRAM compares the *stored pixels*.
+    Returns None when the round's descriptor sequence does not load that
+    pattern, so callers can fall back to the static atlas instead of inventing
+    art.
+    """
+    if round_no is None:
+        return None
+    ref = _enemy_ref(round_no, pattern)
+    if ref is None:
+        return None
+    rows = _enemy_tile_rows(*ref)
+    return {'hex': _rows_to_hex(rows), 'pixels': rows}
 
 
 def enemy_pattern(round_no, pattern, spr_pal):
@@ -473,29 +591,14 @@ def enemy_pattern(round_no, pattern, spr_pal):
     if round_no is None:
         raise ValueError('enemy art needs a round (got None) for pattern 0x%02X'
                          % (pattern & 0xFF))
-    entry = enemy_bank_pattern(round_no, pattern)
-    if entry is None:
+    ref = _enemy_ref(round_no, pattern)
+    if ref is None:
         raise KeyError('round %d enemy bank has no pattern 0x%02X'
                        % (int(round_no), pattern & 0xFF))
     key = (round_no, pattern, tuple(spr_pal))
     if key not in _enemy_cache:
-        rows = entry.get('pixels')
-        if rows is None:
-            # legacy asset without the decoded grid: decode the 4bpp planar
-            # blob here (MSB-first, the SMS VDP order)
-            blob = entry['hex']
-            rows = []
-            for y in range(8):
-                p0, p1, p2, p3 = (int(blob[y * 8 + k:y * 8 + k + 2], 16)
-                                  for k in (0, 2, 4, 6))
-                row = []
-                for x in range(8):
-                    bit = 7 - x
-                    v = ((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1) | \
-                        (((p2 >> bit) & 1) << 2) | (((p3 >> bit) & 1) << 3)
-                    row.append('%x' % v)
-                rows.append(''.join(row))
-        _enemy_cache[key] = _surface(rows, spr_pal, transparent_first=True)
+        _enemy_cache[key] = _surface(_enemy_tile_rows(*ref), spr_pal,
+                                     transparent_first=True)
     return _enemy_cache[key]
 
 
@@ -528,10 +631,13 @@ def enemy_block(round_no, patterns, spr_pal, flip=False):
 # The 0x1572 loader also copies each species' sprite script into RAM
 # (species 1 -> 0xD200 with a transient/hit segment at 0xD21B, species 6 ->
 # 0xD2CC, ...).  tools/extract_enemy_banks.py decodes those scripts per round
-# and stores them in assets/enemy_sprite_banks.json under
-# ``rounds[R].scripts["<hex dest>"]`` as parsed ``poses[pose][frame]`` lists of
-# VRAM pattern numbers.  These are the single source of truth for the enemy
-# pattern sets -- there are no hardcoded pattern tables in constants.
+# and stores their flat pose/frame pattern numbers in
+# ``enemy_sprite_banks.json`` under ``rounds[R].scripts["<hex dest>"]``; the
+# per-script width/height/frame_count live once in ``_meta.scripts`` because
+# they are the same in every round.  These are the single source of truth for
+# the enemy pattern sets -- there are no hardcoded pattern tables in constants.
+# Only the pattern NUMBERS are per-round; the artwork the numbers point at is
+# one and the same for a species in every round that loads it.
 def enemy_script(round_no, dest):
     """Parsed RAM sprite script at ``dest`` for ``round_no`` (or None).
 
@@ -549,7 +655,26 @@ def enemy_script(round_no, dest):
     entry = enemy_bank().get(str(r))
     if not entry:
         return None
-    return entry.get('scripts', {}).get('%x' % dest)
+    flat = entry.get('scripts', {}).get('%x' % dest)
+    if flat is None:
+        return None
+    shape = _enemy_manifest().get('_meta', {}).get('scripts', {}).get(
+        '%x' % dest)
+    if shape is None:
+        raise KeyError('manifest has no shape for script 0x%X' % dest)
+    width, height, frames = shape['width'], shape['height'], shape['frames']
+    tiles = width * height
+    stride = frames * tiles
+    if len(flat) % stride:
+        raise KeyError('script 0x%X: %d patterns do not fit its shape'
+                       % (dest, len(flat)))
+    nposes = len(flat) // stride
+    poses = [[list(flat[(p * frames + f) * tiles:
+                        (p * frames + f + 1) * tiles])
+              for f in range(frames)] for p in range(nposes)]
+    return {'species': shape['species'], 'width': width, 'height': height,
+            'frames': frames, 'poses': poses,
+            'hex': bytes([width, height, frames] + list(flat)).hex()}
 
 
 def species1_walk_poses(round_no):

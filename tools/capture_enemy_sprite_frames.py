@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Capture representative live-VRAM enemy sprite frames for the contact sheet.
 
-The enemy sprite bank at VRAM patterns 0x30..0x67 is *reloaded per round* (it is
-static inside a round, but a different art set is present in round 1, round 2,
-round 16, ...).  ``assets/sprite_patterns.json`` only stores the first variant it
-saw for each VRAM pattern number, so it cannot be used as the source for a
-ROM-accurate per-species sheet.  This tool records, for each species, one real
+The enemy sprite bank at VRAM patterns 0x30..0x67 is *re-placed per round* (it is
+static inside a round, but the descriptor order of round 1, round 2, round 16,
+... loads different chunks at those pattern numbers).  The species' ARTWORK is
+one and the same in every round - only the numeric VRAM placement moves - and
+`assets/sprite_patterns.json` only stores the round-1 variant it saw for each
+VRAM pattern number, so it cannot be used as the source for a ROM-accurate
+per-species sheet.  This tool records, for each species, one real
 emulator frame that displays the species' most frequent sprite set, together
 with the exact bytes needed to decode it:
 
@@ -374,10 +376,11 @@ def main(argv=None):
     doc = {
         "_meta": {
             "purpose": ("Representative live-VRAM frames for the enemy species "
-                        "contact sheet. The enemy sprite bank is reloaded per "
-                        "round, so assets/sprite_patterns.json (first-seen "
-                        "variant per VRAM number) cannot supply ROM-accurate art "
-                        "for every species."),
+                        "contact sheet. The enemy sprite bank is re-placed per "
+                        "round (different descriptor order), so "
+                        "assets/sprite_patterns.json (round-1 variant per VRAM "
+                        "number) cannot supply ROM-accurate art for every "
+                        "species."),
             "capture_tool": "tools/capture_enemy_sprite_frames.py",
             "dump_layout": "VRAM 0x4000 | CRAM 32 | VDP regs 16 | RAM 0x2000",
             "sprite_palette": ("CRAM bytes 16..31; one byte per colour, "

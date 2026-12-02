@@ -11,9 +11,10 @@ Covers:
   * group-spawn delay band (0xD000, 0x2326): values 1/5/9/13 and the
     decrement path;
   * player contact, bullet -> shrink, shrink -> eyeball lifecycle;
-  * 16x16 geometry and per-round art: round 2 pixel-exact against the
-    evidence crop, round 24 pixel-exact against the native emulator
-    framebuffer, and round 2 vs round 24 art isolation;
+  * 16x16 geometry and per-round VRAM placement: round 2 pixel-exact against
+    the evidence crop, round 24 pixel-exact against the native emulator
+    framebuffer, and round 2 vs round 24 placement isolation (the shared
+    species-6 artwork resolves at different VRAM numbers per round);
   * species 8 still remaps to 7, species 3/5 dispatch unchanged.
 
 Usage:  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tools/test_enemy_species_6.py
@@ -602,7 +603,12 @@ def test_selector_uses_script():
 
 
 def test_art_rounds_differ():
-    """Round 2 and round 24 must draw different art at the same pattern numbers."""
+    """Per-round VRAM placement: the same numbers, different descriptor chunks.
+
+    The species-6 ARTWORK is shared (round 2 and round 24 render identical
+    pixels from their own script numbers); what differs is the numeric VRAM
+    layout, so the same pattern numbers point at different chunks per round.
+    """
     pal = [(i * 16, 0, 0) for i in range(16)]
     pats = tuple(atlas.species6_poses(2)[0][0])
     s2 = atlas.enemy_block(2, pats, pal)
@@ -610,9 +616,23 @@ def test_art_rounds_differ():
     diff = sum(1 for y in range(16) for x in range(16)
                if s2.get_at((x, y)) != s24.get_at((x, y)))
     if diff == 0:
-        fail('round 2 and round 24 species-6 art identical (bank not wired)')
+        fail('round 2 and round 24 resolve pattern 0x%02x.. to the same chunk '
+             '(per-round placement not wired)' % pats[0])
     else:
-        ok('per-round art isolation: round 2 vs round 24 differ in %d px' % diff)
+        ok('per-round bank placement: pattern numbers 0x%02x.. resolve to '
+           'different chunks in round 2 vs round 24 (%d px differ)'
+           % (pats[0], diff))
+    # the artwork itself is shared: round 24's own script numbers render the
+    # same pixels as round 2's
+    pats24 = tuple(atlas.species6_poses(24)[0][0])
+    diff_shared = sum(1 for y in range(16) for x in range(16)
+                      if s2.get_at((x, y)) !=
+                      atlas.enemy_block(24, pats24, pal).get_at((x, y)))
+    if diff_shared:
+        fail('species-6 artwork differs between round 2 and round 24')
+    else:
+        ok('species-6 artwork is round-invariant: round 2 0x%02x.. and round '
+           '24 0x%02x.. render identical pixels' % (pats[0], pats24[0]))
     # round 24 native patterns are 0x9b/0x99/0x9f/0x9d, not the round-2 set;
     # both must resolve through the bank.
     s24b = atlas.enemy_block(24, (0x9B, 0x99, 0x9F, 0x9D), pal)

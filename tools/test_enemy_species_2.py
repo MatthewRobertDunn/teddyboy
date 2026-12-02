@@ -17,9 +17,10 @@ Covers:
     slot 4, f490..f700: one 10-frame wall bounce + 5 hops with the exact
     R&6 sequence);
   * player contact, bullet -> shrink, shrink -> eyeball lifecycle;
-  * 16x16 geometry and per-round art: round 6 pixel-exact against the
-    evidence crop, round 10 pixel-exact against the native emulator
-    framebuffer, and round 6 vs round 10 art isolation;
+  * 16x16 geometry and per-round VRAM placement: round 6 pixel-exact against
+    the evidence crop, round 10 pixel-exact against the native emulator
+    framebuffer, and round 6 vs round 10 placement isolation (the shared
+    species-2 artwork resolves at different VRAM numbers per round);
   * species 8 still remaps to 7, species 3/5/6 dispatch unchanged.
 
 Usage:  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tools/test_enemy_species_2.py
@@ -659,7 +660,12 @@ def test_selector_uses_script():
 
 
 def test_art_rounds_differ():
-    """Round 6 and round 10 must draw different art at the same pattern numbers."""
+    """Per-round VRAM placement: the same numbers, different descriptor chunks.
+
+    The species-2 ARTWORK is shared (round 6 and round 10 render identical
+    pixels from their own script numbers); what differs is the numeric VRAM
+    layout, so the same pattern numbers point at different chunks per round.
+    """
     pal = [(i * 16, 0, 0) for i in range(16)]
     pats = tuple(atlas.species2_poses(6)[1][0])
     s6 = atlas.enemy_block(6, pats, pal)
@@ -667,9 +673,22 @@ def test_art_rounds_differ():
     diff = sum(1 for y in range(16) for x in range(16)
                if s6.get_at((x, y)) != s10.get_at((x, y)))
     if diff == 0:
-        fail('round 6 and round 10 species-2 art identical (bank not wired)')
+        fail('round 6 and round 10 resolve pattern 0x%02x.. to the same chunk '
+             '(per-round placement not wired)' % pats[0])
     else:
-        ok('per-round art isolation: round 6 vs round 10 differ in %d px' % diff)
+        ok('per-round bank placement: pattern numbers 0x%02x.. resolve to '
+           'different chunks in round 6 vs round 10 (%d px differ)' % (pats[0], diff))
+    # the artwork itself is shared: round 10's own script numbers render the
+    # same pixels as round 6's
+    pats10 = tuple(atlas.species2_poses(10)[1][0])
+    diff_shared = sum(1 for y in range(16) for x in range(16)
+                      if s6.get_at((x, y)) !=
+                      atlas.enemy_block(10, pats10, pal).get_at((x, y)))
+    if diff_shared:
+        fail('species-2 artwork differs between round 6 and round 10')
+    else:
+        ok('species-2 artwork is round-invariant: round 6 0x%02x.. and round '
+           '10 0x%02x.. render identical pixels' % (pats[0], pats10[0]))
     # round-10 native patterns resolve to a distinct block
     s10b = atlas.enemy_block(10, (0xD1, 0xCF, 0xD5, 0xD3), pal)
     diff2 = sum(1 for y in range(16) for x in range(16)

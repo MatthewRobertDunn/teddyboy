@@ -136,10 +136,14 @@ Two sprite caveats verified while rebuilding the contact sheet:
 * The IDs above are **SAT/VRAM pattern numbers**, not indices into
   `assets/sprite_patterns.json`. The atlas is not VRAM-ordered (atlas index 48
   holds VRAM pattern 0x38, index 51 holds 0x3B, ...).
-* The art behind a pattern number is **reloaded per round**: the 0x30–0x67 bank
+* The art behind a pattern number is **re-placed per round**: the 0x30–0x67 bank
   is static inside a round (checked at frames 480–840 in rounds 1, 2, 16 and 27)
-  but differs between rounds (e.g. VRAM 0x38 is the blue round-1 walker and the
-  black spider in round 16). `sprite_patterns.json` stores only the first-seen
+  but the numeric mapping differs between rounds (e.g. VRAM 0x38 holds the blue
+  round-1 walker and, in round 16, whatever that round's descriptor sequence
+  loads there - a different species' chunk).  This is a per-round VRAM
+  *placement* rule, not different per-round artwork: every species draws one and
+  the same artwork in every round that loads it (all 50 rounds verified in
+  `tools/test_enemy_banks.py`).  `sprite_patterns.json` stores only the round-1
   variant per VRAM number, so it cannot be used as a per-species source. See §7.
 
 ### Behaviour differences that matter
@@ -257,24 +261,33 @@ The ROM reloads the enemy sprite bank every round (loader 0x1572).  Section
 it: the VDP address is set once at 0x0700 (sprite pattern 0x38), the
 per-round pointer table (0x0F5F + 2·round) selects a descriptor sequence
 (0x15D4 + 8·(count−1)), and each 0x20-byte source chunk is written to pattern
-`0x38+2k` (raw) and `0x39+2k` (bit-reversed).  The tool writes
-`assets/enemy_sprite_banks.json` (50 rounds; 51-100 wrap to 1-50).
+`0x38+2k` (raw) and `0x39+2k` (bit-reversed).  The tool writes the compact
+pair `assets/enemy_sprite_atlas.png` (139 unique 8x8 tiles as SMS colour
+indices, one species row-band per species) + `assets/enemy_sprite_banks.json`
+(per-round bank -> atlas-tile mapping and scripts; 50 rounds, 51-100 wrap to
+1-50).  The 4,646 per-round pattern slots are covered by those 139 tiles
+(245 distinct payloads before the horizontal bit-reversed copies are folded).
 
 `game/atlas.py` gains `enemy_pattern(round, pattern, pal)` /
 `enemy_block(round, patterns, pal)` and the species-3 draw path uses them.
 Validated **pixel-for-pixel** against the native emulator framebuffer crops:
 species 3 round 11 (196 opaque px, 0 mismatches) and species 5 round 27 (198
-opaque px, 0 mismatches).  Round 11 and round 10 draw different art at the
-same pattern numbers (199 px differ), so the per-round bank is genuinely
-wired.
+opaque px, 0 mismatches).  The ARTWORK is shared: each species renders one and
+the same pixels in every round that loads it (all 9 scripts × all 50 rounds
+verified against the ROM, `tools/test_enemy_banks.py`).  What differs per
+round is the numeric VRAM layout - round 11 and round 10 resolve the same
+pattern numbers (199 px of a composed block differ) to different descriptor
+chunks, which is exactly what the ROM/native SAT needs and what proves the
+per-round bank placement is wired.
 
 **Coverage caveat**: the species→pattern-number map is taken from the
 evidence capture (round 11 for species 3, round 27 for species 5).  A round
-whose descriptor sequence places different art at those pattern numbers will
-render that art — which is the actual ROM VRAM state, but the species'
-intended art for that round is not separately decoded.  The interface
-(`atlas.enemy_pattern` / `enemy_block`) is the narrow extension point; no
-all-round species-art selector is claimed.
+whose descriptor sequence places different chunks at those pattern numbers
+renders those chunks — which is the actual ROM VRAM state; since every
+species' artwork is round-invariant, the composed block is still that
+species' intended art.  The interface (`atlas.enemy_pattern` /
+`enemy_block`) is the narrow extension point; no all-round species-art
+selector is claimed.
 
 ### 5.4 Status table
 
@@ -356,8 +369,9 @@ identical in all 50 rounds; only index 0 (the backdrop) changes per round.
 IDs directly as `assets/sprite_patterns.json` atlas indices (`tiles[str(p)]`)
 and labelled the top grid by atlas index. The atlas is not VRAM-ordered
 (atlas index 48 = VRAM 0x38, 51 = 0x3B, 60 = 0x43, ...). Worse, it stores only
-one art variant per VRAM number (first seen, round 1) and has no entries at all
-for VRAM patterns 0x50–0x67, while the enemy bank is reloaded per round.
+one art variant per VRAM number (round 1) and has no entries at all
+for VRAM patterns 0x50–0x67, while the enemy bank is re-placed per round (the
+species' artwork is shared across rounds; the numeric VRAM placement is not).
 Cross-check of the 30 pattern blobs used by the seven representative strips:
 **5 match the atlas, 25 differ, 0 are absent**.
 
@@ -429,18 +443,24 @@ Both tools are deterministic (byte-identical JSON / PNG on re-run).
    decremented at hatch (`sub_079CH`), but which die class consumes how many
    shots is a gameplay rule outside this branch's scope and was not traced.
 4. **ROM source/encoding of the per-round enemy sprite bank.** *Resolved*
-   (`feat-enemy-species-core`): `tools/extract_enemy_banks.py` decodes the
+   (`feat-enemy-species-core`, asset modernized in
+   `modernize-sprite-assets`): `tools/extract_enemy_banks.py` decodes the
    loader 0x1572 - the per-round pointer table 0x0F5F selects a descriptor
    sequence (0x15D4 + 8·(count−1)), the VDP address is set once at 0x0700
    (pattern 0x38), and each 0x20-byte source chunk goes to pattern 0x38+2k
-   (raw) and 0x39+2k (bit-reversed).  Written to
-   `assets/enemy_sprite_banks.json` for rounds 1-50 (51-100 wrap).  Validated
-   byte-exactly against the evidence ROM offsets.
+   (raw) and 0x39+2k (bit-reversed).  Written as the compact pair
+   `assets/enemy_sprite_atlas.png` (every unique 8x8 tile once, SMS colour
+   indices) + `assets/enemy_sprite_banks.json` (per-round bank/script
+   manifest) for rounds 1-50 (51-100 wrap).  Validated byte-exactly against
+   the evidence ROM offsets and the native VRAM/RAM dumps for all 50 rounds;
+   only 139 distinct payloads cover the 4,646 pattern slots.
 5. **Engine enemy art for rounds > 1.** *Resolved for species 3*:
    `game/atlas.py` now has `enemy_pattern` / `enemy_block` backed by the
    per-round bank, and the species-3 draw path uses it (round 11/27 native
-   crops pixel-exact).  Species 5 keeps its exact round-1 art.  The
-   species→pattern-number map is still taken from the evidence capture, so a
-   round that loads a different descriptor sequence renders whatever the ROM
-   VRAM holds at those pattern numbers; the species-specific selector for all
+   crops pixel-exact).  Species 5 keeps its exact round-1 art (identical in
+   every round).  The species→pattern-number map is still taken from the
+   evidence capture, so a round that loads a different descriptor sequence
+   renders whatever the ROM VRAM holds at those pattern numbers; since every
+   species' artwork is round-invariant that block is still the species'
+   intended art.  The species-specific selector for all
    50 rounds is not claimed.  Species 1/2/4/6/7 remain unimplemented.

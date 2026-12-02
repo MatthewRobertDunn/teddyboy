@@ -13,9 +13,11 @@ Covers:
   * species-3 terrain probe (0x21ED) holds still on solid ground;
   * 16x16 species-3 vs 16x24 species-5 hit box / draw geometry;
   * species 8 -> 7 remap (ROM 0x07B0) and invalid type 15 has no behaviour;
-  * per-round enemy art: round-11 species 3 and round-27 species 5 composed
-    blocks match evidence/enemy_sprite_frames.json pixel-for-pixel, and two
-    rounds with the same pattern numbers render different art;
+  * per-round enemy bank placement: round-11 species 3 and round-27 species 5
+    composed blocks match evidence/enemy_sprite_frames.json pixel-for-pixel;
+    the species ARTWORK is one and the same in every round (shared pixels),
+    while the same numeric pattern numbers resolve to different descriptor
+    chunks per round (the numeric VRAM layout the ROM/native SAT needs);
   * the shared shrink/eyeball lifecycle still works for a species-3 monster.
 
 Usage:  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tools/test_enemy_species.py
@@ -539,17 +541,22 @@ def test_per_round_art():
         else:
             ok('species %s round %d: %d opaque px pixel-exact vs the native '
                'emulator framebuffer crop' % (sp, rnd, opaque))
-    # per-round isolation: the same pattern numbers draw different art
+    # per-round placement: the same pattern numbers point at different
+    # descriptor chunks in round 11 and round 10 (the species-3 artwork
+    # itself is shared - each round's own script numbers render identical
+    # pixels, see test_enemy_banks.py).
     s11 = atlas.enemy_block(11, C.SPECIES3_PATTERNS[(0, 0)], pal)
     s10 = atlas.enemy_block(10, C.SPECIES3_PATTERNS[(0, 0)], pal)
     diff = sum(1 for y in range(16) for x in range(16)
                if s11.get_at((x, y)) != s10.get_at((x, y)))
     if diff == 0:
-        fail('round 11 and round 10 draw identical species-3 art (per-round '
-             'bank not wired)')
+        fail('round 11 and round 10 resolve pattern 0x%02x.. to the same '
+             'chunk (per-round placement not wired)'
+             % C.SPECIES3_PATTERNS[(0, 0)][0])
     else:
-        ok('per-round art isolation: round 11 vs round 10 differ in %d px'
-           % diff)
+        ok('per-round bank placement: pattern numbers 0x%02x.. resolve to '
+           'different chunks in round 11 vs round 10 (%d px differ)'
+           % (C.SPECIES3_PATTERNS[(0, 0)][0], diff))
     # rounds 51..100 wrap to 1..50 exactly like the loader
     s51 = atlas.enemy_block(51, C.SPECIES3_PATTERNS[(0, 0)], pal)
     s1 = atlas.enemy_block(1, C.SPECIES3_PATTERNS[(0, 0)], pal)

@@ -17,10 +17,13 @@ recoloured by hand and no mask is invented - palette index 0 is the hardware
 transparent colour.
 
 Why not ``assets/sprite_patterns.json``?  The enemy sprite bank at VRAM
-patterns 0x30..0x67 is reloaded per round (static inside a round, different art
-in round 1 / 2 / 16 / ...), while the atlas stores only the first-seen variant
-for each VRAM pattern number.  Using it as an index also confused VRAM pattern
-numbers with atlas indices.  The cross-check below reports both problems.
+patterns 0x30..0x67 is re-placed per round (static inside a round, but each
+round's descriptor order loads different chunks at those pattern numbers:
+round 1 / 2 / 16 / ...), while the atlas stores only the round-1 variant
+for each VRAM pattern number.  (The species' artwork itself is shared across
+rounds; only the numeric VRAM placement moves.)  Using sprite_patterns.json as
+an index also confused VRAM pattern numbers with atlas indices.  The
+cross-check below reports both problems.
 
 Usage: python3 tools/extract_enemy_sprites.py [out_png]
 """
@@ -213,10 +216,10 @@ def main():
             d.line([x, y - 1, x + 21, y + 20], fill=(255, 0, 255))
     y += 40
     d.text((pad, y),
-           "Pattern IDs are SAT/VRAM numbers (row-major TL,TR,BL,BR). The art behind a pattern number "
-           "is reloaded per round,", fill=(160, 160, 160), font=f_small)
+           "Pattern IDs are SAT/VRAM numbers (row-major TL,TR,BL,BR). The chunk behind a pattern number "
+           "is re-placed per round,", fill=(160, 160, 160), font=f_small)
     d.text((pad, y + 12),
-           "so the same tuple can show different art in a different round; each strip names its source frame.",
+           "so the same tuple resolves to a different chunk in another round; each strip names its source frame.",
            fill=(160, 160, 160), font=f_small)
 
     # ------------------------------------------------------------- species rows

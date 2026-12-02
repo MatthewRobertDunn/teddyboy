@@ -17,9 +17,10 @@ Covers:
     round-47 species-8 remap (evidence/species7_round47_remap_trace.json);
   * direction flip when the monster lands back on its take-off X (0x2478);
   * player contact, bullet -> shrink, shrink -> eyeball lifecycle;
-  * 16x16 geometry and per-round art: round 11 pixel-exact against the
-    evidence crop, round 47 pixel-exact against the native emulator
-    framebuffer, and round 11 vs round 47 art isolation;
+  * 16x16 geometry and per-round VRAM placement: round 11 pixel-exact
+    against the evidence crop, round 47 pixel-exact against the native
+    emulator framebuffer, and round 11 vs round 47 placement isolation (the
+    shared species-7 artwork resolves at different VRAM numbers per round);
   * species 8 still remaps to 7 and species 1/3/5/6 dispatch unchanged.
 
 Usage:  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tools/test_enemy_species_7.py
@@ -840,17 +841,35 @@ def test_selector_uses_script():
             return
         ok('round %d selector: 4 poses from the 0xD315 script (0x%02x..)'
            % (rnd, want[0][0]))
-    # round 11 vs round 47 art must actually differ at the same pattern number
+    # Per-round PLACEMENT: the same pattern numbers point at different
+    # descriptor chunks in round 11 and round 47.  The species-7 artwork
+    # itself is shared - each round's own script numbers render identical
+    # pixels (pose for pose, 0..3).
     pal = [(i * 16, 0, 0) for i in range(16)]
     s11 = atlas.enemy_block(11, (0x43, 0x41, 0x47, 0x45), pal)
     s47 = atlas.enemy_block(47, (0x43, 0x41, 0x47, 0x45), pal)
     diff = sum(1 for y in range(16) for x in range(16)
                if s11.get_at((x, y)) != s47.get_at((x, y)))
     if diff == 0:
-        fail('round 11 and round 47 species-7 art identical (bank not wired)')
+        fail('round 11 and round 47 resolve pattern 0x43.. to the same chunk '
+             '(per-round placement not wired)')
     else:
-        ok('per-round art isolation: round 11 vs round 47 differ in %d px'
-           % diff)
+        ok('per-round bank placement: pattern numbers 0x43.. resolve to '
+           'different chunks in round 11 vs round 47 (%d px differ)' % diff)
+    for pose in range(4):
+        shared = atlas.enemy_block(47,
+                                   tuple(atlas.species7_poses(47)[pose][0]),
+                                   pal)
+        ref = atlas.enemy_block(11,
+                                tuple(atlas.species7_poses(11)[pose][0]), pal)
+        diff_shared = sum(1 for y in range(16) for x in range(16)
+                          if shared.get_at((x, y)) != ref.get_at((x, y)))
+        if diff_shared:
+            fail('species-7 pose %d artwork differs between round 11 and '
+                 'round 47' % pose)
+        else:
+            ok('species-7 pose %d artwork is round-invariant: round 11 and '
+               'round 47 render identical pixels' % pose)
 
 
 def test_draw_uses_round_bank():

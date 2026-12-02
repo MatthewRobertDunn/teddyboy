@@ -259,7 +259,8 @@ PLAYER_PATTERNS_FLOAT_C = (33, 34, 35, 36, 37, 38)
 # and are pixel-identical to the emulator VRAM.  NOTE: the live species-5
 # draw path now reads the per-round 0xD328 script through atlas.enemy_block,
 # so these two tuples are a documented round-1 reference only (see
-# SPECIES5_PATTERNS_A/B below), not used for drawing.
+# SPECIES5_PATTERNS_A/B below), not used for drawing.  The species-5 artwork
+# is identical in every round; only the script's VRAM numbers move.
 ENEMY_PATTERN_OFFSET = 0x2F
 ENEMY_WALK_A = (59, 57, 63, 61, 67, 65)
 ENEMY_WALK_B = (71, 69, 75, 73, 79, 77)
@@ -384,11 +385,12 @@ SPECIES3_HIT_ANIM_RELOAD = 1    # ROM 0x2243: ANIM_RELOAD = 1
 SPECIES3_HIT_SHRINK_AT = 8      # ROM 0x222C/0x222E: TIMER16 == 8 -> shrink
 # Round-11 species-3 walk VRAM numbers, kept as a documented reference for the
 # evidence crop (evidence/species_frames/sp3_r11_f00780.png) and the
-# per-round-isolation test.  The live draw path reads the per-round 0xD2EA
+# per-round-placement test.  The live draw path reads the per-round 0xD2EA
 # script through atlas.species3_poses instead, so these numbers are NOT used
-# for drawing: the same script expands to 0x9E.. in round 10 and 0x93.. in
-# round 20, and the old (2, *) hit entries here (0x40..) were species-7 art,
-# not the script's poses 2/3/4.
+# for drawing: the same script (and the same artwork) is placed at 0x9E.. in
+# round 10 and 0x93.. in round 20 - only the numeric VRAM layout differs, the
+# species-3 pixels are identical in every round - and the old (2, *) hit
+# entries here (0x40..) were species-7 art, not the script's poses 2/3/4.
 SPECIES3_PATTERNS = {
     (0, 0): (0x48, 0x4A, 0x4C, 0x4E),   # walk A, facing left  (round 11)
     (0, 1): (0x4B, 0x49, 0x4F, 0x4D),   # walk A, facing right (round 11)
@@ -508,7 +510,9 @@ SPECIES1_BOX_TABLE = (
 # 0xD21B transient) by tools/extract_enemy_banks.py and exposed via
 # atlas.species1_walk_poses / species1_transient_poses.  They are NOT
 # duplicated here; tools/test_enemy_banks.py validates them byte-exactly
-# against the native emulator VRAM+RAM dumps.
+# against the native emulator VRAM+RAM dumps.  The artwork behind those
+# numbers is the same in every round (one atlas tile set per species); only
+# the numeric VRAM placement is per-round.
 # ------------------------------------------------------- species 6 (0x2285)
 # Continuous arc/bounce mover.  Init 0x233F: +0x1C = 0x10, script 0xD2CC,
 # ANIM_MODE = 7 (one-shot reload), VX = +-0x0140 (1.25 px/f, 8.8 big-endian

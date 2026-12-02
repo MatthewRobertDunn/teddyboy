@@ -52,8 +52,12 @@ A faithful, reverse-engineered reimplementation of Sega's 1985 Master System gam
         audio.py         thin wrapper over audio/player.py (songs + sfx), mute
       assets/            the extracted asset pack copied from /workspace/assets
                          (bg_patterns*.json, sprite_patterns.json, glyphs.json,
+                         enemy_sprite_atlas.png + enemy_sprite_banks.json,
                          levels.json, rom_data.json, palettes.json; every sprite
-                         block is composed at runtime, there are no PNG crops);
+                         block is composed at runtime, there are no PNG crops -
+                         the one PNG, the enemy atlas, stores SMS palette
+                         indices only, 139 unique 8x8 tiles instead of 4,646
+                         per-round copies);
                          the background patterns are split per ROM pattern set
                          ("banks"): bg_patterns.json is the boot set whose
                          tiles 352-380 are the TEDDY BOY title logo and

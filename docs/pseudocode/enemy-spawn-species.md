@@ -827,9 +827,16 @@ descriptor chunks after it land 0x20 patterns higher.
 
 `tools/extract_enemy_banks.py` implements this decode and
 `tools/test_enemy_banks.py` validates the VRAM patterns **and** the RAM scripts
-byte-exactly against the native Gearsystem dumps for all 50 rounds.  This also
-resolves `enemy-locomotion.md` Appendix C: the walker script at RAM `0xD328` is
-loaded here, not from a static ROM copy.
+byte-exactly against the native Gearsystem dumps for all 50 rounds.  The assets
+it writes are the compact pair `assets/enemy_sprite_atlas.png` (every unique 8x8
+tile once, as SMS colour indices) + `assets/enemy_sprite_banks.json` (per-round
+bank -> atlas-tile mapping and per-round scripts): 4,646 pattern slots over 50
+rounds hold only 245 distinct payloads (139 once bit-reversed copies are
+canonicalised), so each payload is stored once.  Note the numeric layout is
+per-round while the pixels are NOT: the same script resolves to one artwork in
+every round (verified for all 9 scripts).  This also resolves
+`enemy-locomotion.md` Appendix C: the walker script at RAM `0xD328` is loaded
+here, not from a static ROM copy.
 
 ### 13.4 Palette
 

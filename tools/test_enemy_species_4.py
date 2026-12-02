@@ -16,9 +16,11 @@ Covers:
     species4_round46_trace.json, slot 4, f601..f772: wall holds, table
     bounces, the state-0x15 launch/landing and the re-init);
   * player contact, bullet -> shrink, shrink -> eyeball lifecycle;
-  * 16x16 geometry and per-round art: round 46 pixel-exact against the
+  * 16x16 geometry and per-round VRAM placement: round 46 pixel-exact against the
     evidence crop, round 4 pixel-exact against the native emulator
-    framebuffer, and round 4 vs round 46 art isolation;
+    evidence crop, round 4 pixel-exact against the native emulator
+    framebuffer, and round 4 vs round 46 placement isolation (the shared
+    species-4 artwork resolves at different VRAM numbers per round);
   * species 8 still remaps to 7, species 1/2/3/5/6/7 dispatch unchanged.
 
 Usage:  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tools/test_enemy_species_4.py
@@ -717,7 +719,7 @@ def test_species4_lifecycle():
 
 
 # ---------------------------------------------------------------------------
-# 6. per-round art
+# 6. per-round VRAM placement (shared artwork)
 # ---------------------------------------------------------------------------
 def test_art_round46_evidence():
     """Round-46 species 4 (0x3B/0x39/0x3F/0x3D) matches the evidence crop."""
@@ -809,7 +811,12 @@ def test_selector_uses_script():
 
 
 def test_art_rounds_differ():
-    """Round 4 and round 46 must draw different art at the same pattern numbers."""
+    """Per-round VRAM placement: the same numbers, different descriptor chunks.
+
+    The species-4 ARTWORK is shared (round 4 and round 46 render identical
+    pixels from their own script numbers); what differs is the numeric VRAM
+    layout, so the same pattern numbers point at different chunks per round.
+    """
     pal = [(i * 16, 0, 0) for i in range(16)]
     pats = tuple(atlas.species4_poses(46)[0][0])
     s4 = atlas.enemy_block(4, pats, pal)
@@ -817,9 +824,35 @@ def test_art_rounds_differ():
     diff = sum(1 for y in range(16) for x in range(16)
                if s4.get_at((x, y)) != s46.get_at((x, y)))
     if diff == 0:
-        fail('round 4 and round 46 species-4 art identical (bank not wired)')
+        fail('round 4 and round 46 resolve pattern 0x%02x.. to the same chunk '
+             '(per-round placement not wired)' % pats[0])
     else:
-        ok('per-round art isolation: round 4 vs round 46 differ in %d px' % diff)
+        ok('per-round bank placement: pattern numbers 0x%02x.. resolve to '
+           'different chunks in round 4 vs round 46 (%d px differ)'
+           % (pats[0], diff))
+    # the artwork itself is shared: each round's own script numbers render
+    # identical pixels, pose for pose, frame for frame (0xD266 + 0xD2A9)
+    for dest in (atlas.species4_poses, atlas.species4_launch_poses):
+        a4, a46 = dest(4), dest(46)
+        for pose in range(len(a4)):
+            for frame in range(len(a4[pose])):
+                ref = atlas.enemy_block(4, tuple(a4[pose][frame]), pal)
+                other = atlas.enemy_block(46, tuple(a46[pose][frame]), pal)
+                if _diff(ref, other):
+                    fail('%s pose %d frame %d artwork differs between round 4 '
+                         'and round 46' % (dest.__name__, pose, frame))
+                else:
+                    ok('%s pose %d frame %d artwork is round-invariant '
+                       '(round 4 0x%02x.. = round 46 0x%02x.. pixels)'
+                       % (dest.__name__, pose, frame, a4[pose][frame][0],
+                          a46[pose][frame][0]))
+
+
+def _diff(a, b):
+    """1 when two surfaces differ in any pixel."""
+    return sum(1 for y in range(min(a.get_height(), b.get_height()))
+               for x in range(min(a.get_width(), b.get_width()))
+               if a.get_at((x, y)) != b.get_at((x, y)))
 
 
 def test_draw_uses_round_bank():

@@ -57,8 +57,11 @@ DEAD_DIR_OWNERS = ('tools/package.py', 'tools/test_package.py')
 SCAN_SKIP_DIRS = {'.git', '__pycache__', '.pytest_cache', '.mypy_cache',
                   '.ruff_cache', 'build', 'dist', 'verification', 'evidence'}
 
-# Assets that the game needs beyond the atlas JSONs (audio map).
-EXTRA_LIVE_ASSETS = ('assets/audio/audio_map.json',)
+# Assets that the game needs beyond the atlas JSONs: the audio map plus the
+# indexed enemy sprite atlas PNG that game/atlas.py loads through
+# game/indexed_png (it is not a *.json literal, so it is not auto-discovered).
+EXTRA_LIVE_ASSETS = ('assets/audio/audio_map.json',
+                     'assets/enemy_sprite_atlas.png')
 
 
 def atlas_json_names():
