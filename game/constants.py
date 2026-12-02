@@ -855,6 +855,17 @@ FLOOR_FIRE_MAX_TILE = 0x83       # ROM 0x2FE0/0x2FF6: first tile < 0x84 wins
 FLOOR_FIRE_SCAN_X = 124          # ROM 0x2FD2: DE = 0x727C, E = screen X
 FLOOR_FIRE_SCAN_Y = 114          # ROM 0x2FD2: D = screen Y (2 px below feet)
 
+# -------------------------------------------------------- P-PAUSE OVERLAY
+# The remake-only pause screen (the ROM has no pause).  Its font is inked
+# through the atlas recolour API exactly like the bonus tally above:
+# atlas.text(surf, s, x, y, pal, color=INK) expects pal to be a 16-entry CRAM
+# palette (glyph() maps the font art's ink pixels through pal[color]), so a
+# bare RGB tuple can never be passed.  PAUSE_INK is the CRAM index 1 of the
+# 'gameplay' state palette: 0x3F = white, the same ink the ROM gives the font
+# on the round-intro screen (glyph() docstring), so the labels stay readable
+# on the dimmed frame whatever scene is under the overlay.
+PAUSE_INK = 1                            # 'gameplay' CRAM 1 = white font ink
+
 # --------------------------------------------------------------- presentation
 DEFAULT_SCALE = 4
 FPS = 60
