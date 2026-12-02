@@ -193,12 +193,12 @@ class PlayScene(Scene):
 
     # -------------------------------------------------------------- update
     def update(self, inp):
-        super().update(inp)
-        self.timer += 1
         if inp.pressed('pause'):
             return 'pause'
         if inp.pressed('mute'):
             self.audio.toggle_mute()
+        super().update(inp)
+        self.timer += 1
 
         if self.mode == 'play':
             self._update_play(inp)
