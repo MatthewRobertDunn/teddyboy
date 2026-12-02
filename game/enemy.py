@@ -2321,15 +2321,26 @@ class Enemy:
         frame = (self.anim // max(1, self.anim_reload)) % len(frames)
         return tuple(frames[frame])
 
-    def _egg_pattern(self):
-        """The 8x8 emerge/shrink tile for this species (ROM descriptor 0x2016).
+    def _mini_pattern(self):
+        """The per-species 8x8 MINI sprite (ROM descriptor 0x2016).
 
-        Both the emerge state (0x11) and the shrink state (0x0F) set
-        ``+0x07 := (ix+0x11) - 1``, so pose = species-1 into the seven-pattern
-        table SHRINK_PATTERNS.  The old code drew VRAM 0x14 for every species,
-        which is only the species-5 tile.
+        One descriptor covers both the emerge blob (state 0x11, handler
+        0x1CF2) and the post-shot shrunk body (state 0x0F, handler 0x1D94):
+        both enter at 0x1D15, the only place the script is written, and both
+        set ``+0x07 := (ix+0x11) - 1``.  Descriptor 0x2016 in ROM is
+        ``01 01 01`` (1x1, one pattern per pose) followed by the seven pose
+        patterns ``11 0F 10 12 14 0E 13``, so species N wears pattern
+        SHRINK_PATTERNS[N-1] - seven distinct 8x8 miniatures, no shared or
+        fallback art.  Native evidence: evidence/enemy_mini_sprites.json
+        (SAT pattern + framebuffer crop per species, emerge and post-shot).
+
+        Kept as ``_egg_pattern`` too: the emerge blob and the shrunk body are
+        the same ROM tile, so the older name still reads correctly.
         """
         return C.SHRINK_PATTERNS[(self.species - 1) % len(C.SHRINK_PATTERNS)]
+
+    # the emerge blob and the shrunk body are the same descriptor 0x2016 tile
+    _egg_pattern = _mini_pattern
 
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         if self.state == self.COLLECTED:
@@ -2351,13 +2362,26 @@ class Enemy:
             #   species 1 -> 0x11 (g_r16 f00500+), 2 -> 0x0F (g_r3), 3 -> 0x10
             #   (g_r11 f00509+), 4 -> 0x12 (g_r4), 6 -> 0x0E (g_r2) -- 100
             #   rounds scanned, every species' egg constant across rounds.
-            surf.blit(atlas.sprite_pattern(self._egg_pattern(), spr_pal), (x, y))
+            # The tile is drawn at the object's SAT position with the SMS +1
+            # Y rule, exactly like every other sprite: the ROM's sprite writer
+            # (sub_04BBH/sub_055BH) emits SAT Y = object Y - vscroll and the
+            # VDP displays it one row lower.  Verified pixel-exact against the
+            # emulator framebuffer at the SAT position for all seven species
+            # (evidence/enemy_mini_sprites.json -> emerge records, offset
+            # (0, +1)).
+            surf.blit(atlas.sprite_pattern(self._egg_pattern(), spr_pal),
+                      (x, y + 1))
             return
         if self.state in (self.DYING, self.SHRUNK):
             # ROM shrink state 0x0F (0x1D15): the same descriptor 0x2016 at
-            # pose = species-1, centred inside the 16x24 record frame.
+            # pose = species-1, drawn as a single 8x8 at the object's own SAT
+            # position (the ROM rewrites the 1x1 block in place - it does NOT
+            # centre it in the old 16x24 footprint).  Native
+            # /workspace/dice/dyn/shoot2 f01312+ and the poked post-shot
+            # records in evidence/enemy_mini_sprites.json both put the tile at
+            # SAT + (0, +1), the same rule as the walker blocks.
             img = atlas.sprite_pattern(self._egg_pattern(), spr_pal)
-            surf.blit(img, (x + 4, y + 9))     # +1: SMS sprite Y rule
+            surf.blit(img, (x, y + 1))
             return
         if self.species == 1:
             # species 1: 16x16, per-round art bank (ROM 0x1572 + script

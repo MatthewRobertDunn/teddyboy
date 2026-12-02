@@ -188,7 +188,7 @@ walker block; all seven species confirmed in `evidence/enemy_emerge_promotion.js
 | 0x11 | 0x1CF2 | emerging 16-frame ballistic launch (species' 0x2016 egg, pose = species-1) |
 | 1–7 | 0x28BE/0x2367/0x2198/0x25A2/0x2020/0x2285/0x2424 | hatched walkers, one handler per species |
 | 0x0B | — | player-side helper object that mirrors species 5 (not an enemy) |
-| 0x0F | 0x1DC6 | shrunk enemy: ±2 px/f bounce, 840-frame lifetime |
+| 0x0F | 0x1DC6 | shrunk enemy: per-species 0x2016 mini (pose = species-1), ±2 px/f bounce, 840-frame lifetime |
 | 0x10 | 0x2CF2 | eyeball that flies away and despawns |
 
 ---

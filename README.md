@@ -200,8 +200,10 @@ measurement from per-frame emulator dumps).  Highlights:
   3 BCD bytes/entry, points = 10 × entry; the measured monster shoot=10 /
   collect=200 land on entries 1/3).  Per-event values remain SEEDED where the
   ROM event attribution is still open.
-* **Shrink/collect art** uses the small effect sprite (pattern 20) until the
-  real shrink frames are confirmed.
+* **Shrink/collect art** uses the ROM's own per-species 8x8 mini (descriptor
+  `0x2016`, pose = species-1, giving patterns `11 0F 10 12 14 0E 13`), which is
+  the same tile the 16-frame hatch shows.  Verified pixel-exact against the
+  emulator framebuffer for all seven species in both states.
 * **Title colour cycling** cycles three extracted palette states rather than
   the ROM's exact flash sequence (`assets/palettes.json` has the full set).
 * **2P mode** is accepted on the title screen but not implemented (the ROM's

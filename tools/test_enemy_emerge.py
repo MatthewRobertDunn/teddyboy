@@ -312,7 +312,10 @@ def test_promotion_frame_art_engine():
         m.draw(s, 0, pal, 0)
         egg = atlas.sprite_pattern(C.SHRINK_PATTERNS[sp - 1], pal)
         want = [egg.get_at((x, y)) for y in range(8) for x in range(8)]
-        drawn = [s.get_at((x, y)) for y in range(8) for x in range(8)]
+        # the tile is blitted at the object's SAT position + the SMS +1 Y
+        # rule, the same offset every other sprite in the draw path uses
+        # (native evidence/enemy_mini_sprites.json -> render_offset (0, +1))
+        drawn = [s.get_at((x, y + 1)) for y in range(8) for x in range(8)]
         if drawn != want:
             bad.append('species %d hatch frame art != egg 0x%02X'
                        % (sp, C.SHRINK_PATTERNS[sp - 1]))

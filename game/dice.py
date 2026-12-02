@@ -141,7 +141,10 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
                              pose = species-1), then a stationary promotion
                              frame (still the egg), then the species art.
       ALIVE    (types 1-7)  shared Enemy patrol (game/enemy.py); contact kills.
-      SHRUNK   (type 0x0F)  8x8, bounces at +-2 px/frame away from the shooter
+      SHRUNK   (type 0x0F)  the same per-species 8x8 mini (descriptor 0x2016,
+                             pose = species-1), drawn at the object's own SAT
+                             position + the SMS +1 Y rule; bounces at
+                             +-2 px/frame away from the shooter
                              (ROM 0x1D69 +-0x200), lifetime 120+3*240 = 840 f
                              (ROM 0x1DC6); player contact collects it.
       EYEBALL  (type 0x10)  8x8 sprite pattern 0x0C (circular eyeball with
@@ -484,23 +487,22 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
     def draw(self, surf, cam, spr_pal, vscroll=C.VSCROLL_Y):
         if self.state == Enemy.COLLECTED:
             return
-        x, y = self.screen_pos(cam, vscroll)
-        if not self.active:              # EMERGING: 8x8 blob, SAT pattern 20
-            surf.blit(atlas.sprite_pattern(C.DIE_BLOB_PATTERN, spr_pal),
-                      (x - 1, y + 1))    # SAT = (X-1, Y) + the SMS +1 rule
-            return
         if self.state == self.EYEBALL:
             # eyeball bug: 8x8 sprite pattern 0x0C (circular eyeball with
             # pupil, verified against SAT slot 51 at shoot3 f2159).
             # The old code drew BG tile 0x6D which rendered as a red square.
+            # This is a DIFFERENT sprite from the mini - keep it separate.
+            x, y = self.screen_pos(cam, vscroll)
             surf.blit(atlas.sprite_pattern(C.EYEBALL_SPRITE_PATTERN,
                                           spr_pal), (x, y + 1))
             return
-        if self.state == Enemy.SHRUNK:
-            img = atlas.sprite_pattern(C.DIE_BLOB_PATTERN, spr_pal)
-            surf.blit(img, (x + 4, y + 9))
-            return
-        super().draw(surf, cam, spr_pal, vscroll)    # ALIVE walker art
+        # EMERGING (state 0x11) and SHRUNK (state 0x0F) are the ROM's shared
+        # descriptor 0x2016 mini - pose = species-1, one 8x8 tile at the
+        # object's own SAT position + the SMS +1 Y rule.  Delegate to the
+        # base-class path so a dice monster wears the same per-species art
+        # the ROM gives it; the old code hardcoded a single blob pattern
+        # (0x14, which is species 5's tile) for every species here.
+        super().draw(surf, cam, spr_pal, vscroll)    # ALIVE / EMERGING / SHRUNK
 
 
 class DiceManager:

@@ -159,8 +159,10 @@ DIE_MONSTER_SLOTS = 8                    # ROM object records 4-11: the
                                          # budget + live == 8 guarantees a
                                          # free slot whenever a copy is
                                          # placed (see dice._tick).
-DIE_BLOB_PATTERN = 20                    # emerging/shrunk 8x8 SAT pattern
-                                         # (measured sess1 f00680: 1 slot, pat 20)
+# There is no shared "blob" pattern for the emerge/shrunk mini: descriptor
+# 0x2016 gives every species its own 8x8 tile (SHRINK_PATTERNS, pose =
+# species-1).  The old DIE_BLOB_PATTERN = 20 (= 0x14) constant was species 5's
+# tile applied to all seven species and is gone.
 EYEBALL_SPRITE_PATTERN = 0x0C             # 8x8 eyeball bug sprite (SAT pattern,
                                            # measured shoot3 f2159 slot 51).
                                            # The ROM object record stores VRAM
@@ -409,16 +411,23 @@ SPECIES5_PATTERNS_B = (0x44, 0x46, 0x48, 0x4A, 0x4C, 0x4E)
 # the 16x24 walk cycle flips frame every 10 frames (measured f00483->f00493).
 SPECIES5_ANIM_RELOAD = 0x0A
 
-# ------------------------------------------------- shared egg / shrink art
-# ROM sprite descriptor 0x2016 = `01 01 01 11 0f 10 12 14 0e 13` (1x1, stride 1,
-# 7 poses) -- the seven egg/emerge patterns AND the seven shrunk-body
-# patterns.  Both the emerge state (0x11, 0x1CF2) and the shrink state
-# (0x0F, 0x1D15) set +0x07 := (ix+0x11) - 1, i.e. pose = species-1, so the
-# same table serves both.  Native evidence: /tmp/sp/g_r1 f00466-f00482 (the
-# 16-frame egg) draws 0x14 for a species-5 monster; /workspace/dice/dyn/shoot2
-# f01312+ draws 0x14 (SAT slot base 0xE6/0xDA/0x9C) for species-5 shrunk
-# bodies.  The old code drew VRAM pattern 0x14 for every species, which is
-# only correct for species 5.
+# ---------------------------------------------------- per-species mini art
+# ROM sprite descriptor 0x2016 = `01 01 01 11 0f 10 12 14 0e 13` (1x1, one
+# pattern per pose, 7 poses).  This is the per-species MINI sprite: the emerge
+# blob (state 0x11, handler 0x1CF2) and the post-shot shrunk body (state 0x0F,
+# handler 0x1D94) both jump through 0x1D15, the only place the script is
+# written, and both set +0x07 := (ix+0x11) - 1, i.e. pose = species-1.  So
+# species N wears SHRINK_PATTERNS[N-1] - seven distinct 8x8 miniatures.
+#
+# Native evidence (evidence/enemy_mini_sprites.json, tools/capture_enemy_mini.py
+# records the SAT pattern, X/Y and an 8x8 framebuffer crop per species):
+#   emerge  rounds 16/3/11/4/1/2/9 -> 0x11 0F 10 12 14 0E 13
+#   shrunk  the same seven patterns after the ROM's own 0x1D94/0x1D15 init
+#           (real post-shot frames also exist for species 5 in
+#            /workspace/dice/dyn/shoot2 f01312+, SAT slot base 0xE6)
+# The tile is drawn at the object's SAT position + the SMS +1 Y rule, exactly
+# like the walker blocks - the ROM rewrites the 1x1 block in place and does NOT
+# centre it in the old 16x24 footprint.
 SHRINK_PATTERNS = (0x11, 0x0F, 0x10, 0x12, 0x14, 0x0E, 0x13)
 
 # ROM 0x1D0E (emerge init): +0x16 := 0x10 -- the hatch countdown is exactly

@@ -312,7 +312,10 @@ Verification numbers (full detail in `audio/FIX_NOTES.md`):
 * **Title colour cycling** approximates the ROM's CRAM flash with three
   extracted palette states.
 * **2P mode** accepted on the title but not implemented.
-* **Shrink/collect art** uses the effect sprite (pattern 20) as a placeholder.
+* **Shrink/collect art** is the ROM's own per-species 8x8 mini (descriptor
+  `0x2016`, pose = species-1 → patterns `11 0F 10 12 14 0E 13`), shared with
+  the 16-frame hatch tile.  Native per-species SAT + framebuffer evidence:
+  `evidence/enemy_mini_sprites.json` (see `tools/test_enemy_mini_sprites.py`).
 * **Sprite flicker** (ROM round-robins the SAT over 4 VRAM buffers) is not
   emulated — all entities draw every frame.
 * **Attract demo**: the ROM demo-input replay (`game/attract_demo.py`) exists

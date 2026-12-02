@@ -1,0 +1,1525 @@
+{
+ "1": {
+  "emerge": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp1_r16_f00473.png",
+   "frame": 473,
+   "framebuffer_crop": [
+    40,
+    9,
+    8,
+    8
+   ],
+   "opaque_pixels": 56,
+   "pattern": 17,
+   "pattern_blob": "0070007050de708e06a956af56d9768f0a550a7f60ff609f7cbd3cc3007f007f",
+   "pose": 0,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 40,
+   "saty": 8,
+   "species": 1,
+   "sprite_palette_rgb": [
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 17
+  },
+  "round": 16,
+  "shrunk": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp1_r16_f00721.png",
+   "frame": 721,
+   "framebuffer_crop": [
+    96,
+    3,
+    8,
+    8
+   ],
+   "opaque_pixels": 56,
+   "pattern": 17,
+   "pattern_blob": "0070007050de708e06a956af56d9768f0a550a7f60ff609f7cbd3cc3007f007f",
+   "pose": 0,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 96,
+   "saty": 2,
+   "species": 1,
+   "sprite_palette_rgb": [
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 15
+  },
+  "species": 1
+ },
+ "2": {
+  "emerge": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp2_r3_f00508.png",
+   "frame": 508,
+   "framebuffer_crop": [
+    216,
+    145,
+    8,
+    8
+   ],
+   "opaque_pixels": 43,
+   "pattern": 15,
+   "pattern_blob": "0000000000060006021d001d183f182700fe00fef8afa857f8afa85700fe00fe",
+   "pose": 1,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 216,
+   "saty": 144,
+   "species": 2,
+   "sprite_palette_rgb": [
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 17
+  },
+  "round": 3,
+  "shrunk": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp2_r3_f00857.png",
+   "frame": 857,
+   "framebuffer_crop": [
+    207,
+    70,
+    8,
+    8
+   ],
+   "opaque_pixels": 43,
+   "pattern": 15,
+   "pattern_blob": "0000000000060006021d001d183f182700fe00fef8afa857f8afa85700fe00fe",
+   "pose": 1,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 207,
+   "saty": 69,
+   "species": 2,
+   "sprite_palette_rgb": [
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 15
+  },
+  "species": 2
+ },
+ "3": {
+  "emerge": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp3_r11_f00509.png",
+   "frame": 509,
+   "framebuffer_crop": [
+    48,
+    89,
+    8,
+    8
+   ],
+   "opaque_pixels": 55,
+   "pattern": 16,
+   "pattern_blob": "003c003c387a38467cfd7c835ca504fb7cfe7c827cfd7c8338b938c7007e007e",
+   "pose": 2,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 48,
+   "saty": 88,
+   "species": 3,
+   "sprite_palette_rgb": [
+    [
+     0,
+     0,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 17
+  },
+  "round": 11,
+  "shrunk": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp3_r11_f00568.png",
+   "frame": 568,
+   "framebuffer_crop": [
+    65,
+    86,
+    8,
+    8
+   ],
+   "opaque_pixels": 55,
+   "pattern": 16,
+   "pattern_blob": "003c003c387a38467cfd7c835ca504fb7cfe7c827cfd7c8338b938c7007e007e",
+   "pose": 2,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 65,
+   "saty": 85,
+   "species": 3,
+   "sprite_palette_rgb": [
+    [
+     0,
+     0,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 15
+  },
+  "species": 3
+ },
+ "4": {
+  "emerge": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp4_r4_f00510.png",
+   "frame": 510,
+   "framebuffer_crop": [
+    216,
+    49,
+    8,
+    8
+   ],
+   "opaque_pixels": 45,
+   "pattern": 18,
+   "pattern_blob": "00000000003800383074087c44c638ce44a51aef74950aff74950aff006a147e",
+   "pose": 3,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 216,
+   "saty": 48,
+   "species": 4,
+   "sprite_palette_rgb": [
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 17
+  },
+  "round": 4,
+  "shrunk": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp4_r4_f00546.png",
+   "frame": 546,
+   "framebuffer_crop": [
+    194,
+    55,
+    8,
+    8
+   ],
+   "opaque_pixels": 45,
+   "pattern": 18,
+   "pattern_blob": "00000000003800383074087c44c638ce44a51aef74950aff74950aff006a147e",
+   "pose": 3,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 194,
+   "saty": 54,
+   "species": 4,
+   "sprite_palette_rgb": [
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 15
+  },
+  "species": 4
+ },
+ "5": {
+  "emerge": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp5_r1_f00466.png",
+   "frame": 466,
+   "framebuffer_crop": [
+    32,
+    25,
+    8,
+    8
+   ],
+   "opaque_pixels": 52,
+   "pattern": 20,
+   "pattern_blob": "003c003c007e004270cf00814887308148a710a170cf0081007e0042003c003c",
+   "pose": 4,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 32,
+   "saty": 24,
+   "species": 5,
+   "sprite_palette_rgb": [
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 17
+  },
+  "round": 1,
+  "shrunk": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp5_r1_f00659.png",
+   "frame": 659,
+   "framebuffer_crop": [
+    180,
+    40,
+    8,
+    8
+   ],
+   "opaque_pixels": 52,
+   "pattern": 20,
+   "pattern_blob": "003c003c007e004270cf00814887308148a710a170cf0081007e0042003c003c",
+   "pose": 4,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 180,
+   "saty": 39,
+   "species": 5,
+   "sprite_palette_rgb": [
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 15
+  },
+  "species": 5
+ },
+ "6": {
+  "emerge": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp6_r2_f00471.png",
+   "frame": 471,
+   "framebuffer_crop": [
+    128,
+    25,
+    8,
+    8
+   ],
+   "opaque_pixels": 52,
+   "pattern": 14,
+   "pattern_blob": "003c003c3c4200424681308906a110e906c100f906b100f93c420042003c003c",
+   "pose": 5,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 128,
+   "saty": 24,
+   "species": 6,
+   "sprite_palette_rgb": [
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 17
+  },
+  "round": 2,
+  "shrunk": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp6_r2_f00726.png",
+   "frame": 726,
+   "framebuffer_crop": [
+    170,
+    98,
+    8,
+    8
+   ],
+   "opaque_pixels": 52,
+   "pattern": 14,
+   "pattern_blob": "003c003c3c4200424681308906a110e906c100f906b100f93c420042003c003c",
+   "pose": 5,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 170,
+   "saty": 97,
+   "species": 6,
+   "sprite_palette_rgb": [
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 15
+  },
+  "species": 6
+ },
+ "7": {
+  "emerge": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp7_r9_f00472.png",
+   "frame": 472,
+   "framebuffer_crop": [
+    48,
+    177,
+    8,
+    8
+   ],
+   "opaque_pixels": 38,
+   "pattern": 19,
+   "pattern_blob": "0000000000300030004c304c0482788204a258a20c4230421a250025005b005b",
+   "pose": 6,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 48,
+   "saty": 176,
+   "species": 7,
+   "sprite_palette_rgb": [
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 17
+  },
+  "round": 9,
+  "shrunk": {
+   "cols": 1,
+   "crop_png": "evidence/species_frames/mini_sp7_r9_f00917.png",
+   "frame": 917,
+   "framebuffer_crop": [
+    62,
+    109,
+    8,
+    8
+   ],
+   "opaque_pixels": 38,
+   "pattern": 19,
+   "pattern_blob": "0000000000300030004c304c0482788204a258a20c4230421a250025005b005b",
+   "pose": 6,
+   "render_offset": [
+    0,
+    1
+   ],
+   "rows": 1,
+   "satx": 62,
+   "saty": 108,
+   "species": 7,
+   "sprite_palette_rgb": [
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     248,
+     0,
+     0
+    ],
+    [
+     0,
+     84,
+     248
+    ],
+    [
+     0,
+     168,
+     248
+    ],
+    [
+     248,
+     252,
+     248
+    ],
+    [
+     0,
+     0,
+     168
+    ],
+    [
+     80,
+     0,
+     0
+    ],
+    [
+     248,
+     252,
+     0
+    ],
+    [
+     248,
+     168,
+     0
+    ],
+    [
+     248,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     252,
+     0
+    ],
+    [
+     0,
+     168,
+     0
+    ],
+    [
+     168,
+     168,
+     168
+    ],
+    [
+     0,
+     252,
+     248
+    ],
+    [
+     168,
+     168,
+     168
+    ]
+   ],
+   "state": 15
+  },
+  "species": 7
+ },
+ "_meta": {
+  "capture_tool": "tools/capture_enemy_mini.py",
+  "dump_layout": "VRAM 0x4000 | CRAM 32 | VDP regs 16 | RAM 0x2000",
+  "pose_map": "species 1..7 -> pose 0..6 -> pattern 0x11 0x0F 0x10 0x12 0x14 0x0E 0x13",
+  "purpose": "Per-species 8x8 mini sprite (ROM descriptor 0x2016, pose = species-1) in the emerge state (0x11) and the post-shot shrunk state (0x0F).",
+  "render_offset": "the offset from the SAT position the framebuffer shows; (0,1) for every record - the SAT Y byte is one less than the first displayed row (SMS rule)",
+  "rom_descriptor": "0x2016 = 01 01 01 11 0F 10 12 14 0E 13",
+  "shrunk_method": "a live monster poked into the state 0x1D69 writes; the descriptor/pose/pattern come from the ROM own 0x1D94/0x1D15 init",
+  "sprite_palette": "CRAM bytes 16..31, quantised like the core",
+  "validation": "every opaque pixel of the decoded VRAM pattern equals the emulator framebuffer crop (opaque_mismatches is 0 for every record)"
+ }
+}
