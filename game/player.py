@@ -38,7 +38,9 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
   row = ((vscroll + D) mod 224) >> 3 with D = 0x5E (94 = head+8) for the
   ceiling test and 0x70 (112 = feet, 86 + 26 collision box) for the
   landing/support tests; columns = ((124 + cam) mod 256) >> 3 and
-  ((131 + cam) mod 256) >> 3 (the 12 px collision box edges).  Solidity =
+  ((131 + cam) mod 256) >> 3 (the outer 12 px collision box edges) for the
+  landing/support approximation, and the INSET edges ((126 + cam) >> 3,
+  ((129 + cam) >> 3) for the ceiling test (ROM DE 0x5E7E/0x5E81).  Solidity =
   map byte & 0x80 (0x80-0x83 plus the entity-block bytes such as the dice
   0x90/0x91/0x92 - measured: the walk_b bump hit dice byte 0x92).
 * State 10 = falling (walked off a ledge / fell through a hole): entered from
@@ -194,20 +196,36 @@ class Player:
         return self.walk_rows(vscroll)
 
     # --------------------------------------------------- ROM collision cells
-    def cell_solid(self, level, cam, offset):
+    def cell_solid(self, level, cam, offset, inset=0):
         """ROM sub_0630 cell test: row = ((vscroll+offset) mod 224)>>3,
-        cols = ((124+cam) mod 256)>>3 and ((131+cam) mod 256)>>3
-        (the 12 px collision box edges).  Solidity = map byte & 0x80.
+        cols = ((124+inset+cam) mod 256)>>3 and ((131-inset+cam) mod 256)>>3.
+        Solidity = map byte & 0x80.
 
-        NOTE: the ROM's vertical probes (sub_186dh 0x7081/0x707E, the
-        ceiling test 0x5E7E/0x5E81 and the landing test 0x6E7E/0x6E81 +
-        0x767E/0x7681) use the INSET box edges 126/129, not 124/131.  The
-        vertical path is owned by the jump agent; this helper is left at
-        124/131 so the jump/landing behaviour is untouched.
+        ``inset=0`` is the OUTER 124/131 box (screen x 124..131) that the
+        horizontal walk block test (sub_18a8h 0x607C/0x6083) and the
+        pre-existing support/landing approximation use.  ``inset=2`` is the
+        INSET 126/129 box that the ROM's ceiling probe uses (0x5E7E/0x5E81:
+        DE = 0x5E7E / 0x5E81, i.e. E = 0x7E = 126 and 0x81 = 129).
+
+        Why the ceiling must use the inset: when the player is grounded
+        against a vertical wall the leading edge of the 124..131 box sits ON
+        the wall column, so a 124/131 ceiling probe (row = vscroll + 0x5E,
+        8 px under the head) reads the wall as a ceiling and aborts the jump
+        on the very next frame.  The 126/129 inset probes the two columns
+        2 px inside, which are empty when the sprite merely touches the wall,
+        so the jump is allowed (measured: round 1, walk right to cam 109 then
+        press A -> before: state 9 -> 8 after one frame; after: full 39 px
+        arc).  A real ceiling still cuts the jump (walk_b: cam 30, 9 px).
+
+        The support (sub_186dh 0x707E/0x7081) and landing (0x6E7E/0x6E81 +
+        0x767E/0x7681) tests also use 126/129 in the ROM, but this engine
+        approximates them with a single 0x70 row and the outer 124/131 box;
+        that approximation is pre-existing (see VERIFICATION.md jump section)
+        and is deliberately left untouched here so the jump arcs do not move.
         """
         row = ((self.vscroll + offset) % C.VSCROLL_WRAP) // C.TILE
-        c0 = (((124 + cam) % 256) >> 3)
-        c1 = (((131 + cam) % 256) >> 3)
+        c0 = (((124 + inset + cam) % 256) >> 3)
+        c1 = (((131 - inset + cam) % 256) >> 3)
         return (level.solid(c0, row) or level.solid(c1, row))
 
     # --------------------------------------------------- ROM walk block test
@@ -421,8 +439,9 @@ class Player:
                 self.vphase = 1
             if self.vphase == 0:
                 # ascent: ceiling test with the PRE-advance vscroll
-                # (ROM 0x1ADC-0x1B0E, cell offset 0x5E = head + 8)
-                if self.cell_solid(level, cam, 0x5E):
+                # (ROM 0x1ADC-0x1B0E, cell offset 0x5E = head + 8, inset
+                #  columns 126/129 = DE 0x5E7E/0x5E81)
+                if self.cell_solid(level, cam, 0x5E, inset=2):
                     self.vacc = 0
                     self.vphase = 1
                     return True

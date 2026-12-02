@@ -90,8 +90,14 @@ JUMP_GROUNDED_Y = 0x56                   # ROM 0x1787-0x178C
 VSCROLL_WRAP = 224                       # 28 rows x 8 px (ROM name table)
 PLAYER_SCREEN_Y = 86                     # ROM 0x1787: the anchored sprite Y
 PLAYER_FEET_OFF = 26                     # sprite top + 26 = feet (collision box)
-# ROM sub_0630 collision-cell columns: (124+cam) and (131+cam) mod 256 >> 3
-# (the 12 px collision box edges, screen x 120..131).
+# ROM sub_0630 collision-cell columns.  The horizontal walk probe
+# (sub_18a8h 0x607C/0x6083) uses the outer edges (124+cam) and (131+cam) mod
+# 256 >> 3; every vertical probe (support sub_186dh 0x707E/0x7081, ceiling
+# 0x5E7E/0x5E81, landing 0x6E7E/0x6E81 + 0x767E/0x7681) uses the INSET edges
+# (126+cam) and (129+cam) mod 256 >> 3.  The engine applies the inset to the
+# ceiling test (Player.cell_solid inset=2); the support/landing tests keep
+# the pre-existing outer-edge approximation so the jump arcs do not move.
+# See Player.cell_solid / walk_col.
 
 # ------------------------------------------------------- death float animation
 # MEASURED (idle2 f747-f924, v1 f741-f920): Y -= 1,1,0 repeating = 0.625 px/f.
