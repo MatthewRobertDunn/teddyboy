@@ -90,8 +90,13 @@ JUMP_GROUNDED_Y = 0x56                   # ROM 0x1787-0x178C
 VSCROLL_WRAP = 224                       # 28 rows x 8 px (ROM name table)
 PLAYER_SCREEN_Y = 86                     # ROM 0x1787: the anchored sprite Y
 PLAYER_FEET_OFF = 26                     # sprite top + 26 = feet (collision box)
-# ROM sub_0630 collision-cell columns: (124+cam) and (131+cam) mod 256 >> 3
-# (the 12 px collision box edges, screen x 120..131).
+# ROM sub_0630 collision-cell columns.  The horizontal walk probe
+# (sub_18a8h 0x607C/0x6083) uses the OUTER edges (124+cam) and (131+cam) mod
+# 256 >> 3; every vertical probe uses the INSET edges (126+cam) and (129+cam)
+# mod 256 >> 3:  support sub_186dh 0x707E/0x7081 (D=0x70), ceiling l1adch
+# 0x5E7E/0x5E81 (D=0x5E), landing l1a60 0x6E7E/0x6E81 + 0x767E/0x7681
+# (D=0x6E/0x76).  See Player.cell_solid / ceiling_probe / landing_probe /
+# walk_col.
 
 # ------------------------------------------------------- death float animation
 # MEASURED (idle2 f747-f924, v1 f741-f920): Y -= 1,1,0 repeating = 0.625 px/f.
@@ -235,6 +240,11 @@ EYEBALL_S17_FRAMES = 24                  # type 0x17: steeper descent
 EYEBALL_S18_FRAMES = 31                  # type 0x18: arrive at bar, bite, despawn
 EYEBALL_S18_BITE_FRAMES = 10             # ROM 0x2E98: +0x1D reload 0x0A -> one
                                          # TIME-bar bite every 10 frames
+# (The BONUS ROUND's fixed type-0x18 bite phase 0x10 - ROM 0x2ED8, game state
+# 0xC016 == 0x86 - lives in game/dice.py: DiceManager.to_eyeball(bonus=True)
+# sets the manager's bonus_round flag and DiceMonster._init_eyeball_bite takes
+# the 0x2ED8 branch there.  Measured /tmp/br11: C047 stays 00 through the whole
+# bonus eyeball life and wraps to 0xFF at the 0x2EBB despawn.)
 
 # State-chain velocities (8.8 fixed-point, ROM object +0x12/0x13 vx, +0x14/0x15 vy)
 EYEBALL_S10_VX = 0x0200                  # 2.0 px/f (the dominant axis of 0x2D20)
@@ -786,6 +796,21 @@ BONUS_VSCROLL = 0x68                     # BONUSROUND: ROM 0xC023 = 0x68 at bonu
 BONUS_CHAIN_SLOTS = 12                   # BONUSROUND: ROM 0xCE00..0xCE0B
 BONUS_TICK_FRAMES_PER_PX = 0x30          # BONUSROUND: ROM 0xC037 = 0x30 (48-frame
                                      # drain divider, faster than normal play's 128)
+# BONUSROUND TIME-bar exhaustion (ROM l3955h - the bonus bar routine that the
+# per-frame drain 0x3951 AND the snail eyeball's bite 0x2EB8 both call):
+#   ld hl,(0c044h) / dec (hl)          ; the visible bar loses one pixel
+#   ld a,(hl) / and 007h / ret nz      ; (X & 7) != 0 -> the cell has pixels
+#   ld a,l / cp 082h / jp z,l363ah     ; the pointer reached 0xC682 -> TALLY
+# The bar pointer 0xC044 walks the 7 cells of sub_145F backwards (0xC68C ->
+# 0xC68A -> ... -> 0xC682 = the SECOND cell, the X byte of the cell at
+# X = 0x70 = TIMER_X + 8).  The tally therefore fires after SIX whole cells
+# (6 * 8 = 48 px) have been eaten: the FIRST cell (the "T" box) is never
+# eaten and 8 px of bar are still visible when the bonus ends.
+# Measured /tmp/br13 (natural bonus timeout): the last 0x86 frame has
+# C044 = 0xC682 and *(0xC044) = 0x68 = TIMER_X, and the state advances on the
+# next frame.  Normal play uses the same pointer test but branches to the
+# time-up path 0x14C7 instead of the tally - that rule is NOT changed here.
+BONUS_BAR_EXHAUSTED_PX = 8              # = TILE: one cell left on the bar
 # BONUSROUND: item ids 1-6 = prizes, 7 = snail (eyeball bug), 8 = live denden
 # Score table indices L = 0x11 + 3*(item-1) + count (count 1=single, 3=pair);
 # displayed points = 10 x BCD value at ROM 0x355C+3L (see bonus_round.md sec 5)

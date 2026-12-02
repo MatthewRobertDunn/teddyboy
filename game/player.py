@@ -34,13 +34,22 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
       descent: if the feet cell is solid -> land: state 9 -> 8 (ROM 0x1AA2)
       and vscroll snaps to the solid row boundary (measured landings at
       vscroll 16/16/48/80).
-* Collision cells (ROM sub_0630 + the DE offsets at 0x1874/0x1A60/0x1ADC):
-  row = ((vscroll + D) mod 224) >> 3 with D = 0x5E (94 = head+8) for the
-  ceiling test and 0x70 (112 = feet, 86 + 26 collision box) for the
-  landing/support tests; columns = ((124 + cam) mod 256) >> 3 and
-  ((131 + cam) mod 256) >> 3 (the 12 px collision box edges).  Solidity =
-  map byte & 0x80 (0x80-0x83 plus the entity-block bytes such as the dice
-  0x90/0x91/0x92 - measured: the walk_b bump hit dice byte 0x92).
+* Collision cells (ROM sub_0630 + the DE offsets): row = ((vscroll + D) mod
+  224) >> 3; the columns are the INSET vertical box edges ((126+cam) mod 256)
+  >> 3 and ((129+cam) mod 256) >> 3 for every vertical probe, and the OUTER
+  edges ((124+cam) >> 3, ((131+cam) >> 3) for the horizontal walk probe:
+    support  sub_186dh  DE 0x707E/0x7081  D = 0x70 (feet, 86 + 26)
+    ceiling  l1adch     DE 0x5E7E/0x5E81  D = 0x5E (head + 8)
+    landing  l1a60      DE 0x6E7E/0x6E81 + 0x767E/0x7681  D = 0x6E / 0x76
+    walk blk sub_18a8h  DE 0x607C/0x6083  D = 0x60 (rows r, r+1; the airborne
+             path l1aa6h probes 3 rows) - OUTER 124/131 columns.
+  Solidity = map byte & 0x80 (0x80-0x83, the expanded 0x81/0x82 cells and the
+  entity-block bytes such as the dice 0x90/0x91/0x92 - measured: the walk_b
+  bump hit dice byte 0x92).  The ceiling and 0x76-landing probes also apply
+  the ROM sub-tile rule (a vs the velocity high byte, 0x1AF1/0x1A88) so a
+  bump/landing only fires when the velocity would cross the tile boundary;
+  a = (-vscroll) mod 8 on landing, so the advance snaps to the row base
+  (measured landings at vscroll 16/48/80/208).
 * State 10 = falling (walked off a ledge / fell through a hole): entered from
   the grounded support check (ROM sub_186Dh, the same feet cells), the
   accumulator re-initialised to +2.875 px/f (measured 0x02E0 at c5_walkL
@@ -66,12 +75,18 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
   0x1796): the step is 1.25 px and the phase carries across ground <-> air.
   The wall-block clear (l1aceh 0x1ACE) IS modelled - see the horizontal
   walk block test note above.
-* Horizontal walk block test (ROM sub_18a8h 0x18A8 + l1ab8h/l1aceh 0x1AB8/
-  0x1ACE): the walk handler probes ONE column - the leading edge of the 12 px
-  collision box (screen x 131 walking right = DE 0x6083, screen x 124 walking
-  left = DE 0x607C) - at the TWO map rows covering screen y 96..111
-  (r = (vscroll + 0x60) mod 224 >> 3 and r+1), evaluated at the frame-START
-  camera (the ROM applies the scroll delta to 0xC022 only afterwards, 0x0434).
+* Horizontal walk block test (ROM sub_18a8h 0x18A8 + l1aa6h 0x1AA6 +
+  l1ab8h/l1aceh 0x1AB8/0x1ACE): the walk handler probes ONE column - the
+  leading edge of the 12 px collision box (screen x 131 walking right = DE
+  0x6083, screen x 124 walking left = DE 0x607C) - evaluated at the
+  frame-START camera (the ROM applies the scroll delta to 0xC022 only
+  afterwards, 0x0434).  The row window is STATE-DEPENDENT: grounded frames
+  (and the airborne INIT frame, via l19a1h) use sub_18a8h's TWO rows
+  (`ld b,002h` at 0x18B8) covering screen y 96..111 (r = (vscroll + 0x60) mod
+  224 >> 3, r+1); airborne frames use l1aa6h's THREE rows (`ld b,003h` at
+  0x1AB6) covering screen y 96..119 (r, r+1, r+2).  Native: sweep_b_walk
+  f474-f478 stalls the drift at cam 30 with only row r+2 solid (the dice
+  block at col 20) - a 2-row probe would not block.
   Solidity is a plain `bit 7,(hl)` on the map byte: 0x80-0x83, the expanded
   0x81/0x82 cells and the entity-block bytes ALL block - there is NO 0x83
   exemption.  The head band (screen y 86..95) is NOT probed, so 0x83 platform
@@ -84,9 +99,9 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
   A solid probe clears the pending scroll delta + the 8.8 walk accumulator
   (0xC212/0xC213) + the direction latch (0xC21F) at l1aceh, which freezes the
   drift for the frame(s) the window overlaps a floor/wall (measured: the
-  frame right after the press, f461 of c4_left/c5_walkL/walk_b, and
-  f464-f471 of walk_b under the ceiling) and restarts a fresh 5 px / 4 f
-  cadence on the next free step.
+  frame right after the press, f461 of c4_left/c5_walkL/walk_b, e5_stand_left
+  f502, f474-f478 of sweep_b_walk, and f464-f471 of walk_b under the
+  ceiling) and restarts a fresh 5 px / 4 f cadence on the next free step.
 * Death (0xC026 machine: 3 -> 0 hidden -> 1 float): the hidden phase draws
   nothing; at the 0 -> 1 transition the ROM REWRITES VRAM sprite patterns
   21-38 with the white ghost art (measured d_play f00868: VRAM 21-38 change,
@@ -209,21 +224,86 @@ class Player:
         return self.walk_rows(vscroll)
 
     # --------------------------------------------------- ROM collision cells
-    def cell_solid(self, level, cam, offset):
-        """ROM sub_0630 cell test: row = ((vscroll+offset) mod 224)>>3,
-        cols = ((124+cam) mod 256)>>3 and ((131+cam) mod 256)>>3
-        (the 12 px collision box edges).  Solidity = map byte & 0x80.
+    # Vertical probe box: the ROM's vertical probes all pass DE with
+    # E = 0x7E (126) / 0x81 (129) - the INSET box edges - NOT the outer
+    # 124/131 edges the horizontal walk probe (sub_18a8h 0x607C/0x6083) uses:
+    #   support  sub_186dh  0x707E/0x7081   (D = 0x70 = feet)
+    #   ceiling  l1adch     0x5E7E/0x5E81   (D = 0x5E = head + 8)
+    #   landing  l1a60      0x6E7E/0x6E81 + 0x767E/0x7681 (D = 0x6E / 0x76)
+    VERT_PROBE_LEFT_EDGE = 0x7E            # 126
+    VERT_PROBE_RIGHT_EDGE = 0x81           # 129
 
-        NOTE: the ROM's vertical probes (sub_186dh 0x7081/0x707E, the
-        ceiling test 0x5E7E/0x5E81 and the landing test 0x6E7E/0x6E81 +
-        0x767E/0x7681) use the INSET box edges 126/129, not 124/131.  The
-        vertical path is owned by the jump agent; this helper is left at
-        124/131 so the jump/landing behaviour is untouched.
-        """
+    def _vert_cols(self, cam):
+        """The two map columns of the inset vertical probe box."""
+        return ((((self.VERT_PROBE_LEFT_EDGE + cam) % 256) >> 3),
+                (((self.VERT_PROBE_RIGHT_EDGE + cam) % 256) >> 3))
+
+    def cell_solid(self, level, cam, offset):
+        """ROM sub_0630 vertical cell test: row = ((vscroll+offset) mod
+        224)>>3, cols = the INSET edges ((126+cam) mod 256)>>3 and
+        ((129+cam) mod 256)>>3.  Solidity = map byte & 0x80.
+
+        Used by the grounded support test (sub_186dh, offset 0x70) and by
+        the ceiling probe (offset 0x5E, see :meth:`ceiling_probe`).
+
+        Why the inset: when the player is grounded against a vertical wall
+        the leading edge of the outer 124..131 box sits ON the wall column,
+        so a 124/131 ceiling probe would read the wall as a ceiling and
+        abort the jump on the next frame.  The 126/129 inset probes the two
+        columns 2 px inside, which are empty when the sprite merely touches
+        the wall (measured: round 1, walk right to cam 109 then press A ->
+        before: state 9 -> 8 after one frame; after: full 39 px arc)."""
         row = ((self.vscroll + offset) % C.VSCROLL_WRAP) // C.TILE
-        c0 = (((124 + cam) % 256) >> 3)
-        c1 = (((131 + cam) % 256) >> 3)
+        c0, c1 = self._vert_cols(cam)
         return (level.solid(c0, row) or level.solid(c1, row))
+
+    def ceiling_probe(self, level, cam):
+        """ROM ceiling test (l1adch 0x1ADC-0x1B11) at the PRE-advance vscroll.
+        True = the rise is cut (velocity -> 0, phase flips to descent).
+
+        Probes DE 0x5E7E/0x5E81 (row offset 0x5E = head+8, inset cols
+        126/129).  A solid cell cuts the rise only when a < h, where
+        a = -(d & 7) (d = (vscroll+0x5E) mod 224) and h = the high byte of
+        the velocity accumulator (0x1AF1-0x1AFA) - the sub-tile rule: the
+        head must be close enough to the tile boundary for the velocity to
+        carry it in."""
+        d = (self.vscroll + 0x5E) % C.VSCROLL_WRAP
+        row = d // C.TILE
+        c0, c1 = self._vert_cols(cam)
+        if not (level.solid(c0, row) or level.solid(c1, row)):
+            return False
+        a = (-(d & 7)) & 0xFF
+        h = (self.vacc >> 8) & 0xFF
+        return a < h
+
+    def landing_probe(self, level, cam):
+        """ROM landing test (l1a60 0x1A60-0x1AA6) at the PRE-advance vscroll.
+
+        Returns None while the player must keep falling, otherwise the
+        velocity accumulator the ROM stores on landing (0xC02A):
+        * DE 0x6E7E/0x6E81 (row offset 0x6E = 110, 2 px above the feet,
+          inset cols 126/129): solid -> land with velocity 0 (l1a98h).
+        * DE 0x767E/0x7681 (row offset 0x76 = 118, 6 px below the feet,
+          inset cols 126/129): solid -> land with velocity a:00 where
+          a = (~(d+1)) & 7, d = (vscroll+0x76) mod 224, but ONLY when
+          a <= h (h = velocity high byte) - the sub-tile rule 0x1A88-0x1A97.
+          a = (-vscroll) mod 8, so advancing by a snaps the vscroll to the
+          tile row base (the measured landings at vscroll 16/48/80).
+        """
+        c0, c1 = self._vert_cols(cam)
+        # 0x6E probes (2 px above the feet)
+        row = ((self.vscroll + 0x6E) % C.VSCROLL_WRAP) // C.TILE
+        if level.solid(c0, row) or level.solid(c1, row):
+            return 0
+        # 0x76 probes (6 px below the feet)
+        d = (self.vscroll + 0x76) % C.VSCROLL_WRAP
+        row = d // C.TILE
+        if level.solid(c0, row) or level.solid(c1, row):
+            a = (~(d + 1)) & 7
+            h = (self.vacc >> 8) & 0xFF
+            if a <= h:
+                return (a << 8)
+        return None
 
     # --------------------------------------------------- ROM walk block test
     # ROM 0x18A8 (sub_18a8h): the horizontal block test probes ONE column -
@@ -239,18 +319,36 @@ class Player:
     WALK_PROBE_RIGHT_EDGE = 0x83       # screen x 131: right box edge
     WALK_PROBE_LEFT_EDGE = 0x7C        # screen x 124: left box edge
 
-    def walk_rows(self, vscroll=None):
-        """The two map rows the ROM probes when blocking a horizontal step
-        (sub_18a8h): r = ((vscroll + 0x60) mod 224) >> 3 and r + 1.
+    def walk_rows(self, vscroll=None, n=2):
+        """The map rows the ROM's horizontal block probe tests, starting at
+        r = ((vscroll + 0x60) mod 224) >> 3.
 
-        Screen-wise these are always y 96..103 and y 104..111, i.e. the
-        lower 16 px of the 26 px body box - the head band (y 86..95) is
-        never tested horizontally.
+        ``n=2`` is the grounded probe (sub_18a8h, `ld b,002h` at 0x18B8:
+        rows r, r+1 = screen y 96..111, the lower 16 px of the 26 px body box
+        - the head band y 86..95 is never tested horizontally).  ``n=3`` is
+        the airborne probe (l1aa6h, `ld b,003h` at 0x1AB6: rows r, r+1, r+2
+        = screen y 96..119).  See :meth:`walk_block_rows` for the
+        state-dependent choice.
         """
         if vscroll is None:
             vscroll = self.vscroll
         r = ((vscroll + self.WALK_PROBE_ROW_OFFSET) % C.VSCROLL_WRAP) // C.TILE
-        return [r % C.MAP_ROWS, (r + 1) % C.MAP_ROWS]
+        return [(r + i) % C.MAP_ROWS for i in range(n)]
+
+    def walk_block_rows(self, vscroll=None):
+        """The rows the ROM's horizontal block probe tests for the CURRENT
+        state: 3 rows on airborne frames (l1aa6h 0x1AA6, reached from the
+        state-9/10 per-frame handler l1a1eh after the ceiling/landing test),
+        2 rows while grounded (state 8 -> 0x197D -> sub_18a8h) and on the
+        airborne INIT frame (0x19F2/0x1B3B with C201 bit 0 clear -> l19a1h
+        -> sub_18a8h).  Native proof: sweep_b_walk holds RIGHT through the
+        f446 jump; the drift stalls at cam 30 on f474-f478 while the 2-row
+        window (r, r+1) is clear and only row r+2 (the dice block at col 20)
+        is solid."""
+        init_frame = ((self.state == self.STATE_JUMP and self.jsub == 0) or
+                      (self.state == self.STATE_FALL and self.fsub == 0))
+        airborne_frame = self.airborne() and not init_frame
+        return self.walk_rows(vscroll, n=3 if airborne_frame else 2)
 
     def walk_col(self, direction, cam):
         """The map column the ROM probes when blocking a horizontal step:
@@ -276,10 +374,12 @@ class Player:
         probes the column under the leading edge at *cam_now*, not at the
         would-be new position.
 
-        This is the ROM walk step (0x1794-0x17F8) and it is IDENTICAL on the
-        ground and in the air - the ROM handler has no state gate, so a jump
-        keeps scrolling at the walk speed (measured c4_left / c5_walkL: the
-        camera advances on every airborne frame, rise and apex included).
+        This is the ROM walk step (0x1794-0x17F8) - the ROM handler has no
+        state gate, so a jump keeps scrolling at the walk speed (measured
+        c4_left / c5_walkL: the camera advances on every airborne frame,
+        rise and apex included).  The block probe itself IS state-dependent:
+        grounded frames use sub_18a8h's 2 rows, airborne frames use l1aa6h's
+        3 rows - see :meth:`walk_block_rows`.
         """
         if self.state not in (self.STATE_IDLE, self.STATE_GROUNDED,
                               self.STATE_JUMP, self.STATE_FALL):
@@ -310,13 +410,14 @@ class Player:
                           else 0))
             frac = self.walk_frac + self.WALK_FRAC_STEP
         cam = step
-        # ROM 0x18A8 (sub_18a8h): a plain `bit 7,(hl)` solidity test on the
-        # leading edge column at the two body rows that cover screen y
-        # 96..111.  No 0x83 exemption: 0x83 platform bricks block here
+        # ROM sub_18a8h / l1aa6h: a plain `bit 7,(hl)` solidity test on the
+        # leading edge column (walk_col: OUTER 124/131 edges) at the rows from
+        # walk_block_rows - 2 rows grounded (sub_18a8h), 3 rows airborne
+        # (l1aa6h).  No 0x83 exemption: 0x83 platform bricks block here
         # (round 2's staircase columns are 0x83) while 0x83 at head height
         # (round 1) still passes because the head band is not probed.
         col = self.walk_col(direction, cam_now)
-        blocked = any(level.solid(col, r) for r in self.walk_rows(vscroll))
+        blocked = any(level.solid(col, r) for r in self.walk_block_rows(vscroll))
         if blocked:
             # ROM l1aceh (0x1ACE): a solid cell at the leading edge clears the
             # pending scroll delta, the latch AND the accumulator, so a jump
@@ -428,7 +529,15 @@ class Player:
 
     def update_vertical(self, level, inp, cam):
         """One frame of vertical physics.  Returns False only when the death
-        float finished (handled elsewhere); the jump/fall path never kills."""
+        float finished (handled elsewhere); the jump/fall path never kills.
+
+        Frame order matches the ROM state-9/state-10 handlers (0x19F2 /
+        0x1B3B -> l1a1eh): gravity is added to the 8.8 accumulator, the
+        ceiling/landing probes run at the PRE-advance vscroll (the scroll
+        byte 0xC023 is only advanced afterwards by l1b14h/l0434h), and the
+        advance is the integer part of the (possibly landing-clipped)
+        accumulator, mod 224.
+        """
         if self.state == self.STATE_JUMP:
             if self.jsub == 0:
                 # trigger frame: accumulator initialised, NO advance yet
@@ -451,8 +560,8 @@ class Player:
                 self.vphase = 1
             if self.vphase == 0:
                 # ascent: ceiling test with the PRE-advance vscroll
-                # (ROM 0x1ADC-0x1B0E, cell offset 0x5E = head + 8)
-                if self.cell_solid(level, cam, 0x5E):
+                # (ROM l1adch 0x1ADC-0x1B0E, DE 0x5E7E/0x5E81, cols 126/129)
+                if self.ceiling_probe(level, cam):
                     self.vacc = 0
                     self.vphase = 1
                     return True
@@ -465,18 +574,24 @@ class Player:
                     clamp = C.FALL_CLAMP_DOWN
                 if self.vacc > (clamp << 8):
                     self.vacc = (clamp << 8) | (self.vacc & 0xFF)
-            # scroll advance = floor(accumulator), mod 224
-            self.vscroll = (self.vscroll + self._int_part(self.vacc)) \
-                % C.VSCROLL_WRAP
-            if self.vphase == 1:
-                # descent: landing test with the POST-advance vscroll
-                # (feet cells, offset 0x70 = 86 + 26)
-                if self.cell_solid(level, cam, 0x70):
+                # ROM landing test with the PRE-advance vscroll
+                # (0x1A60-0x1AA6: DE 0x6E7E/0x6E81 + 0x767E/0x7681, cols 126/129)
+                land = self.landing_probe(level, cam)
+                if land is not None:
+                    # ROM: the clipped value goes to the advance copy 0xC02A
+                    # only; C214:C215 keeps the gravity-incremented velocity
+                    # (native f548: vel stays 3.5 while vscroll advances by a)
                     self.state = self.STATE_GROUNDED
                     # the landing frame still runs l1b14h (running pose);
                     # the state-8 init follows on the next grounded frame
                     self.ground_init = True
+                    self.vscroll = (self.vscroll + self._int_part(land)) \
+                        % C.VSCROLL_WRAP
                     self._snap_to_row()
+                    return True
+            # scroll advance = floor(accumulator), mod 224
+            self.vscroll = (self.vscroll + self._int_part(self.vacc)) \
+                % C.VSCROLL_WRAP
             return True
 
         if self.state == self.STATE_FALL:
@@ -502,16 +617,26 @@ class Player:
                 clamp = C.FALL_CLAMP_DOWN
             if self.vacc > (clamp << 8):
                 self.vacc = (clamp << 8) | (self.vacc & 0xFF)
+            # ROM landing test with the PRE-advance vscroll (same probes as
+            # the jump descent: 0x1A60-0x1AA6)
+            land = self.landing_probe(level, cam)
+            if land is not None:
+                # same as the jump descent: only the advance copy is clipped
+                self.state = self.STATE_GROUNDED
+                # the landing frame still runs l1b14h (running pose); the
+                # state-8 init follows on the next grounded frame
+                self.ground_init = True
+                self.vscroll = (self.vscroll + self._int_part(land)) \
+                    % C.VSCROLL_WRAP
+                self._snap_to_row()
+                return True
             self.vscroll = (self.vscroll + self._int_part(self.vacc)) \
                 % C.VSCROLL_WRAP
-            if self.cell_solid(level, cam, 0x70):
-                self.state = self.STATE_GROUNDED
-                self.ground_init = True
-                self._snap_to_row()
             return True
 
         # grounded (states 0/8): support check with the frame-start camera
-        # (ROM sub_186Dh, the same feet cells).  No support -> falling.
+        # (ROM sub_186Dh 0x707E/0x7081, feet cells offset 0x70, cols 126/129).
+        # No support -> falling.
         if not self.cell_solid(level, cam, 0x70):
             self.state = self.STATE_FALL
             self.vphase = 0
