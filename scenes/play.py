@@ -10,7 +10,7 @@ import game.constants as C
 from game import atlas
 from game.level import Level
 from game.player import Player
-from game.enemy import EnemyManager, hits_player
+from game.enemy import EnemyManager, hits_player, touches_player_collect
 from game.dice import DiceManager          # DICE: game/dice.py (ROM 0x071D/0x079C)
 from game.projectile import BulletManager
 from game.particles import Particles
@@ -357,18 +357,26 @@ class PlayScene(Scene):
         self.dice.update()
 
         # 8. player vs enemies
-        # The collect path keeps its (wider) contact box; the KILL decision is
-        # the ROM's own test, not a centred box.  ROM sub_066B (0x066B) reads
-        # the object's shadow SAT bytes and needs SAT X in [0x73, 0x7D),
-        # SAT Y < 0x63 AND SAT Y + (ix+0x1C) >= 0x5F - see
-        # game.enemy.hits_player.  That height term is what makes a player
-        # jumping beneath a platform immune to an enemy standing on it: the
-        # head probe stops the ascent with the platform's top row at screen 94,
-        # so the enemy's bottom row is at most 93 while the ROM needs 95.
-        px, py = self.player.x, self.player.y
+        # Both contact decisions are the ROM's own windowed tests on the
+        # object's shadow-SAT bytes - NOT centred boxes around the player
+        # (whose sprite is pinned at screen (120, 86), so the ROM's windows
+        # are absolute):
+        #   kill    sub_066B (0x066B): SAT X in [0x73, 0x7D), SAT Y < 0x63,
+        #           SAT Y + (ix+0x1C) >= 0x5F          -> game state 5 (death)
+        #   collect sub_06FD (0x06FD): SAT X in [0x75, 0x83), SAT Y < 0x6E,
+        #           SAT Y + (ix+0x1C) >= 0x5A          -> SHRINK_COLLECT 0x1E84
+        # (ix+0x1C) is the object's BODY_H (see game.enemy.hits_player /
+        # touches_player_collect).  The height term is what keeps a player
+        # jumping beneath a platform safe from an enemy standing on it: the
+        # head probe (0x1ADC-0x1B0E, cell offset 0x5E = the row containing
+        # screen y 94) stops the ascent with the platform's top row at screen
+        # 94 at the deepest, so the enemy's bottom row is at most 93 < 95.
         for e in self.enemies.enemies:
             ex, ey = e.screen_pos(self.cam, self.player.vscroll)
-            if abs(ex - px) < 14 and abs(ey - py) < 22:
+            if e.is_lethal() and hits_player(ex, ey, e.body_h):
+                self._die()
+                return
+            if e.can_collect() and touches_player_collect(ex, ey, e.body_h):
                 # DICE collect (ROM 0x1E84): touching a shrunk die monster
                 # collects it - +200, die counter, scheduler re-arm, timer
                 if self.dice.collect(e):
@@ -378,21 +386,16 @@ class PlayScene(Scene):
                     self.particles.collect(ex, ey)
                     self.audio.play_sfx('pickup3')
                     continue
-                if e.can_collect():
-                    e.state = e.COLLECTED
-                    gained, extra = self.state.add_score(C.ENEMY_COLLECT_SCORE)
-                    if extra:
-                        self.audio.play_sfx('extra_life')
-                    self.particles.collect(ex, ey)
-                    self.audio.play_sfx('pickup3')
-                    for g in self.enemies.groups:
-                        if g.get('enemy') is e:
-                            g['collected'] += 1
-                            g['done'] = True
-                elif e.is_lethal() and \
-                        hits_player(ex, ey, e.body_h):
-                    self._die()
-                    return
+                e.state = e.COLLECTED
+                gained, extra = self.state.add_score(C.ENEMY_COLLECT_SCORE)
+                if extra:
+                    self.audio.play_sfx('extra_life')
+                self.particles.collect(ex, ey)
+                self.audio.play_sfx('pickup3')
+                for g in self.enemies.groups:
+                    if g.get('enemy') is e:
+                        g['collected'] += 1
+                        g['done'] = True
 
         # 9. round clear (ROM 0x071D): every die hatched (pips==0) AND every
         # die-done flag set.  With no eyeball bugs alive the bonus game state

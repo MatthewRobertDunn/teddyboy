@@ -662,6 +662,10 @@ SHRUNK_BODY_W = 8
 SHRUNK_BODY_H = 8
 SHRUNK_BODY_X_OFF = 4
 SHRUNK_BODY_Y_OFF = 9
+# ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H, the value
+# sub_066B/sub_06FD add to its SAT Y.  Distinct from SHRUNK_BODY_H (8, the
+# sprite height the engine's own bounce probes use).
+SHRUNK_BODY_D = 9
 
 # Entity type -> behaviour class (ROM 0x0CEE ENTITY_TYPE_TABLE).
 # Only types 0-6 are valid: each places a 3x3 BG block (ROM 0x529D+9i) and

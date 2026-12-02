@@ -14,6 +14,11 @@ shadow-SAT bytes:
 (ix+0x1C) is the object's BODY_H: 0x17 for the 16x24 walker, 0x10 for the
 16x16 species, 0x0D for species 1, 0x09 for a shrunk body.
 
+The paired COLLECT decision is a second, separate ROM window, sub_06FD
+(0x06FD, called from the shrink handler 0x1DCD): SAT X in [0x75, 0x83) =
+[117, 131), SAT Y < 0x6E = 110, SAT Y + (ix+0x1C) >= 0x5A = 90, with
+(ix+0x1C) = 9 for the shrunk body (SHRINK_INIT 0x1DB5).
+
 Because the object's own height is added to its TOP, an enemy standing on a
 platform above the player's head can never reach the [95, 99) band: the head
 probe (0x1ADC-0x1B0E, cell offset 0x5E = the row containing screen y 94)
@@ -51,7 +56,7 @@ import main as game  # noqa: E402
 from input import Input  # noqa: E402
 from game.audio import Audio  # noqa: E402
 import game.constants as C  # noqa: E402
-from game.enemy import Enemy, hits_player  # noqa: E402
+from game.enemy import Enemy, hits_player, touches_player_collect  # noqa: E402
 from scenes.play import PlayScene  # noqa: E402
 
 FAILS = []
@@ -116,6 +121,30 @@ def test_rom_window():
     for wrapped in (0x63, 0xC0, 0xD8, 0xDF):
         check(not hits_player(0x78, wrapped, 0x17),
               'wrapped SAT Y 0x%02X -> no hit' % wrapped)
+
+    print('\n1b. sub_06FD collect window (0x0705..0x0719), shrunk BODY_H = 9')
+    bd = 9                                    # ROM 0x1DB5
+    check(touches_player_collect(0x78, 0x56, bd),
+          'shrunk at the player\'s level (SAT 120,86) -> COLLECT')
+    check(touches_player_collect(0x75, 0x6D, bd),
+          'X=0x75 (117), Y=0x6D (109) -> COLLECT')
+    check(not touches_player_collect(0x74, 0x56, bd),
+          'X=0x74 (116) -> no collect (0x0707 ret c)')
+    check(not touches_player_collect(0x83, 0x56, bd),
+          'X=0x83 (131) -> no collect (0x070A ret nc)')
+    check(not touches_player_collect(0x78, 0x6E, bd),
+          'Y=0x6E (110) -> no collect (0x0712 ret nc)')
+    check(not touches_player_collect(0x78, 0x59 - bd, bd),
+          'Y+BODY_H=0x59 (89) -> no collect (0x0719 ret c)')
+    check(touches_player_collect(0x78, 0x5A - bd, bd),
+          'Y+BODY_H=0x5A (90) -> COLLECT')
+    for wrapped in (0x6E, 0xC0, 0xD8, 0xDF):
+        check(not touches_player_collect(0x78, wrapped, bd),
+              'wrapped SAT Y 0x%02X -> no collect' % wrapped)
+    # the jump-under-platform overhead case for a shrunk blob on row 11:
+    # the ceiling stop leaves its SAT Y at 79, and 79 + 9 = 88 < 90
+    check(not touches_player_collect(0x78, 79, bd),
+          'shrunk overhead after the ceiling stop (SAT Y 79, +9 = 88) -> no collect')
 
 
 # ---------------------------------------------------------------------------
@@ -370,6 +399,108 @@ def test_scene_shrunk_and_eyeball():
     pygame.quit()
 
 
+
+# ---------------------------------------------------------------------------
+def place_shrunk(ps, wx, wy, freeze=True):
+    """A shrunk body (ROM state 0x0F, (ix+0x1C) = 9 per 0x1DB5) at wx/wy."""
+    e = place_enemy(ps, 5, C.SHRUNK_BODY_D, wx, wy, freeze=freeze)
+    e.state = Enemy.SHRUNK
+    e.body_h = C.SHRUNK_BODY_D
+    return e
+
+
+def test_scene_collect_window():
+    print('\n6. play scene: 0x06FD collect window (legit collect stays, '
+          'overhead/wide-box collect goes)')
+    # (a) legitimate collections at the player's level still happen
+    for wx in (117, 120, 130):
+        app = build_app()
+        ps, screen = setup_play(app, 1)
+        e = place_shrunk(ps, wx, C.VSCROLL_Y + 86)
+        inp = Input(scripted=[])
+        died = run_frames(app, ps, screen, inp, 3)
+        ex, ey = e.screen_pos(ps.cam, ps.player.vscroll)
+        check(not died and e.state == Enemy.COLLECTED,
+              'shrunk at SAT X=%d (SAT %d,%d) -> collected, no death' % (wx, ex, ey))
+        pygame.quit()
+
+    # (b) horizontally outside the 0x06FD window: the old centred box
+    # (|dx| < 14 -> X in [107,133]) collected these, the ROM does not
+    for wx in (110, 131):
+        app = build_app()
+        ps, screen = setup_play(app, 1)
+        e = place_shrunk(ps, wx, C.VSCROLL_Y + 86)
+        inp = Input(scripted=[])
+        run_frames(app, ps, screen, inp, 3)
+        ex, ey = e.screen_pos(ps.cam, ps.player.vscroll)
+        check(e.state != Enemy.COLLECTED,
+              'shrunk at SAT X=%d (SAT %d,%d) -> NOT collected (0x0705/0x0708)'
+              % (wx, ex, ey))
+        pygame.quit()
+
+    # (c) overhead: a shrunk blob standing on the platform above the head
+    # while the player jumps under it.  Row 11 stops the ascent at
+    # vscroll 1, leaving the blob at SAT Y 79 (79 + 9 = 88 < 0x5A); the old
+    # box fired (|79-86| = 7 < 22) and collected it, the ROM does not.
+    app = build_app()
+    ps, screen = setup_play(app, 1)
+    poke_platform(ps, 11)
+    e = place_shrunk(ps, 120, 11 * C.TILE - 8)
+    inp = Input(scripted=[(0, 3, 'a')])
+    old_fired = collected = died = False
+    vscroll0 = ps.player.vscroll
+    moved = False
+    for f in range(40):
+        inp.update()
+        nxt = app.scene.update(inp)
+        if nxt:
+            app.set_scene(nxt)
+        app.scene.draw(screen)
+        if ps.player.vscroll != vscroll0:
+            moved = True
+        ex, ey = e.screen_pos(ps.cam, ps.player.vscroll)
+        if abs(ex - ps.player.x) < 14 and abs(ey - ps.player.y) < 22:
+            old_fired = True
+        if e.state == Enemy.COLLECTED:
+            collected = True
+        if ps.mode == 'dying':
+            died = True
+            break
+        if ps.mode != 'play':
+            break
+    ex, ey = e.screen_pos(ps.cam, ps.player.vscroll)
+    check(moved, 'overhead shrunk blob: the jump happened (ceiling stop)')
+    check(old_fired,
+          'overhead shrunk blob: the OLD box fired (SAT %d,%d) - a real '
+          'regression case' % (ex, ey))
+    check(not collected and not died,
+          'overhead shrunk blob at SAT (%d,%d): NOT collected, player alive '
+          '(0x06FD: %d + 9 = %d < 0x5A)' % (ex, ey, ey, ey + 9))
+    pygame.quit()
+
+    # (d) the dice path: a shrunk DiceMonster overlapping the player is
+    # collected through DiceManager.collect (ROM 0x1E84) and scores
+    from game.dice import DiceMonster
+    app = build_app()
+    ps, screen = setup_play(app, 1)
+    dm = ps.dice
+    m = DiceMonster(dm.dice[0], dm, variant=0)
+    ps.enemies.enemies.append(m)
+    m.active = True
+    m.state = Enemy.ALIVE
+    m.wx, m.wy = 120.0, float(C.VSCROLL_Y + 86)
+    m._begin_shrink(shot_dir=1)
+    check(m.body_h == C.SHRUNK_BODY_D,
+          'shrink init sets (ix+0x1C) = 9 (ROM 0x1DB5)')
+    score0 = app.state.score
+    inp = Input(scripted=[])
+    died = run_frames(app, ps, screen, inp, 3)
+    check(not died and m.state == Enemy.COLLECTED and app.state.score > score0,
+          'shrunk die monster at SAT (120,86) -> collected via 0x1E84, +score, '
+          'no death')
+    pygame.quit()
+
+
 # ---------------------------------------------------------------------------
 def main():
     print('Player-vs-enemy contact (ROM sub_066B, 0x066B)')
@@ -378,6 +509,7 @@ def main():
     test_scene_stand_under_platform()
     test_scene_legit_contacts()
     test_scene_shrunk_and_eyeball()
+    test_scene_collect_window()
     print('')
     if FAILS:
         print('%d FAILURE(S):' % len(FAILS))

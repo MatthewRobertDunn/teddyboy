@@ -111,6 +111,29 @@ def hits_player(sat_x, sat_y, body_h):
             and sat_y + body_h >= 0x5F)
 
 
+def touches_player_collect(sat_x, sat_y, body_h):
+    """ROM sub_06FD (0x06FD): does the player touch this *shrunk* body?
+
+    The collect decision is a SEPARATE window from the kill test.  sub_06FD is
+    called only from the shrink handler (0x1DCD inside 0x1DC6) and returns
+    B=0 ("touching" -> SHRINK_COLLECT 0x1E84) iff all three hold:
+
+    * SAT X (screen, top-left cell) in ``[0x75, 0x83)`` = [117, 131)
+      -- 0x0705/0x0707 ``cp 0x75 / ret c`` and 0x0708/0x070A
+      ``cp 0x83 / ret nc``;
+    * SAT Y (screen, top row) ``< 0x6E`` = 110 -- 0x0710/0x0712
+      ``cp 0x6E / ret nc`` (SAT Y wraps mod 224, so a wrapped row never
+      collects either);
+    * SAT Y + ``(ix+0x1C)`` ``>= 0x5A`` = 90 -- 0x0713..0x0719.
+
+    For the shrunk body ``(ix+0x1C)`` is 9 (SHRINK_INIT 0x1DB5), so the window
+    is SAT Y in [81, 110) - lower than the kill window's 95, because the 8x8
+    blob is collected rather than lethal.
+    """
+    return (0x75 <= sat_x < 0x83 and sat_y < 0x6E
+            and sat_y + body_h >= 0x5A)
+
+
 class Enemy:
     ALIVE, SHRUNK, COLLECTED, DYING = 0, 1, 2, 3
     # NOTE: the ROM has no separate enemy "jump state".  In a fresh round-1
@@ -2194,6 +2217,11 @@ class Enemy:
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
         self._shrink_on_ground = False
+        # ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H,
+        # the value sub_066B/sub_06FD add to its SAT Y.  Only the contact
+        # tests read body_h outside the ALIVE handlers, so this does not
+        # touch the bounce probes (they use SHRUNK_BODY_*).
+        self.body_h = C.SHRUNK_BODY_D
 
     def on_shot(self, shot_dir=None):
         """Bullet hit: start shrinking (arcade: shoot -> shrink -> collect).

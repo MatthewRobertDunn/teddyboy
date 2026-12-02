@@ -259,6 +259,9 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
         self._shrink_on_ground = False
+        # ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H
+        # that sub_066B/sub_06FD add to its SAT Y.
+        self.body_h = C.SHRUNK_BODY_D
 
     def update(self, level):
         if not self.active:
