@@ -75,12 +75,18 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
   0x1796): the step is 1.25 px and the phase carries across ground <-> air.
   The wall-block clear (l1aceh 0x1ACE) IS modelled - see the horizontal
   walk block test note above.
-* Horizontal walk block test (ROM sub_18a8h 0x18A8 + l1ab8h/l1aceh 0x1AB8/
-  0x1ACE): the walk handler probes ONE column - the leading edge of the 12 px
-  collision box (screen x 131 walking right = DE 0x6083, screen x 124 walking
-  left = DE 0x607C) - at the TWO map rows covering screen y 96..111
-  (r = (vscroll + 0x60) mod 224 >> 3 and r+1), evaluated at the frame-START
-  camera (the ROM applies the scroll delta to 0xC022 only afterwards, 0x0434).
+* Horizontal walk block test (ROM sub_18a8h 0x18A8 + l1aa6h 0x1AA6 +
+  l1ab8h/l1aceh 0x1AB8/0x1ACE): the walk handler probes ONE column - the
+  leading edge of the 12 px collision box (screen x 131 walking right = DE
+  0x6083, screen x 124 walking left = DE 0x607C) - evaluated at the
+  frame-START camera (the ROM applies the scroll delta to 0xC022 only
+  afterwards, 0x0434).  The row window is STATE-DEPENDENT: grounded frames
+  (and the airborne INIT frame, via l19a1h) use sub_18a8h's TWO rows
+  (`ld b,002h` at 0x18B8) covering screen y 96..111 (r = (vscroll + 0x60) mod
+  224 >> 3, r+1); airborne frames use l1aa6h's THREE rows (`ld b,003h` at
+  0x1AB6) covering screen y 96..119 (r, r+1, r+2).  Native: sweep_b_walk
+  f474-f478 stalls the drift at cam 30 with only row r+2 solid (the dice
+  block at col 20) - a 2-row probe would not block.
   Solidity is a plain `bit 7,(hl)` on the map byte: 0x80-0x83, the expanded
   0x81/0x82 cells and the entity-block bytes ALL block - there is NO 0x83
   exemption.  The head band (screen y 86..95) is NOT probed, so 0x83 platform
@@ -93,9 +99,9 @@ against /workspace/jumpdyn/jump_trace.csv and the probe dumps in
   A solid probe clears the pending scroll delta + the 8.8 walk accumulator
   (0xC212/0xC213) + the direction latch (0xC21F) at l1aceh, which freezes the
   drift for the frame(s) the window overlaps a floor/wall (measured: the
-  frame right after the press, f461 of c4_left/c5_walkL/walk_b, and
-  f464-f471 of walk_b under the ceiling) and restarts a fresh 5 px / 4 f
-  cadence on the next free step.
+  frame right after the press, f461 of c4_left/c5_walkL/walk_b, e5_stand_left
+  f502, f474-f478 of sweep_b_walk, and f464-f471 of walk_b under the
+  ceiling) and restarts a fresh 5 px / 4 f cadence on the next free step.
 * Death (0xC026 machine: 3 -> 0 hidden -> 1 float): the hidden phase draws
   nothing; at the 0 -> 1 transition the ROM REWRITES VRAM sprite patterns
   21-38 with the white ghost art (measured d_play f00868: VRAM 21-38 change,
@@ -298,18 +304,36 @@ class Player:
     WALK_PROBE_RIGHT_EDGE = 0x83       # screen x 131: right box edge
     WALK_PROBE_LEFT_EDGE = 0x7C        # screen x 124: left box edge
 
-    def walk_rows(self, vscroll=None):
-        """The two map rows the ROM probes when blocking a horizontal step
-        (sub_18a8h): r = ((vscroll + 0x60) mod 224) >> 3 and r + 1.
+    def walk_rows(self, vscroll=None, n=2):
+        """The map rows the ROM's horizontal block probe tests, starting at
+        r = ((vscroll + 0x60) mod 224) >> 3.
 
-        Screen-wise these are always y 96..103 and y 104..111, i.e. the
-        lower 16 px of the 26 px body box - the head band (y 86..95) is
-        never tested horizontally.
+        ``n=2`` is the grounded probe (sub_18a8h, `ld b,002h` at 0x18B8:
+        rows r, r+1 = screen y 96..111, the lower 16 px of the 26 px body box
+        - the head band y 86..95 is never tested horizontally).  ``n=3`` is
+        the airborne probe (l1aa6h, `ld b,003h` at 0x1AB6: rows r, r+1, r+2
+        = screen y 96..119).  See :meth:`walk_block_rows` for the
+        state-dependent choice.
         """
         if vscroll is None:
             vscroll = self.vscroll
         r = ((vscroll + self.WALK_PROBE_ROW_OFFSET) % C.VSCROLL_WRAP) // C.TILE
-        return [r % C.MAP_ROWS, (r + 1) % C.MAP_ROWS]
+        return [(r + i) % C.MAP_ROWS for i in range(n)]
+
+    def walk_block_rows(self, vscroll=None):
+        """The rows the ROM's horizontal block probe tests for the CURRENT
+        state: 3 rows on airborne frames (l1aa6h 0x1AA6, reached from the
+        state-9/10 per-frame handler l1a1eh after the ceiling/landing test),
+        2 rows while grounded (state 8 -> 0x197D -> sub_18a8h) and on the
+        airborne INIT frame (0x19F2/0x1B3B with C201 bit 0 clear -> l19a1h
+        -> sub_18a8h).  Native proof: sweep_b_walk holds RIGHT through the
+        f446 jump; the drift stalls at cam 30 on f474-f478 while the 2-row
+        window (r, r+1) is clear and only row r+2 (the dice block at col 20)
+        is solid."""
+        init_frame = ((self.state == self.STATE_JUMP and self.jsub == 0) or
+                      (self.state == self.STATE_FALL and self.fsub == 0))
+        airborne_frame = self.airborne() and not init_frame
+        return self.walk_rows(vscroll, n=3 if airborne_frame else 2)
 
     def walk_col(self, direction, cam):
         """The map column the ROM probes when blocking a horizontal step:
@@ -335,10 +359,12 @@ class Player:
         probes the column under the leading edge at *cam_now*, not at the
         would-be new position.
 
-        This is the ROM walk step (0x1794-0x17F8) and it is IDENTICAL on the
-        ground and in the air - the ROM handler has no state gate, so a jump
-        keeps scrolling at the walk speed (measured c4_left / c5_walkL: the
-        camera advances on every airborne frame, rise and apex included).
+        This is the ROM walk step (0x1794-0x17F8) - the ROM handler has no
+        state gate, so a jump keeps scrolling at the walk speed (measured
+        c4_left / c5_walkL: the camera advances on every airborne frame,
+        rise and apex included).  The block probe itself IS state-dependent:
+        grounded frames use sub_18a8h's 2 rows, airborne frames use l1aa6h's
+        3 rows - see :meth:`walk_block_rows`.
         """
         if self.state not in (self.STATE_IDLE, self.STATE_GROUNDED,
                               self.STATE_JUMP, self.STATE_FALL):
@@ -369,13 +395,14 @@ class Player:
                           else 0))
             frac = self.walk_frac + self.WALK_FRAC_STEP
         cam = step
-        # ROM 0x18A8 (sub_18a8h): a plain `bit 7,(hl)` solidity test on the
-        # leading edge column at the two body rows that cover screen y
-        # 96..111.  No 0x83 exemption: 0x83 platform bricks block here
+        # ROM sub_18a8h / l1aa6h: a plain `bit 7,(hl)` solidity test on the
+        # leading edge column (walk_col: OUTER 124/131 edges) at the rows from
+        # walk_block_rows - 2 rows grounded (sub_18a8h), 3 rows airborne
+        # (l1aa6h).  No 0x83 exemption: 0x83 platform bricks block here
         # (round 2's staircase columns are 0x83) while 0x83 at head height
         # (round 1) still passes because the head band is not probed.
         col = self.walk_col(direction, cam_now)
-        blocked = any(level.solid(col, r) for r in self.walk_rows(vscroll))
+        blocked = any(level.solid(col, r) for r in self.walk_block_rows(vscroll))
         if blocked:
             # ROM l1aceh (0x1ACE): a solid cell at the leading edge clears the
             # pending scroll delta, the latch AND the accumulator, so a jump

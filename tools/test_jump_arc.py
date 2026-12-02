@@ -249,23 +249,32 @@ def test_standing_jumps(app, ps, screen):
     else:
         ok('standing jump with no direction: 0 px drift (ROM e4_stand)')
 
-    # e5_stand_left: LEFT held at the press -> drift starts on the press
-    # frame (first step -1 px camera, from the zeroed accumulator)
+    # e5_stand_left: LEFT held at the press -> the press frame takes a -1 px
+    # camera step (from the zeroed accumulator).  The NEXT airborne frame is
+    # the ROM's l1aceh (0x1ACE) clear: the airborne 3-row block (l1aa6h)
+    # reads the row-16 floor at the leading column, so the drift pauses for
+    # that one frame (native e5_stand_left cam 0,255,255,254...) and then
+    # resumes.  Only frames where the step was applied count toward the
+    # 1.25 px/f drift.
     app, ps, screen = build_scene()
-    rows = trace(app, ps, screen, [(0, 50, 'a'), (0, 50, 'left')], 50)
+    rows = trace(app, ps, screen, [(0, 60, 'a'), (0, 60, 'left')], 60)
     air = airborne_frames(rows)
-    d = deltas(air)
-    if not air or air[0]['air_dir'] != -1 or d[0] != -1:
-        fail('standing jump + left: first airborne frame air_dir=%s cam '
-             'delta %s (ROM e5_stand_left: latch 4 and a -1 px camera step '
-             'on the press frame)' % (air[0]['air_dir'] if air else None,
-                                      d[0] if d else None))
-    elif abs(drift_of(air) + 1.25 * len(air)) > 3:
-        fail('standing jump + left drift %d px over %d f (expected ~%d)'
-             % (drift_of(air), len(air), -1.25 * len(air)))
+    if not air or air[0]['air_dir'] != -1 or delta_at(rows, 1) != -1:
+        fail('standing jump + left: first airborne frame air_dir=%s '
+             'press-frame cam delta %s (ROM e5_stand_left: latch 4 and a '
+             '-1 px camera step on the press frame)' %
+             (air[0]['air_dir'] if air else None,
+              delta_at(rows, 1) if air else None))
     else:
-        ok('standing jump with LEFT held at the press drifts the whole arc '
-           '(ROM e5_stand_left: C022 +1 on the press frame)')
+        moving = [x for x in deltas(air) if x != 0]
+        if abs(drift_of(air) + 1.25 * len(moving)) > 3:
+            fail('standing jump + left drift %d px over %d drifting f '
+                 '(expected ~%d)' % (drift_of(air), len(moving),
+                                     -1.25 * len(moving)))
+        else:
+            ok('standing jump with LEFT held at the press drifts the whole '
+               'arc (ROM e5_stand_left: -1 px on the press frame, one l1aceh '
+               'clear frame, then 1.25 px/f)')
 
     # e3_stand_then_right: no direction at the press, RIGHT pressed mid-air
     app, ps, screen = build_scene()
@@ -486,7 +495,9 @@ E5_VSCROLL = [16, 16, 13, 10, 7, 4, 1, 222, 220, 218, 216, 214, 212, 210,
 
 
 def test_rom_trace_e5(app, ps, screen):
-    rows = trace(app, ps, screen, [(0, 50, 'a'), (0, 50, 'left')], 50)
+    # hold LEFT for 60 frames (the native e4_bleft/e5 script holds it past
+    # the landing, 460-520); the 51-frame window below is f460-f510
+    rows = trace(app, ps, screen, [(0, 60, 'a'), (0, 60, 'left')], 50)
     cam = [r['cam'] for r in rows]
     vs = [r['vscroll'] for r in rows]
     bad_vs = [i for i in range(51) if vs[i] != E5_VSCROLL[i]]
@@ -498,13 +509,14 @@ def test_rom_trace_e5(app, ps, screen):
         ok('e5 traced vertical: vscroll identical on all 51 frames '
            '(press frame, 39 px apex, 8-frame hold, landing)')
     off = [((cam[i] - E5_CAM[i] + 128) % 256) - 128 for i in range(51)]
-    if min(off) < -3 or max(off) > 0:
-        fail('e5 traced horizontal: camera offset %d..%d px (expected 0..-2 '
-             '= the ROM l1aceh clear frame)' % (min(off), max(off)))
+    if min(off) != 0 or max(off) != 0:
+        fail('e5 traced horizontal: camera offset %d..%d px (expected 0 - '
+             'the engine must match the native camera byte-for-byte)' %
+             (min(off), max(off)))
     else:
-        ok('e5 traced horizontal: the engine never leads the ROM and trails '
-           'by at most %d px over 49 airborne frames (the collision-owned '
-           'l1aceh clear frame)' % -min(off))
+        ok('e5 traced horizontal: camera identical to the ROM on all 51 '
+           'frames (press frame, one l1aceh clear frame, drift through '
+           'rise/apex/fall)')
 
 
 # ---------------------------------------------------------------------------

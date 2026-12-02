@@ -339,6 +339,45 @@ def test_support_probe_ledge():
 
 
 # ---------------------------------------------------------------------------
+# 3d. airborne horizontal block = 3 rows (l1aa6h) vs grounded 2 rows
+# ---------------------------------------------------------------------------
+def test_airborne_three_row_block():
+    ok('--- airborne horizontal block probes 3 rows (l1aa6h) vs grounded 2 '
+       '---')
+    app, ps, screen = build_scene(1)
+    lv = ps.level
+    p = ps.player
+    # native sweep_b_walk f474: cam 30, pre-advance vscroll 198, leading
+    # col 20 - rows r,r+1 (8,9) are clear but row r+2 (10) is a dice block
+    cam, vs = 30, 198
+    p.vscroll = vs
+    p.jsub = p.fsub = 0
+    p.state = p.STATE_GROUNDED
+    grounded_rows = p.walk_block_rows(vs)
+    p.state = p.STATE_JUMP
+    p.jsub = 1
+    air_rows = p.walk_block_rows(vs)
+    col = p.walk_col(1, cam)
+    if len(grounded_rows) != 2 or len(air_rows) != 3:
+        fail('row counts: grounded %d (want 2), airborne %d (want 3)'
+             % (len(grounded_rows), len(air_rows)))
+        return
+    g = any(lv.solid(col, r) for r in grounded_rows)
+    a = any(lv.solid(col, r) for r in air_rows)
+    if g:
+        fail('grounded 2-row probe already blocks at cam %d vscroll %d (rows '
+             '%s col %d)' % (cam, vs, grounded_rows, col))
+        return
+    if not a:
+        fail('airborne 3-row probe does not block at cam %d vscroll %d (rows '
+             '%s col %d)' % (cam, vs, air_rows, col))
+        return
+    ok('grounded rows %s col %d clear, airborne rows %s col %d solid (row '
+       '%d) - the 3rd row blocks only in the air' %
+       (grounded_rows, col, air_rows, col, air_rows[-1]))
+
+
+# ---------------------------------------------------------------------------
 # 4. actual walls stay solid; a real ceiling still cuts the jump
 # ---------------------------------------------------------------------------
 def test_real_ceiling_still_cuts():
@@ -416,6 +455,7 @@ def main():
     test_wall_jump_every_phase()
     test_landing_probe_platform()
     test_support_probe_ledge()
+    test_airborne_three_row_block()
     test_real_ceiling_still_cuts()
     test_round2_wall_jump()
     test_spawn_platform_unchanged()

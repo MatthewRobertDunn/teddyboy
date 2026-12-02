@@ -113,6 +113,64 @@ def replay(run, lo, hi, held, cam0):
     return len(nat), mism, landed
 
 
+def load_native_map(lv, run, frame):
+    """Stamp a run's RAM map (0xC800..0xCB7F, which already contains the
+    entity/dice block bytes) into *lv* so the replay sees the same solid
+    cells as the emulator."""
+    raw = open(os.path.join(RUNS, run, 'f%05d.bin' % frame), 'rb').read()
+    mp = raw[HDR + 0x800:HDR + 0x800 + 28 * 32]
+    lv.map = [[mp[r * 32 + c] for c in range(32)] for r in range(28)]
+    lv.block_bytes = [[mp[r * 32 + c] for c in range(32)] for r in range(28)]
+    lv.eff = [row[:] for row in lv.map]
+
+
+def replay_walk_jump(run, trig, held, span=60):
+    """Replay one jump from *run* starting at the trigger frame *trig* with
+    *held* held, using the native RAM map, and compare state, vscroll,
+    velocity AND camera - the airborne 3-row wall block (l1aa6h) shows up as
+    a camera stall that a 2-row probe would not produce.  Returns
+    (n_frames, mismatches)."""
+    d = os.path.join(RUNS, run)
+    fs = sorted(int(re.match(r'f(\d+)\.bin$', f).group(1))
+                for f in os.listdir(d) if re.match(r'f\d+\.bin$', f))
+    D = {}
+    for f in fs:
+        if trig - 1 <= f <= trig + span:
+            raw = open(os.path.join(d, 'f%05d.bin' % f), 'rb').read()
+            r = raw[HDR:HDR + RAM]
+            vhi, vlo = r[0x214], r[0x215]
+            vel = ((vhi * 256 + vlo - 65536) / 256 if vhi >= 128
+                   else (vhi * 256 + vlo) / 256)
+            D[f] = (r[0x200], round(vel, 3), r[0x23], r[0x24], r[0x213])
+    lv = Level(1)
+    load_native_map(lv, run, trig - 1)
+    p = Player()
+    p.state = p.STATE_GROUNDED
+    p.vscroll = D[trig - 1][2]
+    p.walk_frac = D[trig - 1][4]
+    cam = D[trig - 1][3] % C.MAP_W_PX
+    inp = In(held)
+    p.jump(inp)                       # the press frame
+    mism = []
+    n = 0
+    for f in range(trig, trig + span + 1):
+        if f not in D:
+            continue
+        n += 1
+        nst, nvel, nvs, ncam, _ = D[f]
+        c0 = cam
+        dstep = p.walk_input(lv, inp, c0, vscroll=p.vscroll)
+        cam = (cam + dstep) % C.MAP_W_PX
+        p.update_vertical(lv, inp, c0)
+        if not (nst == p.state and nvs == p.vscroll
+                and abs(nvel - p.vy()) < 0.001 and ncam == cam):
+            mism.append((f, (p.state, round(p.vy(), 3), p.vscroll, cam),
+                         (nst, nvel, nvs, ncam)))
+        if nst != 9:                  # stop at the landing frame
+            break
+    return n, mism
+
+
 def main():
     pygame.init()
     # c1_b500: canonical standing jump, press at f500, cam 0, no direction
@@ -148,6 +206,30 @@ def main():
         ok('walk_b: airborne arc matches byte-for-byte - ceiling bump cuts '
            'the rise at 9 px (vscroll 16 -> 7), velocity zeroed, lands at '
            'f%d vscroll %d' % (land[0], land[2]))
+
+    # sweep_b_walk: RIGHT held the whole time, jump taps every 6 f.  The
+    # first jump (trigger f446, cam 8) drifts right into the dice block at
+    # col 20: the native cam stalls at 30 from f474 while the 2-row probe
+    # rows are clear - only the 3rd row (r+2, l1aa6h `ld b,003h`) is solid.
+    # Replay with the native RAM map and compare the camera too.
+    n, mism = replay_walk_jump('sweep_b_walk', 446, ('right',))
+    if mism:
+        fail('sweep_b_walk f446 jump: %d/%d mismatches, first f%d eng%s '
+             'rom%s' % (len(mism), n, mism[0][0], mism[0][1], mism[0][2]))
+    else:
+        ok('sweep_b_walk f446 jump: %d frames match byte-for-byte including '
+           'the CAMERA - the airborne 3-row block (l1aa6h) stalls the drift '
+           'at cam 30 exactly like the emulator' % n)
+
+    # the same, approaching from the LEFT (c4_left f460): the drift is
+    # never wall-blocked, but the camera must still match frame-by-frame
+    n, mism = replay_walk_jump('c4_left', 460, ('left',), span=48)
+    if mism:
+        fail('c4_left f460 jump (cam compare): %d/%d mismatches, first f%d '
+             'eng%s rom%s' % (len(mism), n, mism[0][0], mism[0][1], mism[0][2]))
+    else:
+        ok('c4_left f460 jump: %d frames match byte-for-byte including the '
+           'camera (left wall approach during ascent/fall)' % n)
 
     if fails:
         print('\n%d FAILURES' % len(fails))
