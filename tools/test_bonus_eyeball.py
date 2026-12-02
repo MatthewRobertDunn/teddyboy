@@ -423,6 +423,100 @@ def main():
           'both eyeballs nibble the bar (1 px each per 10 frames)',
           'bar_px %d -> %d' % (before, br.hud.bar_px))
 
+    # ---- 8. the ROM bonus TIME-exhaustion threshold ----------------------
+    # ROM l3955h (the bonus bar routine - the per-frame drain 0x3951 and the
+    # snail eyeball's bite 0x2EB8 both call it):
+    #   ld hl,(0c044h) / dec (hl) / ld a,(hl) / and 007h / ret nz
+    #   ld a,l / cp 082h / jp z,l363ah        -> the tally
+    # The pointer 0xC044 walks the seven cells of sub_145F backwards; 0xC682
+    # is the SECOND cell, so six whole cells (48 px) are eaten and ONE cell
+    # (8 px) is still on the bar when the bonus ends.
+    exh = json.load(open(os.path.join(BASE, 'evidence',
+                                      'bonus_bar_exhaustion.json')))
+    native_last = exh['dumps_tail'][-1]
+    check(native_last['c044'] == 0xC682 and
+          native_last['cell_x'] == C.TIMER_X and
+          native_last['bar_px'] == C.BONUS_BAR_EXHAUSTED_PX,
+          'native: the bonus bar ends at 0xC682 / X=0x68 = one cell left '
+          '(/tmp/br13, last 0x86 frame)',
+          'native=%r' % (native_last,))
+    check(C.BONUS_BAR_EXHAUSTED_PX == C.TILE,
+          'the engine threshold is exactly one cell (8 px)',
+          'threshold=%d' % C.BONUS_BAR_EXHAUSTED_PX)
+
+    # the drain takes the bar to the threshold and the tally starts there
+    br = fresh_bonus(app)
+    app.state.score = 0
+    k = next(d.index for d in br.dice if not d.shot and d.item == 1)
+    br.dice[k].item = 1
+    br._shoot_die(k)
+    br.hud.bar_px = C.BONUS_BAR_EXHAUSTED_PX + 1
+    br.hud.bar_divider = 1
+    inp = Input()
+    inp.update()
+    br.update(inp)
+    check(br.hud.bar_px == C.BONUS_BAR_EXHAUSTED_PX,
+          'the bonus TIME bar stops at the ROM threshold (8 px, not 0)',
+          'bar_px=%d' % br.hud.bar_px)
+    check(br.mode == 'tally' and bool(br.c04f & 1),
+          'the exhaustion enters the tally on that frame (ROM 0x3951 -> 0x363A)',
+          'mode=%r c04F=%02X' % (br.mode, br.c04f))
+    check(br.total == 400 and app.state.score == 400,
+          'the exhaustion tally scores the chain exactly once (one item 1)',
+          'total=%d score=%d' % (br.total, app.state.score))
+    round_before = app.state.round
+    out = []
+    for _ in range(400):
+        inp.update()
+        nxt = br.update(inp)
+        if nxt:
+            out.append(nxt)
+            break
+    check(out == ['intro'] and app.state.round == round_before + 1,
+          'the exhaustion tally hands over to the next round (ROM 0x37CD)',
+          'out=%r round %d -> %d' % (out, round_before, app.state.round))
+
+    # the eyeball's bite can be the one that empties the bar (ROM 0x2EB8 ->
+    # l3955h -> 0x363A): the tally starts on the bite frame
+    br = fresh_bonus(app)
+    app.state.score = 0
+    br.items[0] = 7
+    br.dice[0].item = 7
+    br._shoot_die(0)
+    eb = br.eyeballs[0]
+    inp = Input()
+    for _ in range(2):
+        inp.update()
+        br.update(inp)
+    eb.eyeball_state = eb.EB_S18
+    eb.eb_s18_init = True
+    br.hud.bar_px = C.BONUS_BAR_EXHAUSTED_PX + 1
+    br.hud.bar_divider = C.BONUS_TICK_FRAMES_PER_PX      # no drain this window
+    for _ in range(C.EYEBALL_S18_BITE_FRAMES + 1):
+        inp.update()
+        br.update(inp)
+        if br.mode != 'play':
+            break
+    check(br.hud.bar_px == C.BONUS_BAR_EXHAUSTED_PX,
+          "the eyeball's bite stops at the ROM threshold too",
+          'bar_px=%d' % br.hud.bar_px)
+    check(br.mode == 'tally',
+          "the bite that reaches the threshold starts the tally (ROM 0x2EB8)",
+          'mode=%r' % br.mode)
+
+    # normal play keeps its own rule (hud.time_up() = bar_px <= 0)
+    from game.hud import Hud
+    hud = Hud(br.state)
+    hud.bar_px = C.BONUS_BAR_EXHAUSTED_PX
+    check(not hud.time_up(),
+          'normal play is untouched: the shared TIME bar still runs to 0 px '
+          '(Hud.time_up = bar_px <= 0)',
+          'bar_px=%d time_up=%r' % (hud.bar_px, hud.time_up()))
+    hud.bar_px = 0
+    check(hud.time_up(),
+          'normal play still ends its round at 0 px',
+          'bar_px=%d time_up=%r' % (hud.bar_px, hud.time_up()))
+
     print('')
     if fails:
         print('== %d FAILURE(S) ==' % len(fails))

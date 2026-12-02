@@ -722,6 +722,21 @@ BONUS_VSCROLL = 0x68                     # BONUSROUND: ROM 0xC023 = 0x68 at bonu
 BONUS_CHAIN_SLOTS = 12                   # BONUSROUND: ROM 0xCE00..0xCE0B
 BONUS_TICK_FRAMES_PER_PX = 0x30          # BONUSROUND: ROM 0xC037 = 0x30 (48-frame
                                      # drain divider, faster than normal play's 128)
+# BONUSROUND TIME-bar exhaustion (ROM l3955h - the bonus bar routine that the
+# per-frame drain 0x3951 AND the snail eyeball's bite 0x2EB8 both call):
+#   ld hl,(0c044h) / dec (hl)          ; the visible bar loses one pixel
+#   ld a,(hl) / and 007h / ret nz      ; (X & 7) != 0 -> the cell has pixels
+#   ld a,l / cp 082h / jp z,l363ah     ; the pointer reached 0xC682 -> TALLY
+# The bar pointer 0xC044 walks the 7 cells of sub_145F backwards (0xC68C ->
+# 0xC68A -> ... -> 0xC682 = the SECOND cell, the X byte of the cell at
+# X = 0x70 = TIMER_X + 8).  The tally therefore fires after SIX whole cells
+# (6 * 8 = 48 px) have been eaten: the FIRST cell (the "T" box) is never
+# eaten and 8 px of bar are still visible when the bonus ends.
+# Measured /tmp/br13 (natural bonus timeout): the last 0x86 frame has
+# C044 = 0xC682 and *(0xC044) = 0x68 = TIMER_X, and the state advances on the
+# next frame.  Normal play uses the same pointer test but branches to the
+# time-up path 0x14C7 instead of the tally - that rule is NOT changed here.
+BONUS_BAR_EXHAUSTED_PX = 8              # = TILE: one cell left on the bar
 # BONUSROUND: item ids 1-6 = prizes, 7 = snail (eyeball bug), 8 = live denden
 # Score table indices L = 0x11 + 3*(item-1) + count (count 1=single, 3=pair);
 # displayed points = 10 x BCD value at ROM 0x355C+3L (see bonus_round.md sec 5)

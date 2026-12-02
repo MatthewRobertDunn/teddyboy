@@ -413,7 +413,15 @@ class BonusRoundScene(Scene):
             self.hud.bar_divider = C.BONUS_TICK_FRAMES_PER_PX
             if self.hud.bar_px > 0:
                 self.hud.bar_px -= 1
-        if self.hud.bar_px <= 0:
+        if self.hud.bar_px <= C.BONUS_BAR_EXHAUSTED_PX:
+            # ROM l3955h: the bonus bar routine (the per-frame drain 0x3951
+            # and the snail eyeball's bite 0x2EB8 both call it) jumps to the
+            # tally 0x363A when the bar pointer 0xC044 reaches 0xC682 - the
+            # SECOND of the seven cells - with (X & 7) == 0.  Six whole cells
+            # (48 px) are eaten that way, so the bonus ends with ONE cell
+            # (8 px) still on the bar; the first cell is never eaten.
+            # Measured /tmp/br13: the last 0x86 frame has C044 = 0xC682 and
+            # *(0xC044) = 0x68 = TIMER_X.
             self.c04f |= 1                       # ROM bit0: end bonus
             self.audio.play_sfx('0x93')           # ROM tally SFX 0x93
             self._start_tally()
