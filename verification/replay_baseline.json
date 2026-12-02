@@ -1,0 +1,46 @@
+{
+  "name": "golden seeded replay baseline (P-less, native-faithful master)",
+  "purpose": "Explicit byte-exact tripwire for tools/test_pause.py::test_unpaused_baseline_replay_digest. The P-less replay proves the pause feature never perturbs unpaused gameplay; this file pins WHICH trace bytes are expected so an intentional gameplay change requires a deliberate, reviewable update here (new digest + provenance), never a silent hash bump.",
+  "how_to_re_capture": "SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tools/replay.py 600 OUTDIR --shot 0 --trace --seed 20240517  (then sha256sum OUTDIR/trace.json)",
+  "frames": 600,
+  "seed": 20240517,
+  "script": [
+    [30, 34, "start"],
+    [200, 204, "start"]
+  ],
+  "shot_every": 0,
+  "trace_sha256": "ed3fd2d3e0660e0c0c4d7308cecde4ea41f0ef862f0521855c3be3d5c35ba241",
+  "scene_histogram": {
+    "title": 29,
+    "intro": 130,
+    "play": 441
+  },
+  "captured_at_commit": "2dc671d",
+  "captured_at_commit_subject": "Merge branch 'fix-eyeball-animation' (public master)",
+  "provenance": {
+    "previous_baseline": {
+      "trace_sha256": "db29a8b3c22ac5d2d31ce34d51243654ada97b3a1392965e1aae4120a01f9592",
+      "captured_at_commit": "c4e54ea",
+      "note": "captured on the original pause-feature branch (parent 9ea3305) to prove that adding the P-pause did not change unpaused frame/byte behaviour"
+    },
+    "why_it_moved": "The digest moved exactly once along the whole c4e54ea..2dc671d chain: at 9ced695 (with 6747e7c, same branch, merged by 184091e), the intentional native-ROM player-vs-enemy contact-window fixes.  sub_066B (0x066B) replaces the wider centred step-8 box (|dx|<14, |dy|<22) with the ROM's windowed kill test on the object's own SAT bytes, and sub_06FD (0x06FD) gates the shrunk-body collect; in the seeded round-1 replay the player's death now registers at trace frame 436 instead of 434, and that two-frame shift cascades through the death/respawn cycle (enemy list from frame 435, player_y from frame 465).  Scene timeline, cam, score, lives, round, vscroll and vvel are unchanged - the pause feature is not involved in any difference.",
+    "verified": "tools/replay.py as of 2dc671d (one identical harness) was run against every tree from git archive c4e54ea..2dc671d with seed 20240517, the same script and 600 frames; sha256 prefixes per commit below.  Pause handling never moved the digest (596390d, a10a37c, cdde685, cf4b430 all reproduce db29a8b3...), and the merges merely carry the fixes in.",
+    "evidence": [
+      { "commit": "c4e54ea", "digest16": "db29a8b3c22ac5d2", "note": "old baseline commit; old pinned hash reproduced exactly" },
+      { "commit": "9ea3305", "digest16": "db29a8b3c22ac5d2", "note": "HUD 1UP/score spacing (text-only, not in the trace)" },
+      { "commit": "596390d", "digest16": "db29a8b3c22ac5d2", "note": "feat: P-pause toggle - pause handling did not perturb the P-less replay" },
+      { "commit": "a10a37c", "digest16": "db29a8b3c22ac5d2", "note": "pause mute-during-pause fix - no trace effect" },
+      { "commit": "cdde685", "digest16": "db29a8b3c22ac5d2", "note": "Merge feature-pause - no trace effect" },
+      { "commit": "4fbb290", "digest16": "db29a8b3c22ac5d2", "note": "group-spawn spatial offsets - intentional ROM fix, trace-neutral for this round-1 script" },
+      { "commit": "f5558af", "digest16": "db29a8b3c22ac5d2", "note": "Merge fix-group-spawn-offsets" },
+      { "commit": "9ced695", "digest16": "ed3fd2d3e0660e0c", "note": "ROM sub_066B kill window - THE commit that moved the digest (intentional ROM fix)" },
+      { "commit": "6747e7c", "digest16": "ed3fd2d3e0660e0c", "note": "ROM sub_06FD collect window (same branch; no further change in this trace)" },
+      { "commit": "184091e", "digest16": "ed3fd2d3e0660e0c", "note": "Merge fix-player-enemy-collision" },
+      { "commit": "cf4b430", "digest16": "db29a8b3c22ac5d2", "note": "pause overlay CRAM ink (draw-only) - no trace effect" },
+      { "commit": "16dbd21", "digest16": "ed3fd2d3e0660e0c", "note": "Merge fix-pause-overlay" },
+      { "commit": "1b0d395", "digest16": "db29a8b3c22ac5d2", "note": "eyeball fly-down/nibble chain - intentional ROM fix, trace-neutral for this round-1 script" },
+      { "commit": "2dc671d", "digest16": "ed3fd2d3e0660e0c", "note": "Merge fix-eyeball-animation = current master; digest identical to 184091e, so no cross-fix interaction" }
+    ],
+    "policy": "If this digest ever fails again, do NOT just replace the hash: first attribute the trace difference (per-commit replay digests as above), confirm it is an intentional native-ROM behaviour change and never pause handling, then update trace_sha256/captured_at_commit here together with the reason.  The pause-episode test (test_pause_episode_replay_is_shifted_pless_copy) independently proves at runtime that pause+resume stays byte-exact against this same P-less run."
+  }
+}

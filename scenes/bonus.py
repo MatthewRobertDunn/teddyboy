@@ -21,6 +21,10 @@ class BonusScene(Scene):
         self.scored = False
 
     def update(self, inp):
+        if inp.pressed('pause'):
+            return 'pause'
+        if inp.pressed('mute'):
+            self.audio.toggle_mute()
         super().update(inp)
         self.wait -= 1
         if self.frame % 20 == 0 and self.shown < 4:
