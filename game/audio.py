@@ -84,6 +84,7 @@ class Audio:
             pygame.mixer.music.load(path)
             loops = -1 if key in LOOPING_SONGS else 0
             pygame.mixer.music.play(loops)
+            self._set_music_volume(1.0)   # clear any leftover mute volume
             self._current = ('song', key)
             self._music_paused = False
         except Exception as e:                              # pragma: no cover
@@ -151,22 +152,38 @@ class Audio:
             except Exception:
                 pass
 
+    def _set_music_volume(self, v):
+        """Set the music volume without touching the track (mute path)."""
+        if self.enabled:
+            try:
+                pygame.mixer.music.set_volume(v)
+            except Exception:
+                pass
+
     def toggle_mute(self):
         self.muted = not self.muted
         if self.muted:
-            self.stop_music()
-            if self.enabled:
-                pygame.mixer.stop()
-        elif self._requested is not None:
-            if self._music_paused:
-                # the song was held by the P-pause when it was muted: put it
-                # straight back on hold instead of restarting the track
-                self.play_song(self._requested)
-                self.pause_music()
+            if self._music_paused and self._current is not None:
+                # A P-pause is holding a loaded track: keep the OGG loaded
+                # and its cursor intact and only silence the output, so
+                # pause -> M -> M -> resume continues from the same position
+                # instead of restarting the track.
+                self._set_music_volume(0.0)
             else:
-                # unmute resumes the song that was requested last, instead of
-                # leaving the game silent until the next scene change
+                self.stop_music()
+            if self.enabled:
+                pygame.mixer.stop()      # SFX channels only (music separate)
+        elif self._requested is not None:
+            current_key = self._current[1] if self._current else None
+            if self._current is not None and current_key == self._requested:
+                # the still-loaded track is the requested one (paused or
+                # playing silently): restore its volume, do not restart
+                self._set_music_volume(1.0)
+            else:
+                # nothing loaded, or a different song is now requested
                 self.play_song(self._requested)
+                if self._music_paused:
+                    self.pause_music()
         return self.muted
 
     # ------------------------------------------------------------- internals

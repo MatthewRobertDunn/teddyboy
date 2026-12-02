@@ -425,34 +425,176 @@ def test_bonus_tally_pause_scope():
 
 
 def test_unpaused_baseline_replay_digest():
-    """A replay with no P presses matches the parent commit (c4e54ea).
+    """A P-less replay is byte-for-byte identical to parent commit c4e54ea.
 
-    The engine's enemy AI has a seeded random element, so the digest checks
-    the stable structure: the scene histogram, the play-scene field set and
-    the player's locked screen anchor - the same values the parent commit
-    produced (measured on c4e54ea: {'title': 29, 'intro': 130, 'play': 441}
-    over 600 frames with the auto-start script, player X always 120).
+    The harness seeds the global RNG (enemy AI + particles draw from the
+    ``random`` module) via ``replay.run(seed=...)``, so the 600-frame trace
+    is fully deterministic.  The expected digest below was captured by
+    running the SAME seeded replay inside a git worktree checked out at
+    c4e54ea (the parent of this branch) and hashing the trace.json bytes.
+    Any change to unpaused frame/byte behaviour breaks this hash.
     """
+    import hashlib
     from tools import replay as replay_mod
 
     tmp = tempfile.mkdtemp(prefix='teddyboy-pause-baseline-')
+    trace_path = os.path.join(tmp, 'trace.json')
     trace = replay_mod.run(
         600, tmp, [(30, 34, 'start'), (200, 204, 'start')],
-        shot_every=0, trace_out=None)
+        shot_every=0, trace_out=trace_path, seed=20240517)
+    with open(trace_path, 'rb') as f:
+        blob = f.read()
+    digest = hashlib.sha256(blob).hexdigest()
+    # captured from git worktree @ c4e54ea, same seed + script:
+    expected = 'db29a8b3c22ac5d2d31ce34d51243654ada97b3a1392965e1aae4120a01f9592'
     from collections import Counter
     scenes = dict(Counter(r['scene'] for r in trace))
-    assert scenes == {'title': 29, 'intro': 130, 'play': 441}, \
-        'unpaused scene histogram changed: %s' % scenes
     assert 'pause' not in scenes, 'P-less replay entered the pause scene'
-    play = [r for r in trace if r['scene'] == 'play']
-    assert all(r['player_x'] == 120 for r in play), 'player X anchor moved'
-    assert all(r['round'] == 1 for r in play), 'round changed'
-    assert all(r['lives'] == 3 for r in play), 'lives changed'
-    keys = set(play[0].keys())
-    assert {'cam', 'vscroll', 'vvel', 'player_x', 'player_y', 'player_state',
-            'lives', 'round', 'score', 'enemies'} <= keys
-    print('  OK unpaused baseline digest matches c4e54ea (%d frames, %s)'
-          % (len(trace), scenes))
+    assert digest == expected, \
+        'unpaused replay digest changed: %s != %s (scenes=%s)' % (
+            digest, expected, scenes)
+    print('  OK unpaused baseline replay is byte-identical to c4e54ea '
+          '(600 frames, sha256=%s)' % digest[:16])
+
+
+class RecMusic:
+    """Recording stand-in for pygame.mixer.music (real calls recorded)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def load(self, path):
+        self.calls.append(('load', os.path.basename(str(path))))
+
+    def play(self, loops=0, *a, **k):
+        self.calls.append(('play', loops))
+
+    def stop(self):
+        self.calls.append(('stop',))
+
+    def unload(self):
+        self.calls.append(('unload',))
+
+    def pause(self):
+        self.calls.append(('pause',))
+
+    def unpause(self):
+        self.calls.append(('unpause',))
+
+    def set_volume(self, v):
+        self.calls.append(('set_volume', v))
+
+    def get_busy(self):
+        return True
+
+
+def test_audio_pause_mute_unmute_resume_keeps_track():
+    """pause -> M -> M -> resume must not stop/restart the OGG track.
+
+    Uses the REAL Audio class with a recording pygame.mixer.music stub so
+    the actual call sequence is asserted: after pause+M+M the track is
+    still loaded (no stop/unload), and resume just unpauses it.
+    """
+    import game.audio as audio_mod
+    a = audio_mod.Audio()
+    a.enabled = True                       # exercise the real call path
+    rec = RecMusic()
+    real_music = pygame.mixer.music
+    pygame.mixer.music = rec
+    try:
+        a.play_song('gameplay')
+        assert rec.calls[:2] == [('load', 'music_game.ogg'), ('play', -1)], \
+            rec.calls
+        rec.calls.clear()
+
+        a.pause_music()                    # P pressed
+        assert ('pause',) in rec.calls, rec.calls
+        assert a._music_paused
+        rec.calls.clear()
+
+        a.toggle_mute()                    # M pressed while paused
+        assert a.muted
+        assert ('stop',) not in rec.calls and ('unload',) not in rec.calls, \
+            'mute during pause stopped/unloaded the track: %r' % rec.calls
+        assert ('set_volume', 0.0) in rec.calls, rec.calls
+        assert a._current == ('song', 'gameplay'), 'track was dropped'
+        rec.calls.clear()
+
+        a.toggle_mute()                    # M pressed again (unmute)
+        assert not a.muted
+        assert ('stop',) not in rec.calls and ('unload',) not in rec.calls, \
+            'unmute during pause restarted the track: %r' % rec.calls
+        assert ('set_volume', 1.0) in rec.calls, rec.calls
+        assert a._current == ('song', 'gameplay'), 'track was dropped'
+        rec.calls.clear()
+
+        a.resume_music()                   # P pressed again
+        assert ('unpause',) in rec.calls, rec.calls
+        assert ('stop',) not in rec.calls and ('unload',) not in rec.calls, \
+            'resume stopped/unloaded the track: %r' % rec.calls
+        assert not a._music_paused
+        # the OGG was loaded exactly once for the whole cycle
+        assert ('load', 'music_game.ogg') not in rec.calls, \
+            'track was reloaded: %r' % rec.calls
+    finally:
+        pygame.mixer.music = real_music
+    print('  OK pause -> M -> M -> resume keeps the track loaded (no restart)')
+
+
+def test_audio_pause_mute_resume_via_scenes():
+    """End-to-end: P pause in play, M, M, P resume -> music never restarts."""
+    app = make_app()
+    inp = Input()
+    script = Script([])
+    boot_into_play(app, inp, script)
+    drive(app, inp, script, 30)
+
+    # swap the dummy audio for a recording one that mimics the real API
+    rec_audio = DummyAudio()
+    rec_audio.enabled = True
+    rec_audio.play_song('gameplay')
+    # wrap its calls with a recorder
+    calls = []
+    orig = {n: getattr(rec_audio, n) for n in
+            ('play_song', 'stop_music', 'pause_music', 'resume_music')}
+
+    def wrap(name):
+        def f(*a, **k):
+            calls.append((name,) + a)
+            return orig[name](*a, **k)
+        return f
+    for n in orig:
+        setattr(rec_audio, n, wrap(n))
+    app.audio = rec_audio
+
+    script.events.append((inp.frame + 1, 'pause'))
+    drive(app, inp, script, 1)
+    assert app.scene.name == 'pause'
+    assert ('pause_music',) in calls, calls
+
+    script.events.append((inp.frame + 1, 'mute'))
+    drive(app, inp, script, 1)
+    assert rec_audio.muted
+    assert ('stop_music',) not in calls, \
+        'mute during pause called stop_music: %r' % calls
+    assert rec_audio._current == ('song', 'gameplay'), 'track dropped on mute'
+
+    drive(app, inp, script, 1)          # release frame (M up)
+    script.events.append((inp.frame + 1, 'mute'))
+    drive(app, inp, script, 1)
+    assert not rec_audio.muted
+    assert ('stop_music',) not in calls, calls
+    assert rec_audio._current == ('song', 'gameplay'), 'track dropped on unmute'
+
+    drive(app, inp, script, 1)          # release frame (M up)
+    script.events.append((inp.frame + 1, 'pause'))
+    drive(app, inp, script, 1)
+    assert app.scene.name == 'play'
+    assert ('resume_music',) in calls, calls
+    assert ('stop_music',) not in calls, calls
+    loads = [c for c in calls if c[0] == 'play_song']
+    assert not loads, 'track restarted during pause/mute/resume: %r' % loads
+    print('  OK scene-level pause -> M -> M -> resume keeps one track load')
 
 
 def main():
@@ -463,6 +605,8 @@ def main():
         test_held_p_does_not_oscillate,
         test_active_scene_scope,
         test_audio_pause_resume_no_restart,
+        test_audio_pause_mute_unmute_resume_keeps_track,
+        test_audio_pause_mute_resume_via_scenes,
         test_resume_does_not_reenter_scene,
         test_bonusround_pause_scope,
         test_bonus_tally_pause_scope,

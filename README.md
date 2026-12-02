@@ -87,9 +87,10 @@ scenes — `play`, `bonus` (round-clear tally) and `bonusround` (treasure
 hunt).  Title, the round-intro card and game-over never pause.  While paused
 the simulation is fully frozen (camera, player, enemies, dice scheduler,
 TIME bar, animations, scoring and scene transitions) and the soundtrack is
-paused without restarting the track.  Input is edge-triggered, so holding P
-cannot oscillate the pause; keys pressed while paused do not queue actions
-on resume.
+paused without restarting the track.  Muting (M) during a pause only lowers
+the volume, so unmute resumes the same track position.  Input is
+edge-triggered, so holding P cannot oscillate the pause; keys pressed while
+paused do not queue actions on resume.
 
 ## Audio
 

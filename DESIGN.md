@@ -120,8 +120,10 @@ returns to the under scene.  Title, intro and game-over never pause.
 * **Audio:** `Audio.pause_music()` / `resume_music()` call
   `mixer.music.pause()` / `unpause()` — the OGG track stays loaded and
   resumes from its cursor instead of restarting.  Mute (M) during a pause
-  is handled by `toggle_mute()` which re-arms the pause flag when
-  unmuting.
+  is special-cased: `toggle_mute()` only sets the music volume to 0/1 and
+  never calls `stop_music()`, so pause → M → M → resume continues from the
+  same track position.  Mute outside a pause keeps the classic
+  stop/restart behaviour.
 * **Input:** edge-triggered via `Input.pressed()` (the same mechanism as
   jump/shoot).  Holding P across the pause boundary cannot re-trigger the
   edge; keys pressed while paused do not queue jump/shot/movement on
@@ -129,10 +131,12 @@ returns to the under scene.  Title, intro and game-over never pause.
 * **Resume:** `App.set_scene()` detects the pause→scene transition and
   skips `enter()` (which would reload the round), so the live scene object
   is restored with all of its state intact.
-* **Tests:** `tools/test_pause.py` (10 checks) covers P press/hold/release/
-  re-press, full simulation freeze and exact resume, audio pause/resume,
-  active-scene scope and an unpaused baseline replay digest matching the
-  parent commit.
+* **Tests:** `tools/test_pause.py` (12 checks) covers P press/hold/release/
+  re-press, full simulation freeze and exact resume, audio pause/resume
+  including pause→M→M→resume (real `Audio` + recording mixer), active-scene
+  scope and a seeded unpaused replay that is **byte-for-byte identical** to
+  the parent commit `c4e54ea` (`tools/replay.py --seed 20240517`, 600 frames,
+  sha256 `db29a8b3…`).
 
 ## Verification
 - tools/replay.py must reproduce the emulator's behaviour for a fixed input
