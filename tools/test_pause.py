@@ -11,6 +11,10 @@ Scope (see README "Controls"):
   * Input is edge-triggered: holding P does not oscillate the pause.
   * Resume does not re-enter the under scene (no round reload) and fires no
     queued jump/shot edges for keys pressed while paused.
+  * A seeded P-less replay stays byte-identical to the explicit golden
+    baseline (verification/replay_baseline.json, with provenance), and a
+    pause/resume episode inside the same seeded replay is byte-exact
+    against that very run (the runtime half of the pause proof).
 
 Tests use real pygame KEYDOWN/KEYUP events (the real Input path), not a
 mocked helper, so they exercise the exact same edge/latch machinery as the
@@ -424,37 +428,174 @@ def test_bonus_tally_pause_scope():
     print('  OK bonus tally pause/resume')
 
 
+# --------------------------------------------------- replay baselines
+# Explicit golden baseline: a provenance-carrying file, not an inline
+# constant, so an intentional gameplay change must be attributed and the
+# file deliberately updated (new digest + reason) - never re-blessed.
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_REPLAY_BASELINE_PATH = os.path.join(_ROOT, 'verification',
+                                     'replay_baseline.json')
+
+_REPLAY_CACHE = {}
+
+
+def _load_replay_baseline():
+    import json
+    with open(_REPLAY_BASELINE_PATH) as f:
+        return json.load(f)
+
+
+def _seeded_replay(frames, script, seed):
+    """Run tools/replay.run seeded + headlessly; (trace, trace.json bytes).
+
+    Memoised per (frames, seed, script) so the digest test and the
+    pause-episode test below compare against one identical golden run.
+    """
+    key = (frames, seed, tuple(tuple(e) for e in script))
+    if key not in _REPLAY_CACHE:
+        import shutil
+        from tools import replay as replay_mod
+        tmp = tempfile.mkdtemp(prefix='teddyboy-pause-baseline-')
+        try:
+            trace_path = os.path.join(tmp, 'trace.json')
+            trace = replay_mod.run(
+                frames, tmp, [tuple(e) for e in script],
+                shot_every=0, trace_out=trace_path, seed=seed)
+            with open(trace_path, 'rb') as f:
+                blob = f.read()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        _REPLAY_CACHE[key] = (trace, blob)
+    return _REPLAY_CACHE[key]
+
+
 def test_unpaused_baseline_replay_digest():
-    """A P-less replay is byte-for-byte identical to parent commit c4e54ea.
+    """A P-less seeded replay is byte-identical to the golden baseline.
 
     The harness seeds the global RNG (enemy AI + particles draw from the
-    ``random`` module) via ``replay.run(seed=...)``, so the 600-frame trace
-    is fully deterministic.  The expected digest below was captured by
-    running the SAME seeded replay inside a git worktree checked out at
-    c4e54ea (the parent of this branch) and hashing the trace.json bytes.
-    Any change to unpaused frame/byte behaviour breaks this hash.
+    ``random`` module) via ``replay.run(seed=...)``, so the 600-frame
+    trace is fully deterministic and byte-comparable across commits.
+
+    The expected digest lives in ``verification/replay_baseline.json``
+    (single source of truth) together with its provenance: it was
+    re-captured at public master 2dc671d after the digest moved from
+    ``db29a8b3...`` (captured @ c4e54ea when the pause feature landed)
+    to ``ed3fd2d3...``.  Per-commit replay digests (evidence table in
+    the file) show the move comes solely from the intentional
+    native-ROM contact-window fixes 9ced695/6747e7c (sub_066B kill
+    window, sub_06FD collect window, merged by 184091e): the player's
+    seeded death registers two frames later and that shift cascades
+    through the death/respawn cycle.  Every pause commit (596390d,
+    a10a37c, cf4b430) reproduces the old hash exactly, and the other
+    ROM fixes (4fbb290, 1b0d395) are trace-neutral for this script - so
+    the change is gameplay, never pause handling.  A new mismatch is a
+    deliberate-change tripwire: attribute it the same way, re-capture
+    with the documented command, and update the file with provenance.
     """
     import hashlib
-    from tools import replay as replay_mod
-
-    tmp = tempfile.mkdtemp(prefix='teddyboy-pause-baseline-')
-    trace_path = os.path.join(tmp, 'trace.json')
-    trace = replay_mod.run(
-        600, tmp, [(30, 34, 'start'), (200, 204, 'start')],
-        shot_every=0, trace_out=trace_path, seed=20240517)
-    with open(trace_path, 'rb') as f:
-        blob = f.read()
-    digest = hashlib.sha256(blob).hexdigest()
-    # captured from git worktree @ c4e54ea, same seed + script:
-    expected = 'db29a8b3c22ac5d2d31ce34d51243654ada97b3a1392965e1aae4120a01f9592'
     from collections import Counter
+    base = _load_replay_baseline()
+    trace, blob = _seeded_replay(base['frames'], base['script'], base['seed'])
+    digest = hashlib.sha256(blob).hexdigest()
     scenes = dict(Counter(r['scene'] for r in trace))
     assert 'pause' not in scenes, 'P-less replay entered the pause scene'
-    assert digest == expected, \
-        'unpaused replay digest changed: %s != %s (scenes=%s)' % (
-            digest, expected, scenes)
-    print('  OK unpaused baseline replay is byte-identical to c4e54ea '
-          '(600 frames, sha256=%s)' % digest[:16])
+    assert scenes == base['scene_histogram'], \
+        'P-less replay scene histogram changed: %s != golden %s' % (
+            scenes, base['scene_histogram'])
+    assert digest == base['trace_sha256'], (
+        'unpaused replay digest changed: %s != golden %s (captured @ %s)'
+        '\nthe golden baseline %s is a deliberate-change tripwire:\n'
+        'attribute the difference (see the file\'s provenance block), '
+        're-capture with the documented command only for an explained '
+        'intentional ROM change, and update the file with provenance '
+        '(scenes=%s)' % (digest, base['trace_sha256'],
+                         base['captured_at_commit'],
+                         _REPLAY_BASELINE_PATH, scenes))
+    print('  OK P-less replay matches golden baseline @ %s '
+          '(%d frames, sha256=%s)' % (base['captured_at_commit'],
+                                      base['frames'], digest[:16]))
+
+
+# The same-tree pause episode: two one-frame P presses (scripted windows
+# are [from, to) and pressed() fires on the first frame of a window).
+# P is pressed mid-play on trace frame 300 and again on frame 302, so
+# trace frames 300-301 record the pause scene, frame 302 records the
+# resumed-but-frozen play scene, and the simulation advances again from
+# frame 303 (the golden timeline's play spans trace frames 159..599).
+_PAUSE_EPISODE_WINDOWS = ((301, 302, 'pause'), (303, 304, 'pause'))
+_PAUSE_TRACE_FRAMES = (300, 301)
+_PAUSE_RESUME_TRACE_FRAME = 302
+
+
+def _trace_fields(rec):
+    """Canonical JSON of a trace record without the global frame index
+    (it shifts with the pause window), so comparisons are byte-exact."""
+    import json
+    return json.dumps({k: v for k, v in rec.items() if k != 'frame'},
+                      sort_keys=True)
+
+
+def test_pause_episode_replay_is_byte_exact_after_resume():
+    """Pause+resume leaves the seeded simulation byte-exact.
+
+    Same-current-tree comparison against the golden P-less run (no
+    gameplay toggle - the episode presses the real P key through the
+    scripted-input path): the identical seeded replay is run again with
+    a two-frame pause episode, then
+      * everything before the pause is identical to the P-less run,
+      * the resume frame is the frozen pre-pause simulation state, and
+      * EVERY post-resume frame - every traced field (scene, cam,
+        vscroll, vvel, player x/y/state, lives, round, score, enemies) -
+        is byte-identical to the P-less run shifted by the pause window.
+    This is the runtime proof that pause handling cannot explain a
+    baseline digest change.
+    """
+    base = _load_replay_baseline()
+    golden, _ = _seeded_replay(base['frames'], base['script'], base['seed'])
+    episode, _ = _seeded_replay(
+        base['frames'],
+        [tuple(e) for e in base['script']] + list(_PAUSE_EPISODE_WINDOWS),
+        base['seed'])
+    frames = base['frames']
+    assert len(golden) == len(episode) == frames
+
+    pause_frames = [i for i, r in enumerate(episode)
+                    if r['scene'] == 'pause']
+    assert pause_frames == list(_PAUSE_TRACE_FRAMES), (
+        'pause episode landed on trace frames %s, expected %s (the '
+        'golden timeline changed - move the episode windows)' % (
+            pause_frames, list(_PAUSE_TRACE_FRAMES)))
+    resume = _PAUSE_RESUME_TRACE_FRAME
+    assert episode[resume]['scene'] == 'play', episode[resume]['scene']
+
+    # before the pause the two runs are identical (frame index included)
+    pre = _PAUSE_TRACE_FRAMES[0]
+    assert episode[:pre] == golden[:pre], \
+        'the pause episode perturbed frames before the pause'
+
+    # the play scene does not advance on trace frames [pre, resume]
+    # (pause entry + paused frames + frozen resume frame), so the
+    # P-less run is `shift` simulated frames ahead from here on
+    shift = resume - pre + 1
+    assert shift == 3 and resume + shift <= frames
+
+    # the pause froze the simulation: the resumed play record still
+    # holds exactly the state the P-less run had `shift` frames earlier
+    assert _trace_fields(episode[resume]) == \
+        _trace_fields(golden[resume - shift]), \
+        'resume frame is not the frozen pre-pause state'
+
+    # every post-resume frame matches the P-less run shifted by the
+    # pause window - byte-exact over every traced field
+    for i in range(resume, frames):
+        assert _trace_fields(episode[i]) == \
+            _trace_fields(golden[i - shift]), (
+                'post-resume trace frame %d diverged from the P-less '
+                'replay (shifted by %d): %s vs %s' % (
+                    i, shift, episode[i], golden[i - shift]))
+    print('  OK pause/resume episode is byte-exact: trace frames %d-%d '
+          'froze, all %d post-resume frames match the P-less run '
+          'shifted by %d' % (pre, resume, frames - resume, shift))
 
 
 class RecMusic:
@@ -611,6 +752,7 @@ def main():
         test_bonusround_pause_scope,
         test_bonus_tally_pause_scope,
         test_unpaused_baseline_replay_digest,
+        test_pause_episode_replay_is_byte_exact_after_resume,
     ]
     for t in tests:
         t()

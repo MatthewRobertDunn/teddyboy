@@ -131,12 +131,18 @@ returns to the under scene.  Title, intro and game-over never pause.
 * **Resume:** `App.set_scene()` detects the pause→scene transition and
   skips `enter()` (which would reload the round), so the live scene object
   is restored with all of its state intact.
-* **Tests:** `tools/test_pause.py` (12 checks) covers P press/hold/release/
+* **Tests:** `tools/test_pause.py` (13 checks) covers P press/hold/release/
   re-press, full simulation freeze and exact resume, audio pause/resume
   including pause→M→M→resume (real `Audio` + recording mixer), active-scene
-  scope and a seeded unpaused replay that is **byte-for-byte identical** to
-  the parent commit `c4e54ea` (`tools/replay.py --seed 20240517`, 600 frames,
-  sha256 `db29a8b3…`).
+  scope, a seeded P-less replay pinned **byte-for-byte** to the explicit
+  golden baseline `verification/replay_baseline.json` (captured at public
+  master `2dc671d`, `tools/replay.py --seed 20240517`, 600 frames, sha256
+  `ed3fd2d3…`; the file carries the full provenance - the digest moved from
+  `db29a8b3…` @ `c4e54ea` solely through the intentional native-ROM
+  contact-window fixes `9ced695`/`6747e7c`, never through pause handling),
+  and a pause/resume episode inside that same seeded replay whose
+  post-resume frames are byte-identical to the P-less run shifted by the
+  pause window.
 
 ## Verification
 - tools/replay.py must reproduce the emulator's behaviour for a fixed input
