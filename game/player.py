@@ -142,6 +142,12 @@ class Player:
     LEFT_WALK_A  = (33, 35, 37, 39, 41, 43)
     LEFT_WALK_B  = (21, 23, 25, 27, 29, 31)
 
+    # Animation-script command (ROM sub_057fh dispatches on ix+0x02 & 3).
+    # 0 = hold, 1 = walk cycle, 3 = jump/fall hold (the running pose).
+    POSE_CMD_HOLD = 0
+    POSE_CMD_WALK = 1
+    POSE_CMD_AIR = 3
+
     def __init__(self):
         self.reset(86, facing_left=True)
 
@@ -164,6 +170,15 @@ class Player:
                                               # accumulator (ROM 0xC213)
         self.pending_scroll = 0
         self.air_dir = 0                      # direction latch (ROM 0xC21F)
+        # animation script state (ROM object 0xC200: ix+0x04 pose, ix+0x05
+        # frame counter, ix+0x02 low bits command).  The pose selects the
+        # SAT block: 0 = standing (21,23.. / 24,22..), 1 = running
+        # (33,35.. / 36,34..) - see C.POSE_* and game/constants.py.
+        self.pose = C.POSE_STANDING           # ROM ix+0x04
+        self.pose_timer = C.POSE_TIMER_RELOAD  # ROM ix+0x05
+        self.pose_cmd = self.POSE_CMD_HOLD    # ROM ix+0x02 & 3
+        self.walk_flag = False                 # ROM ix+0x02 bit 7 (walk flag)
+        self.ground_init = False              # ROM: the state-8 init is due
 
     # ------------------------------------------------------------- geometry
     @property
@@ -369,11 +384,18 @@ class Player:
         (ROM 0x1842-0x1850: a direction held at the press becomes the initial
         air momentum; both held -> 0).  It keeps the walk accumulator exactly
         as it is (measured c5_walkL f460: the cadence continues seamlessly
-        from the walk into the flight)."""
+        from the walk into the flight).
+
+        Pose: the state-9 init (0x1A13/0x1A17) writes ix+4 = 1, but the
+        script reload that follows in sub_057fh (0x0597) resets ix+4 = 0 and
+        leaves ix+2 = 3, so the TRIGGER frame keeps the standing pose.  From
+        the next airborne frame l1b14h forces ix+4 = 1 (the running pose)."""
         self.state = self.STATE_JUMP
         self.vacc = self.V_INIT_JUMP
         self.vphase = 0
         self.jsub = 0
+        self.pose = C.POSE_STANDING
+        self.pose_cmd = self.POSE_CMD_AIR
         if inp is not None:
             self.air_dir = (1 if inp.down('right')
                             else -1 if inp.down('left') else 0)
@@ -410,9 +432,17 @@ class Player:
         if self.state == self.STATE_JUMP:
             if self.jsub == 0:
                 # trigger frame: accumulator initialised, NO advance yet
-                # (measured: vscroll stays 16 on the press frame, f500)
+                # (measured: vscroll stays 16 on the press frame, f500).
+                # The pose stays the standing one set by jump() (ROM script
+                # reload ix+4 = 0).
                 self.jsub = 1
                 return True
+            # ROM l1b14h (0x1B22/0x1B26) runs at the end of EVERY airborne
+            # frame: ix+2 = 3, ix+4 = 1 -> the RUNNING pose is frozen for the
+            # whole jump (rise, apex and fall) and on the landing frame
+            # (the landing test below runs after this).
+            self.pose = C.POSE_RUNNING
+            self.pose_cmd = self.POSE_CMD_AIR
             old = self.vacc
             self.vacc = (old + self.V_GRAVITY) % self.V_WRAP
             if old >= 0xFFE0:
@@ -443,16 +473,27 @@ class Player:
                 # (feet cells, offset 0x70 = 86 + 26)
                 if self.cell_solid(level, cam, 0x70):
                     self.state = self.STATE_GROUNDED
+                    # the landing frame still runs l1b14h (running pose);
+                    # the state-8 init follows on the next grounded frame
+                    self.ground_init = True
                     self._snap_to_row()
             return True
 
         if self.state == self.STATE_FALL:
             if self.fsub == 0:
                 # frame after the transition: (re)initialise the accumulator
-                # downward (ROM state-10 init, measured 0x02E0 at f534)
+                # downward (ROM state-10 init, measured 0x02E0 at f534).
+                # The state-10 init (0x1B47-0x1B53 -> 0x1A0E) also takes the
+                # script reload, which resets ix+4 = 0: this init frame keeps
+                # the standing pose; l1b14h forces the running pose after.
                 self.vacc = self.V_INIT_FALL
                 self.fsub = 1
+                self.pose = C.POSE_STANDING
+                self.pose_cmd = self.POSE_CMD_AIR
                 return True
+            # ROM l1b14h, as for the jump: running pose, frozen.
+            self.pose = C.POSE_RUNNING
+            self.pose_cmd = self.POSE_CMD_AIR
             self.vacc = (self.vacc + self.V_GRAVITY) % self.V_WRAP
             clamp = C.FALL_CLAMP_DEFAULT
             if inp.down('up'):
@@ -465,6 +506,7 @@ class Player:
                 % C.VSCROLL_WRAP
             if self.cell_solid(level, cam, 0x70):
                 self.state = self.STATE_GROUNDED
+                self.ground_init = True
                 self._snap_to_row()
             return True
 
@@ -524,15 +566,77 @@ class Player:
         return False
 
     # ----------------------------------------------------------- animation
+    def _anim_walk_init(self):
+        """ROM state-8 init (0x1981-0x199D): the script reload resets the
+        pose (ix+4) to 0 and the counter (ix+5) to 1, and the walk cycle
+        (command 1) starts.  The reload frame itself does not tick the
+        counter - sub_057fh's reload path writes the patterns directly."""
+        self.pose = C.POSE_STANDING
+        self.pose_timer = 1
+        self.pose_cmd = self.POSE_CMD_WALK
+        self.walk_flag = True
+
     def update_anim(self):
-        """Advance the animation timers (called from update(), never from
-        draw(): a headless run that skips draw() must not freeze the anim)."""
-        self.anim_timer += 1
-        limit = (C.IDLE_ANIM_INTERVAL if not self.walk_anim_frame
-                 else C.WALK_ANIM_INTERVAL)
-        if self.anim_timer >= limit:
-            self.anim_timer = 0
-            self.anim_index ^= 1
+        """Execute one frame of the ROM's player animation script.
+
+        Called from update(), never from draw(): a headless run that skips
+        draw() must not freeze the animation.  Mirrors sub_057fh (0x057F),
+        which dispatches on the low two bits of ix+2:
+
+        * command 3 (states 9/10): l1b14h already forced the RUNNING pose
+          (ix+4 = 1) in :meth:`update_vertical`; this frame just holds it.
+          The command is consumed so the next grounded frame resumes the
+          walk/stand cycle.  This is what makes the jump use the running
+          block (33,35.. / 36,34..) instead of the standing block.
+        * command 1 (walking): ix+5 counts down every frame; when it hits 0
+          the pose (ix+4) toggles and ix+5 reloads from ix+6 = 3.  The walk
+          pose therefore alternates every 3 frames (measured walk_b
+          f448-f459).  Entering the walk takes the state-8 init
+          (0x1981-0x199D: script reload -> ix+4 = 0, ix+5 = 1).
+        * command 0 (standing): pose frozen at the standing block.
+        """
+        if self.pose_cmd == self.POSE_CMD_AIR:
+            # states 9/10: the handler forced the running pose; hold it.
+            # The landing frame belongs to the jump too (the ROM's l1b14h
+            # runs before the landing test), so the state-8 init waits for
+            # the next grounded frame.
+            self.pose_cmd = self.POSE_CMD_HOLD
+            return
+        if self.state in (self.STATE_JUMP, self.STATE_FALL):
+            # the init frame (jump()/the state-10 init) keeps the standing
+            # pose; nothing else to do here
+            return
+        if self.ground_init:
+            # the frame after the landing: the ROM's state-8 init
+            self.ground_init = False
+            self._anim_walk_init()
+            return
+        if self.pose_cmd != self.POSE_CMD_WALK and self.walk_anim_frame:
+            # the walk step is applied: (re)enter the walk cycle
+            self._anim_walk_init()
+            return
+        if self.pose_cmd == self.POSE_CMD_WALK:
+            # Command 1.  The cycle keeps running while the pose is still the
+            # running block even after the direction is released: the ROM's
+            # state-8 handler only drops to state 0 once ix+4 is back to 0
+            # (l19e5h 0x19E5-0x19EA), so a stop finishes the current step.
+            if not self.walk_anim_frame and not self.walk_flag and \
+                    self.pose == C.POSE_STANDING:
+                self.pose_cmd = self.POSE_CMD_HOLD
+                return
+            if not self.walk_anim_frame:
+                # l19da 0x19DA/0x19E0: the ROM clears the walk flag (ix+2
+                # bit 7) on the first frame without a direction held
+                self.walk_flag = False
+            self.pose_timer -= 1
+            if self.pose_timer <= 0:
+                self.pose_timer = C.POSE_TIMER_RELOAD
+                self.pose ^= 1
+            return
+        # standing (command 0): the ROM holds ONE pose per facing
+        self.pose = C.POSE_STANDING
+        self.pose_timer = C.POSE_TIMER_RELOAD
+        self.pose_cmd = self.POSE_CMD_HOLD
 
     # Death float poses: the SAT slots 7-12 cycle these three tuples every
     # DEATH_POSE_FRAMES (7) frames while 0xC026 = 1 (measured d_play
@@ -546,9 +650,18 @@ class Player:
     def sprite_name(self):
         """Pattern tuple (SAT slots 7-12) for the player's 2x3 sprite.
 
-        Walk/idle poses are composed from the atlas sprite patterns so each
-        facing uses its own art (the ROM keeps separate pattern data for each
-        facing; SMS sprites cannot be flipped) - no runtime mirroring.
+        The pose comes from the ROM animation script (0x1909): block
+        ``pose + 2*facing`` where pose 0 = standing and pose 1 = running, so
+
+            pose 0, left  -> (21,23,25,27,29,31)   RIGHT/LEFT_WALK_B
+            pose 1, left  -> (33,35,37,39,41,43)   LEFT_WALK_A
+            pose 0, right -> (24,22,28,26,32,30)   RIGHT_WALK_B
+            pose 1, right -> (36,34,40,38,44,42)   RIGHT_WALK_A
+
+        During a jump (state 9) or a fall (state 10) the ROM forces pose 1
+        every frame (l1b14h), so the running block is held for the whole arc;
+        that is the "jumping sprite" the ROM draws.  Each facing uses its own
+        pattern data (SMS sprites cannot be flipped) - no runtime mirroring.
 
         Death states (HURT hidden / FLOAT visible) return the death-float
         pose tuples; during the float the pose cycles A -> B -> C every
@@ -559,12 +672,9 @@ class Player:
         if self.state in (self.STATE_HURT, self.STATE_FLOAT):
             pose = (self.float_timer // C.DEATH_POSE_FRAMES) % len(self.DEATH_POSES)
             return self.DEATH_POSES[pose]
-        if self.walk_anim_frame:
-            return ((self.RIGHT_WALK_A, self.RIGHT_WALK_B)
-                    if not self.facing_left
-                    else (self.LEFT_WALK_A, self.LEFT_WALK_B))[self.anim_index]
-        # the ROM holds ONE idle pose per facing (measured 218+ frames)
-        return self.RIGHT_WALK_B if not self.facing_left else self.LEFT_WALK_B
+        if self.facing_left:
+            return (self.LEFT_WALK_B, self.LEFT_WALK_A)[self.pose]
+        return (self.RIGHT_WALK_B, self.RIGHT_WALK_A)[self.pose]
 
     def draw(self, surf, spr_pal):
         name = self.sprite_name()

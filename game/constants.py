@@ -229,10 +229,37 @@ DICE_COLLECT_SCORE = 200                  # manual p.8: miniature contact
 
 
 # ------------------------------------------------------------- player animation
+# The player 2x3 block is driven by the ROM's per-object animation script at
+# 0x1909 (object 0xC200; the script pointer is loaded by the state-8 init
+# 0x19AF-0x19B3 and the state-9 init 0x1A1B):
+#   header [2, 3, 2] = 2 columns x 3 rows, facing stride 2, then four blocks
+#   of six pattern numbers:
+#     block 0 = (21,23,25,27,29,31)  standing, facing left
+#     block 1 = (33,35,37,39,41,43)  running,  facing left
+#     block 2 = (24,22,28,26,32,30)  standing, facing right
+#     block 3 = (36,34,40,38,44,42)  running,  facing right
+#   The block written to the SAT is ix+4 + 2*ix+7 (ix+4 = pose 0/1, ix+7 =
+#   facing 0/1; l05ebh 0x05EB).  The pose byte ix+4 and the frame counter
+#   ix+5 are the animation state; sub_057fh (0x057F) dispatches on the low
+#   two bits of ix+2:
+#     0 = hold      (state 0 standing: pose frozen)
+#     1 = walk      (ix+5 counts down every frame; at 0 ix+4 toggles and
+#                    ix+5 reloads from ix+6 = 3, 0x061C/0x05D6)
+#     3 = airborne  (states 9/10: l1b14h 0x1B22/0x1B26 forces ix+2 = 3 and
+#                    ix+4 = 1 EVERY frame, so the RUNNING pose is frozen for
+#                    the whole jump and fall)
+# MEASURED (front2 dumps /workspace/jumpdyn/runs): the walk pose toggles every
+# 3 frames (walk_b f448-f459: A f448-450, B f451-453, A f454-456, B f457-459;
+# object ix+5 = 3,2,1,3,...), not every 4.
 ANIM_CYCLE = 4                           # ROM 0x306A (0xC071 ticks 0..3)
-WALK_ANIM_INTERVAL = 4                   # MEASURED: walk pose alternates every
-                                         # 4 frames while the scroll advances
+WALK_ANIM_INTERVAL = 3                   # MEASURED: walk pose toggles every 3
+                                         # frames (ROM ix+5 reload 3)
 IDLE_ANIM_INTERVAL = 8                   # MEASURED: idle pose swaps ~8 frames
+# ROM ix+0x06: the animation counter reload (state-8 init 0x198D writes 3).
+POSE_TIMER_RELOAD = 3
+# ROM ix+0x04 pose byte: 0 = standing block, 1 = running block (l1b14h).
+POSE_STANDING = 0
+POSE_RUNNING = 1
 
 # Player sprite pattern blocks (MEASURED from SAT slots 7-12, 2x3 of 8x8).
 # Order: top-left, top-right, mid-left, mid-right, low-left, low-right.
