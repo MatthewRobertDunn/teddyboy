@@ -185,10 +185,19 @@ def test_fall_and_bounce():
     speeds = [b[2] for b in bounce_frames]
     assert speeds[0] > speeds[-1], \
         f'bounce arcs must decay: {bounce_frames}'
-    # no tunnelling: at rest the blob bottom sits exactly on the floor top
+    # no tunnelling: at rest the blob's FEET (box bottom = wy + BOX_D) sit on
+    # the platform top, which is exactly the ROM's SHRINK_INIT box (+0x1C = 9)
     assert abs(e.wy - rest_wy) < 0.6, \
         f'resting wy {e.wy} != platform-top snap {rest_wy}'
     assert e._shrink_on_ground and vy_of(e) == 0, 'must rest at vy == 0'
+    # and the DRAWN 8x8 tile (SAT + 1, the SMS sprite rule) must have its last
+    # row immediately above the floor top - not floating 8 px over it.  This
+    # is the regression the box fix addresses: the old box was
+    # (+4, +9, 8, 8) so the sprite rested at wy = floor - 17 and hovered.
+    sprite_last_row = int(e.wy) + 1 + 7
+    assert sprite_last_row == FLOOR_ROW * C.TILE - 1, \
+        (f'shrunk sprite bottom row {sprite_last_row} != '
+         f'{FLOOR_ROW * C.TILE - 1} (floor top - 1): it is floating or sunk')
     # stays put
     wy_rest = e.wy
     for _ in range(60):
@@ -288,6 +297,59 @@ def test_wall_bounce():
           f'bounce(s) {flips}, longest flip-free run {max_flip_free_run}f, '
           f'rest at f{rest_f}')
 
+# ------------------------------------------------------------------- (e)
+def test_rest_matches_native():
+    """The resting pose must reproduce the native ROM's settled geometry.
+
+    Native ground truth: /workspace/dice/dyn/shoot2, object k10, state 0x0F
+    from f1311.  After the bounce train dies out the ROM holds the body at
+    object Y = 212.6 .. 213.4 px (8.8 accumulator 0xD4A9..0xD569) on a floor
+    whose top row begins at world px 216, with the SHRINK_INIT box
+    +0x1A/+0x1B/+0x1C/+0x1E = (1, 0, 9, 6).
+
+    So the ROM's invariants at rest are:
+      * box bottom  = Y + 9   is 1..2 px above the floor top (never inside it)
+      * sprite rows = Y+1 .. Y+8 (SMS +1 rule), last row = floor top - 1
+      * the body is still breathing: |VY| never exceeds 0x80 (the ROM's
+        0x1E29 settle impulse), it does not reach a hard 0.
+
+    The engine deliberately damps to a hard rest instead of the ROM's
+    sub-pixel micro-jitter (see SHRUNK_SETTLE_VY_8_8), so the position - not
+    the jitter - is what must match.
+    """
+    lv, _ = physics_level()
+    e = make_shrunk(lv, wx=8 * C.TILE, wy=100, shot_dir=1)
+    for _ in range(400):                 # long past the last bounce
+        e.update(lv)
+    floor_top = FLOOR_ROW * C.TILE
+
+    # native: box bottom sits on (or a hair above) the floor top
+    box_bottom = int(e.wy) + C.SHRUNK_BODY_Y_OFF + C.SHRUNK_BODY_H
+    assert 0 <= floor_top - box_bottom <= 2, \
+        (f'box bottom {box_bottom} is not 0..2 px above the floor top '
+         f'{floor_top} (native settles at 221.6..222.4 on 216)')
+
+    # native: the drawn tile's last row is the row just above the floor
+    sprite_last = int(e.wy) + 1 + 7
+    assert sprite_last == floor_top - 1, \
+        (f'drawn sprite bottom row {sprite_last} != {floor_top - 1}')
+
+    # native: the box geometry itself is SHRINK_INIT's (1, 0, 9, 6)
+    assert (C.SHRUNK_BODY_X_OFF, C.SHRUNK_BODY_Y_OFF,
+            C.SHRUNK_BODY_W, C.SHRUNK_BODY_H) == (1, 0, 6, 9), \
+        ('shrunk box must be ROM 0x1DAD-0x1DB9 +0x1A/+0x1B/+0x1E/+0x1C = '
+         '(1, 0, 6, 9), got (%d, %d, %d, %d)' % (
+             C.SHRUNK_BODY_X_OFF, C.SHRUNK_BODY_Y_OFF,
+             C.SHRUNK_BODY_W, C.SHRUNK_BODY_H))
+    # the contact-test body height agrees with the box bottom
+    assert C.SHRUNK_BODY_D == C.SHRUNK_BODY_Y_OFF + C.SHRUNK_BODY_H, \
+        'body_h (ROM +0x1C) must equal the box bottom edge'
+
+    # and it is genuinely settled
+    assert e._shrink_on_ground and vy_of(e) == 0, 'must rest at vy == 0'
+    print(f'  (e) native rest OK: wy {e.wy:.1f}, box bottom {box_bottom} '
+          f'(floor {floor_top}), sprite rows {int(e.wy) + 1}..{sprite_last}')
+
 
 # ------------------------------------------------------------------- (d)
 def test_engine_suites():
@@ -322,6 +384,7 @@ def main():
     test_fall_and_bounce()
     test_slide_no_wall()
     test_wall_bounce()
+    test_rest_matches_native()
     if '--no-suites' not in argv:
         test_engine_suites()
     print('ALL SHRUNK-ENEMY PHYSICS CHECKS PASSED')

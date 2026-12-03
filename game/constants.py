@@ -730,17 +730,34 @@ SHRUNK_FRICTION_DEN = 4                  #   the ground/settle path
                                          #   (0x0200 -> 0x0180 -> 0x00D8 -> 0)
 SHRUNK_REST_VX_THRESH_8_8 = 0x10         # ROM 0x1E26 area: |vx| <= 1/16 px/f
                                          #   => vx = 0 (full rest)
-# Geometry of the 8x8 shrunk blob inside the 16x24 record frame.  The draw
-# call centres the blob at (+4, +9) (enemy.py/dice.py draw); the ROM probes
-# the body cells (X+0x1A .. X+0x1E, +0x1C) for an 8x8 object (ROM 0x1D94:
-# +0x1A = 1, +0x1C = 9, +0x1E = 6).
-SHRUNK_BODY_W = 8
-SHRUNK_BODY_H = 8
-SHRUNK_BODY_X_OFF = 4
-SHRUNK_BODY_Y_OFF = 9
+# Geometry of the shrunk blob's collision box, expressed in the object's own
+# record frame exactly as SHRINK_INIT writes it (ROM 0x1DAD-0x1DB9):
+#     +0x1A (BOX_L) = 1     +0x1B (BOX_U) = 0
+#     +0x1C (BOX_D) = 9     +0x1E (BOX_R) = 6
+# MAP_PROBE 0x0646 adds the *column* offset to X and the *row* offset to Y, so
+# the ROM's box is the rectangle X+1 .. X+6, Y+0 .. Y+9 - i.e. its bottom edge
+# is Y+9, NOT Y+17.  The sprite is drawn at the object's SAT position (the ROM
+# rewrites the 1x1 descriptor 0x2016 block in place), so the top-left 8x8 tile
+# starts at Y+1 on screen (the SMS +1 SAT rule) and its last row is Y+8: the
+# box's bottom edge (Y+9) is exactly one past the sprite's last row, which is
+# what "standing on the floor" means.
+#
+# The previous values (X_OFF=4, Y_OFF=9, W=8, H=8) described the box as
+# X+4..X+11, Y+9..Y+16.  That is 8 px too low, and because the landing snap
+# put the BOX bottom on the platform top the drawn sprite came to rest 8 px
+# above the floor.  Native evidence (/workspace/dice/dyn/shoot2, object k10,
+# state 0x0F from f1311) settles at object Y = 212.6..213.4 on a floor whose
+# top row starts at world px 216: Y+9 = 221.6..222.4 sits just above the
+# floor, Y+17 = 229.6..230.4 would be *inside* it.
+SHRUNK_BODY_X_OFF = 1                    # ROM +0x1A (BOX_L)
+SHRUNK_BODY_Y_OFF = 0                    # ROM +0x1B (BOX_U)
+SHRUNK_BODY_W = 6                        # +0x1E - +0x1A + 1 = 6 (BOX_R - L + 1)
+SHRUNK_BODY_H = 9                        # ROM +0x1C (BOX_D): Y+9 is the feet
 # ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H, the value
-# sub_066B/sub_06FD add to its SAT Y.  Distinct from SHRUNK_BODY_H (8, the
-# sprite height the engine's own bounce probes use).
+# sub_066B/sub_06FD add to its SAT Y.  It is the same 9 the box bottom uses,
+# so SHRUNK_BODY_H and SHRUNK_BODY_D are deliberately the same number: the
+# engine's bounce probes and the player-contact tests must agree on where the
+# blob's feet are.
 SHRUNK_BODY_D = 9
 
 # Entity type -> behaviour class (ROM 0x0CEE ENTITY_TYPE_TABLE).

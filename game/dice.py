@@ -417,6 +417,8 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
             self._eb_h16()
         elif st == self.EB_S1B:
             self._eb_h1b()
+        elif st == self.EB_S1C:
+            self._eb_h1c()
         elif st == self.EB_S17:
             self._eb_h17()
         elif st == self.EB_S18:
@@ -549,23 +551,54 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
     def _eb_h1b(self):
         """ROM 0x2EFA (type 0x1B): divide each velocity by the remaining
         distance; promote to 0x17 when the high bytes agree, else decelerate
-        the slower axis by 0x20."""
+        the slower axis by 0x20.
+
+        ``neg_x`` selects the mirror handler 0x2F59 (state 0x1C): identical
+        code, but the X distance is measured as ``X - target`` and the X
+        deceleration step is inverted, so the same "which axis is further off"
+        test works while homing leftwards.
+        """
+        return self._eb_homing(neg_x=False)
+
+    def _eb_h1c(self):
+        """ROM 0x2F59 (type 0x1C): the negative-X mirror of 0x1B."""
+        return self._eb_homing(neg_x=True)
+
+    def _eb_homing(self, neg_x):
+        """Shared body of ROM 0x2EFA (0x1B) and 0x2F59 (0x1C).
+
+        The ROM compares how many frames each axis still needs: it divides
+        each velocity by the remaining distance (sub_03EEh) and compares the
+        two high bytes.  ``0x03EE`` is an unsigned 16/8 restoring division, so
+        the mirror handler negates *both* the X distance and the X velocity
+        before dividing - only the magnitudes take part in the comparison.
+        Using the raw two's-complement vx here instead makes the quotient of a
+        leftward-homing eyeball astronomically large (0xFFFC / 14), the "X is
+        ahead" branch never fires and VY accelerates every frame until the
+        body wraps forever without ever reaching 0x17.
+        """
         self._eb_C027 = 0x50
-        e = (self._eb_target - (self.wx & 0xFF)) & 0xFF
+        dx = (self._eb_target - (self.wx & 0xFF)) & 0xFF
+        vx = self._eb_vx
+        if neg_x:                             # ROM 0x2F59 negates both deltas
+            dx = (-dx) & 0xFF
+            vx = (-vx) & 0xFFFF
         # sub_03EEh is a 16-bit/8-bit restoring division; divisor 0 -> 0.
-        q1 = ((self._eb_vx & 0xFFFF) // e) & 0xFFFF if e else 0
+        q1 = (vx // dx) & 0xFFFF if dx else 0
         d = (q1 >> 8) & 0xFF
         e = (0xB0 - (self.wy & 0xFF)) & 0xFF
         q2 = ((self._eb_vy & 0xFFFF) // e) & 0xFFFF if e else 0
         self._eb_C028 = self._eb_vx
         self._eb_C02A = self._eb_vy
         a = (q2 >> 8) & 0xFF
-        if a == d:                            # ROM 0x2F28 -> 0x2F50
+        if a == d:                            # ROM 0x2F28/0x2F90 -> 0x2F50
             self.eyeball_state = self.EB_S17
             self._eb_f1 = 0
             return
         if a > d:                             # ROM 0x2F2B `jp nc, 0x2F3F`
-            self._eb_vx = (self._eb_vx + 0x0020) & 0xFFFF
+            # nudge the X axis 0x20 further along its own direction
+            step = 0xFFE0 if neg_x else 0x0020
+            self._eb_vx = (self._eb_vx + step) & 0xFFFF
             return
         self._eb_vy = (self._eb_vy + 0x0020) & 0xFFFF
 
