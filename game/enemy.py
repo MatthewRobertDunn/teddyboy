@@ -2371,13 +2371,27 @@ class Enemy:
         # ENEMYPHYS: initialise shrink bounce physics (ROM 0x1D69 shot handler
         # sets vx = +-0x200; 0x1D94 adds the knock-up vy = 0xFD80 = -2.5 px/f)
         d = 1 if shot_dir is None or shot_dir > 0 else -1
+        # ROM l1D69 sets C028 := C02A := 0x0400, so the common integrators
+        # (sub_053dh / sub_049dh) add 0x400 to BOTH 8.8 positions: the +4/+4
+        # knock that preserves the source's fractional bytes exactly (shoot2
+        # k9 f1316->f1317: X 82.00->86.00; recap5 k9 f1466->f1467:
+        # Y 7c.e0->80.e0 - fraction 0xE0 carried through the add).  The new
+        # facing is the SHOOTER's (0x1D7A-0x1D8A: flags := pad bit | 0x80),
+        # i.e. the bullet's travel direction, not the monster's old dir.
+        frac_x = int(round((self.wx - int(self.wx)) * 256.0)) & 0xFF
+        frac_y = int(round((self.wy - int(self.wy)) * 256.0)) & 0xFF
+        x_int = (int(self.wx) & 0xFF) + 4
+        y_int = (int(self.wy) & 0xFF) + 4
+        if y_int >= 0xE0:                     # sub_049dh wrap, positive vy
+            y_int = (y_int + 0x20) & 0xFF
+        self._shrink_wx_8_8 = ((x_int & 0xFF) << 8) | frac_x
+        self._shrink_wy_8_8 = ((y_int & 0xFF) << 8) | frac_y
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self._shrink_vx_8_8 = C.SHRUNK_VX_INIT_8_8 * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
-        self._shrink_wx_8_8 = (int(self.wx) << 8) & 0xFFFF
-        self._shrink_wy_8_8 = (int(self.wy) << 8) & 0xFFFF
         self._shrink_on_ground = False
-        self._shrink_flags = 0x80 | (1 if self.dir > 0 else 0)   # bit7 set, bit0 facing
+        self.dir = d                          # face the shot direction
+        self._shrink_flags = 0x80 | (1 if d > 0 else 0)   # bit7 set, bit0 facing
         self.body_h = C.SHRUNK_BODY_D
 
     def on_shot(self, shot_dir=None):

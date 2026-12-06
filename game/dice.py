@@ -327,14 +327,25 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
         self._wall_hit = False
         self._bounce = False
         # ENEMYPHYS: initialise shrink physics (ROM 0x1D69 vx +-0x200 away
-        # from the shooter; ROM 0x1D94 knock-up vy = 0xFD80 = -2.5 px/f)
+        # from the shooter; ROM 0x1D94 knock-up vy = 0xFD80 = -2.5 px/f).
+        # The knock itself is C028 := C02A := 0x0400 (l1D69): both 8.8
+        # positions gain 0x400 through the common integrators, preserving the
+        # source's fractional bytes exactly, and the facing comes from the
+        # shooter (flags := pad bit | 0x80) - see Enemy._begin_shrink.
+        frac_x = int(round((self.wx - int(self.wx)) * 256.0)) & 0xFF
+        frac_y = int(round((self.wy - int(self.wy)) * 256.0)) & 0xFF
+        x_int = (int(self.wx) & 0xFF) + 4
+        y_int = (int(self.wy) & 0xFF) + 4
+        if y_int >= 0xE0:                     # sub_049dh wrap, positive vy
+            y_int = (y_int + 0x20) & 0xFF
+        self._shrink_wx_8_8 = ((x_int & 0xFF) << 8) | frac_x
+        self._shrink_wy_8_8 = ((y_int & 0xFF) << 8) | frac_y
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
         self._shrink_vx_8_8 = C.SHRUNK_VX_INIT_8_8 * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
-        self._shrink_wx_8_8 = (int(self.wx) << 8) & 0xFFFF
-        self._shrink_wy_8_8 = (int(self.wy) << 8) & 0xFFFF
         self._shrink_on_ground = False
-        self._shrink_flags = 0x80 | (1 if self.dir > 0 else 0)   # bit7 set, bit0 facing
+        self.dir = d                          # face the shot direction
+        self._shrink_flags = 0x80 | (1 if d > 0 else 0)   # bit7 set, bit0 facing
         # ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H
         # that sub_066B/sub_06FD add to its SAT Y.
         self.body_h = C.SHRUNK_BODY_D
