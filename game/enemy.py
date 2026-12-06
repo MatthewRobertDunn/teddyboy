@@ -2149,17 +2149,20 @@ class Enemy:
 
     # -- MAP_PROBE 0x0646: tile address with the row bias ----------------
 
-    def _shrink_probe_solid(self, level, x, y):
+    def _shrink_probe_solid(self, level, x, y, off_y=0):
         """ROM MAP_PROBE (sub_0646h): is the tile at (x, y) solid?
 
         Address = 0xC800 + ((y & 0xF8) after row-bias) / 8 * 32 + col.
-        Row bias: if (y & 0xFF) >= 0xE0, the row byte is adjusted by +0x20
-        (wrap to the top of the map) before the &0xF8 mask.  The tile byte's
-        bit 7 is the solid flag (ROM 0x1F46 `rla` / 0x1F82 `rlca`).
+        Row bias (0x0652-0x065E): if the biased Y byte reaches 0xE0 the ROM
+        adds 0x20 for a POSITIVE probe offset (B = +8/+9/+17) and 0xE0 for a
+        NEGATIVE one (B = 0xFE, the (X+4, Y-2) mid probe) - so the same
+        absolute Y wraps to a different row depending on which probe ran.
+        ``off_y`` is that signed B offset; the tile byte's bit 7 is the
+        solid flag (ROM 0x1F46 `rla` / 0x1F82 `rlca`).
         """
         yb = y & 0xFF
         if yb >= 0xE0:                              # sub_0646h row bias
-            yb = (yb + 0x20) & 0xFF
+            yb = (yb + (0xE0 if off_y < 0 else 0x20)) & 0xFF
         row = (yb >> 3) % C.MAP_ROWS                # tile row, torus-wrapped
         col = (x >> 3) % C.MAP_COLS
         return bool(level.map[row][col] & 0x80)
@@ -2226,8 +2229,10 @@ class Enemy:
         box_d = C.SHRUNK_BODY_D                # 9
 
         # C028 := vx at frame start (pre-bounce; ROM 0x1EFA), before the
-        # bounce (0x1DE5) overwrites the stored vx for the NEXT frame.
-        c028 = vx
+        # bounce (0x1DE5) overwrites the stored vx for the NEXT frame.  On a
+        # wall hit the ROM stores C028 := 0 (does not move into the wall this
+        # frame - ROM 0x1FC1-0x1FCB).
+        c028_pre = vx
 
         # ---- 1. gravity ------------------------------------------------
         old_vy = vy
@@ -2266,12 +2271,20 @@ class Enemy:
                 falling = not falling          # toggle bit1
 
         # ---- 5. horizontal probe --------------------------------------
+        # ROM 0x1F89-0x1FC1: scan the leading edge column.  For a 1x1 sprite
+        # ((ix+0x0F) == 1, measured for the mini) the start row is Y+8 and
+        # the loop runs once; the column is boxR + 2 facing right, boxL - 2
+        # facing left (0x1F93-0x1FA2).  The old code probed X+W+1 (one pixel
+        # short of boxR+2), which missed walls the ROM bounces off.
         wall = False
-        if vx > 0:
-            if self._shrink_probe_solid(level, xi + C.SHRUNK_BODY_W + 1,
-                                        yi + 8):
+        # The scan direction is the FACING bit, not the vx sign (ROM
+        # 0x1F98 `bit 0,(ix+017)`): after a wall bounce vx is negative
+        # while the facing has already been flipped, and testing the raw
+        # 16-bit vx made 0xFEE0 look positive.
+        if self.dir > 0:
+            if self._shrink_probe_solid(level, xi + box_r + 2, yi + 8):
                 wall = True
-        elif vx < 0:
+        else:
             if self._shrink_probe_solid(level, xi + box_l - 2, yi + 8):
                 wall = True
 
@@ -2284,7 +2297,8 @@ class Enemy:
             t_lo = t & 0xFF
             if t_hi == 0 and (t_lo & 0x80) == 0:   # t in [0, 0x7F]
                 # mid probe (X+4, Y-2): vx := 0 or ±facing
-                if self._shrink_probe_solid(level, xi + 4, (yi - 2) & 0xFF):
+                if self._shrink_probe_solid(level, xi + 4, (yi - 2) & 0xFF,
+                                            off_y=-2):
                     vx = 0x0100 if self.dir > 0 else 0xFF00
                 else:
                     vx = 0x0000
@@ -2292,19 +2306,24 @@ class Enemy:
             else:
                 vy = (-t) & 0xFFFF                 # vy := -3vy/4
             falling = False                        # res bit1
-            # vx := 3*vx/4 via ARITHMETIC shifts (ROM 0x1E47-0x1E54)
+            # vx := 3*vx/4 via ARITHMETIC shifts (ROM 0x1E47-0x1E54):
+            # sra/rra pairs shift the sign bit in, so the result FLOORS
+            # toward -infinity (a truncating int() was 1 LSB high for
+            # negative vx - caught at f1414, ROM 0xFF86 vs engine 0xFF87).
             vx_s = vx if vx < 0x8000 else vx - 0x10000
-            vx = int(vx_s * 3.0 / 4.0)
-            vx &= 0xFFFF
+            vx = ((vx_s * 3) // 4) & 0xFFFF
 
         # ---- 7. wall bounce --------------------------------------------
         if wall:
             vx = (-vx) & 0xFFFF
             self.dir = -self.dir
+        # C028 := vx at frame start (pre-bounce), but on a wall hit the ROM
+        # stores C028 := 0 (does not move into the wall this frame - ROM
+        # 0x1FC1-0x1FCB).
+        c028 = 0x0000 if wall else c028_pre
 
         # ---- 8. integrate ----------------------------------------------
         c02a_s = c02a - 0x10000 if c02a >= 0x8000 else c02a
-        c028 = vx & 0xFFFF
         c028_s = c028 - 0x10000 if c028 >= 0x8000 else c028
         x_full = (x_full + c028_s) & 0xFFFF
         y_full = (y_full + c02a_s) & 0xFFFF
@@ -2317,11 +2336,20 @@ class Enemy:
         self._shrink_vx = (vx if vx < 0x8000 else vx - 0x10000) / 256.0
         self._shrink_vx_8_8 = vx & 0xFFFF
         self._shrink_vy_acc = vy & 0xFFFF
-        flags = (flags | 0x80 if contact else flags & ~0x80)
+        # ROM record byte (ix+0x17): bit7 is set by the bounce train on
+        # EVERY frame (0x1E39 `or 080h`); only the physics contact path
+        # clears it mid-frame (0x1F85 `res 7`), and an airborne frame never
+        # touches it.  So the stored byte always has bit7 set once the
+        # shrink has started - verified against shoot2 k9/k10, whose +0x17
+        # reads 0x81/0x80/0x82 (never below 0x80) for the whole trace.
+        flags |= 0x80
+        # bit0 is the facing: the ROM's wall bounce flips it (0x1E6B `xor 001h`)
+        flags = (flags | 0x01 if self.dir > 0 else flags & ~0x01)
         flags = (flags | 0x02 if falling else flags & ~0x02)
         flags = (flags | 0x40 if wall else flags & ~0x40)
         self._shrink_flags = flags
-        self._shrink_on_ground = falling
+        # engine-only: did THIS frame's physics find a vertical contact?
+        self._shrink_on_ground = contact
 
 
     # -------------------------------------------------------------- update

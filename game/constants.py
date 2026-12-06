@@ -746,10 +746,12 @@ SHRUNK_REST_VX_THRESH_8_8 = 0x10         # ROM 0x1E26 area: |vx| <= 1/16 px/f
 # map RAM at 0xC800): once the monster's Y >= 207 the deep probe (Y+17) wraps
 # via MAP_PROBE's +0x20 row bias into map row 0 (the top border strip), whose
 # tiles are solid (0x83).  That wrapped row - not any visible platform row -
-# is the "floor" the ROM rests the monster on.  The penetration rule
-# (~(Y+10))&7 < vy_hi+1 freezes Y exactly when (~(Y+10))&7 < vy_hi+1, leaving
-# the sprite bottom (Y+8, SAT+1 rule) slightly above the platform top: the
-# ROM never overlaps the floor and never snaps Y.  The sprite last row is
+# is the "floor" the ROM rests the monster on in the verified scene.  The
+# penetration rule (~(Y+10))&7 < vy_hi+1 freezes Y exactly when
+# (~(Y+10))&7 < vy_hi+1.  In the verified scene the sprite bottom (Y+8,
+# SAT+1 rule) sits slightly above the platform top: no overlap was observed
+# there; whether the sprite overlaps the floor depends on the floor layout,
+# so this is scene-specific, not a universal rule.  The sprite last row is
 # Y+8; the box bottom is Y+9 (one past the last drawn row).
 SHRUNK_BODY_X_OFF = 1                    # ROM +0x1A (BOX_L)
 SHRUNK_BODY_Y_OFF = 0                    # ROM +0x1B (BOX_U)

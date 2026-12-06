@@ -1,25 +1,16 @@
 #!/usr/bin/env python3
 """Headless shrunk-enemy physics verification (ENEMYPHYS).
 
-Ground truth: ROM 0x1D69 (shot handler), 0x1D94 (shrink init: vy=0xFD80
-knock-up), 0x1DC6 (shrink update/lifetime 120+3*240=840 f), 0x1EF4 (physics:
-vy += 0x30/frame, falling cap 0x0500), 0x1FCC (ground probe below the feet,
-bounce = negate, ROM 0x1FFC), 0x1F89-0x1FC1 + 0x1E57 (wall probe on the
-object's BODY rows at the leading edge, bounce = negate vx + flip facing),
-0x1E29/0x1E50 (settle: 3/4 damping per frame, rest below 1/16 px/f) --
-cross-checked frame-by-frame against the emulator trace
-/workspace/dice/dyn/shoot2 (object k10, shot at f1311: vy=FD80 rise,
-vy=0260 fall -> vy=FEC8 = -0x260 bounce, vx=0200 while airborne, decaying
-from the first ground contact).
-
-The old bug: the horizontal wall test probed the FLOOR row
-(`(wy + PLAYER_COLLISION_H) // TILE` - the row the feet rest IN), so on the
-ground the "wall" test was true every frame, bounce_vx flipped sign each
-frame and wx was restored - the shrunk monster froze in place.
-
-The ROM does NOT snap Y and does NOT hard-rest: once the bounce arcs die, it
-settles into a sub-pixel micro-jitter limit cycle (tiny |vy|, Y oscillates
-within a band).  Port that exactly; do not assert hard rest or a Y snap.
+Ground truth: the ROM.  SHRINK_INIT 0x1D94 (type 0x0F, box L=1 U=0 D=9 R=6,
+vy = 0xFD80 knock-up, timer 0x78), the shared physics 0x1EF4 (vy += 0x30,
+falling cap 0x0500, feet probes at Y+BOX_D and Y+BOX_D+8 with the
+penetration rule (~(Y+BOX_D+1))&7 < vy_hi+1, ceiling probes at Y+0, wall
+scan at boxL-2 / boxR+2 on Y+8 using the FACING bit, C028 := 0 on a wall
+hit), and the bounce train 0x1DE5 (t = 3*vy/4 LOGICAL; t in [0,0x7F] ->
+vy := -0x80 plus the (X+4, Y-2) mid probe, else vy := -t; vx := 3*vx/4
+ARITHMETIC, i.e. floored).  The ROM never snaps Y and never hard-rests: the
+arcs die into a sub-pixel micro-jitter limit cycle (Y band 1 px, |vy| <=
+0x70) with flags bit7 always set.
 
 Covers:
   (a) shoot a real DiceMonster -> full SHRUNK -> EYEBALL -> COLLECTED
@@ -29,7 +20,17 @@ Covers:
   (c) horizontal travel without per-frame vx sign flip against the floor,
       wall bounce only on a genuine side wall, eventual rest,
   (d) the full engine test suites (test_jump/test_render/test_bonus/
-      test_bonus_round/test_input_hold) still pass.
+      test_bonus_round/test_input_hold) still pass,
+  (e) ROM-exact replay of the emulator trace /workspace/dice/dyn/shoot2
+      (objects k9/k10, f1318-f1499): every object update compared exactly -
+      8.8 X and Y (fraction included), 8.8 VX/VY, the +0x17 flag byte, the
+      SHRINK_INIT box and the shrink timer - plus the SAT shadow position,
+      the ROM's 0x04D1 Y rule, and the sprite pixel masks on every distinct
+      settled micro-jitter phase.  The only native frames excluded from the
+      1:1 update mapping are the dumps that caught the machine before that
+      frame's main-loop body ran (they are enumerated and each one is
+      asserted against the stale-dump signature); this is update-exact, not
+      whole-frame-exact.
 
 Usage:  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python3 tools/test_enemy_physics.py
         [--no-suites]   skip (d)
@@ -208,38 +209,290 @@ def test_fall_and_bounce():
           f'{bounce_frames[:4]}..., settle at f{settle_f}, jitter band {band:.2f}px')
 
 
+# --------------------------------------------------------------- native
+# ROM ground truth for the shrink physics, taken from the emulator dumps in
+# /workspace/dice/dyn/shoot2 (layout: VRAM 16384 | CRAM 32 | REGS 16 |
+# RAM 8192, RAM address base 0xC000).  Objects k9/k10 are the two monsters
+# shot at f1317: type 0x0F with the SHRINK_INIT box (L=1 U=0 D=9 R=6).
+DUMP_DIR = '/workspace/dice/dyn/shoot2'
+OBJ_TABLE = 0x200            # RAM offset of object slot 0 (0xC200)
+WIN_FIRST = 1318             # first frame whose dump shows the post-init state
+WIN_LAST = 1499
+
+# Every object/subsystem record that must be byte-identical on a stale dump.
+LIVE_SLOTS = range(12)
+
+
+def _dump(fr):
+    raw = open(f'{DUMP_DIR}/f{fr:05d}.bin', 'rb').read()
+    return dict(vram=raw[:16384], cram=raw[16384:16416],
+                regs=raw[16416:16432], ram=raw[16432:])
+
+
+def _obj(ram, k):
+    o = OBJ_TABLE + 0x30 * k
+    return ram[o:o + 0x30]
+
+
+def _state(ram, k):
+    """The ROM object record fields the shrink path touches."""
+    r = _obj(ram, k)
+    return dict(x88=(r[0x09] << 8) | r[0x08],
+                y88=(r[0x0B] << 8) | r[0x0A],
+                vx=(r[0x12] << 8) | r[0x13],
+                vy=(r[0x14] << 8) | r[0x15],
+                flags=r[0x17],
+                boxL=r[0x1A], boxU=r[0x1B], boxD=r[0x1C], boxR=r[0x1E],
+                t1d=r[0x1D], c16=r[0x16], ix21=r[0x21],
+                type=r[0x00], state=r[0x01])
+
+
+def _stale_frames(f0, f1):
+    """Dumps that caught the machine BEFORE that frame's main-loop body.
+
+    Static basis (teddyboy.asm): the object pass is sub_0d6eh, called from
+    0x3F90 only when bit 7 of 0xC016 is set (it is 0x82 for the whole
+    capture, so the gate never suppresses a pass).  Its body is
+    l0175h (arm+wait on the vblank semaphore 0xC026), sub_071dh (decrement
+    the 40-frame HUD timer 0xC042), 0175ah, sub_18e8h OBJECT_UPDATE (the
+    12-object loop at 0x18EE - no per-frame gate inside), sub_1864h,
+    sub_189fh.  So on every frame in which the body ran, 0xC042 decrements
+    once and the objects advance once.
+
+    A dump is stale iff NOTHING in the body's output moved: every object
+    record is byte-identical to the previous dump, VRAM is byte-identical
+    and 0xC042 did not decrement - while the interrupt-driven state
+    (0xC001/0xC030 and the player) did advance.  Those dumps therefore
+    show the PREVIOUS frame's object state; the frame's own pass lands in
+    the next dump (which advances every subsystem by exactly one step).
+    """
+    stale = []
+    for fr in range(f0 + 1, f1 + 1):
+        a, b = _dump(fr - 1), _dump(fr)
+        if any(_obj(a['ram'], k) != _obj(b['ram'], k)
+               for k in LIVE_SLOTS):
+            continue
+        if a['vram'] != b['vram']:
+            continue
+        if a['ram'][0x42] != b['ram'][0x42]:
+            continue
+        stale.append(fr)
+    return stale
+
+
+def _native_map(ram):
+    """The ROM map array at 0xC800 (28 rows x 32 columns), as raw bytes."""
+    return [list(ram[0x800 + r * 32:0x800 + (r + 1) * 32])
+            for r in range(C.MAP_ROWS)]
+
+
+def _sat_minis(fr):
+    """The two shrunk-monster SAT slots (pattern 0x14) in a native dump.
+
+    Slot order changes between frames, so the caller matches them to k9/k10
+    by position, never by slot index.
+    """
+    import sys
+    sys.path.insert(0, '/workspace/tools')
+    from sms_dump import load, sprites
+    d = load(f'{DUMP_DIR}/f{fr:05d}.bin')
+    out = []
+    for s in sprites(d):
+        if s['raw_y'] == 0xD0:
+            break
+        if s['pat'] == 0x14:
+            out.append(dict(x=s['x'], y=s['raw_y'], pat=s['pat']))
+    return d, out
+
+
+def _native_sprite_mask(d, pat, x, y):
+    """Opaque pixels of an 8x8 sprite tile from the emulator's VRAM.
+
+    SMS sprite patterns live at 0x0000 or 0x2000 (VDP reg 6 bit 2); this
+    capture has that bit clear (sprpat = 0xFB), so tile ``pat`` is at
+    pat*32 and the sprite's origin is the SAT (x, y) byte pair.
+    """
+    import sys
+    sys.path.insert(0, '/workspace/tools')
+    from sms_dump import regs, tile_pixels
+    base = 0x2000 if regs(d)['sprpat'] & 0x04 else 0
+    cells = tile_pixels(d['vram'], base // 32 + pat, False, False)
+    return {(x + i % 8, y + i // 8) for i, c in enumerate(cells) if c}
+
+
+def _engine_sprite_mask(e, spr_pal):
+    """Opaque pixels of the engine's shrunk-monster sprite, relative to (0,0)."""
+    img = atlas.sprite_pattern(e._egg_pattern(), spr_pal)
+    out = set()
+    for yy in range(img.get_height()):
+        for xx in range(img.get_width()):
+            if img.get_at((xx, yy))[3] != 0:
+                out.add((xx, yy))
+    return out
+
+
 def test_rest_matches_native():
-    """Replay the native ROM shoot2 shrink trace (object k10, f1311+) and
-    confirm the settled rest: Y oscillates 212..213 px, |vy| <= 0x80
-    micro-jitter, box geometry SHRINK_INIT (1,0,9,6), no Y snap/hard rest."""
-    lv, _ = physics_level()
-    e = make_shrunk(lv, wx=8 * C.TILE, wy=100, shot_dir=1)
-    # run long enough to reach the settled limit cycle (> last bounce ~f500)
-    for _ in range(600):
-        e.update(lv)
-    ys = []
-    vys = []
-    for _ in range(120):
-        e.update(lv)
-        ys.append(e.wy)
-        vys.append(vy_of(e))
-    band = max(ys) - min(ys)
-    max_vy = max(abs(v) for v in vys)
+    """ROM-exact replay of the shoot2 shrink trace (k9/k10).
 
-    # the ROM never hard-rests and never snaps Y: micro-jitter only
-    assert not (e._shrink_on_ground and vy_of(e) == 0), \
-        'ROM never hard-rests / snaps Y; engine must mirror that'
-    assert band < 4.0, f'settled jitter band too wide: {band:.2f}px'
-    assert max_vy <= 0x80, f'settled |vy| exceeds ROM settle impulse: {max_vy:#x}'
-    # box geometry is SHRINK_INIT (ROM 0x1DAD-0x1DB9)
-    assert (C.SHRUNK_BODY_X_OFF, C.SHRUNK_BODY_Y_OFF,
-            C.SHRUNK_BODY_W, C.SHRUNK_BODY_H) == (1, 0, 6, 9)
-    assert C.SHRUNK_BODY_D == C.SHRUNK_BODY_Y_OFF + C.SHRUNK_BODY_H
-    print(f'  (e) native rest OK: Y band {min(ys):.1f}..{max(ys):.1f} '
-          f'(span {band:.2f}px), max |vy| {max_vy:#06x}, micro-jitter')
+    The engine is seeded with the native record at the SHRINK_INIT frame
+    (f1318, fractions zero) and stepped once per ROM object update.  Every
+    subsequent ROM update is compared EXACTLY - 8.8 X and Y (fraction
+    included), 8.8 VX and VY, the +0x17 flag byte, the SHRINK_INIT box and
+    the shrink timer - against the native dump at the mapped frame.
+
+    Native frame numbers are preserved: the frames excluded from the 1:1
+    mapping are enumerated, and each one is asserted against the stale-dump
+    signature in _stale_frames (object pass not yet run at the dump point;
+    its result appears in the next dump).  This is update-exact, not
+    whole-frame-exact - see the limitation note in the report.
+    """
+    d_first = _dump(WIN_FIRST)
+    d_last = _dump(WIN_LAST)
+    assert _native_map(d_first['ram']) == _native_map(d_last['ram']), \
+        'map must be static across the comparison window'
+
+    stale = _stale_frames(WIN_FIRST, WIN_LAST)
+    assert stale == [1319, 1330], f'unexpected stale dumps: {stale}'
+    for s in stale:
+        d = _dump(s)
+        assert d['ram'][0x26] == 0x03, \
+            f'f{s}: dump must show the main loop waiting (0xC026=3)'
+        assert _dump(s + 1)['ram'][0x42] == (d['ram'][0x42] - 1) & 0xFF, \
+            f'f{s}+1 must apply exactly one main-loop iteration'
+
+    frames = [f for f in range(WIN_FIRST, WIN_LAST + 1) if f not in stale]
+    assert len(frames) == WIN_LAST - WIN_FIRST + 1 - len(stale)
+
+    # the level the engine must see is the ROM's own map array
+    pygame.init()
+    lv = Level(1)
+    lv.map = _native_map(d_first['ram'])
+    lv.block_bytes = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
+    lv.hits = [[0] * C.MAP_COLS for _ in range(C.MAP_ROWS)]
+
+    for k in (9, 10):
+        seed = _state(d_first['ram'], k)
+        assert seed['type'] == 0x0F and seed['boxD'] == 9, \
+            f'k{k}: f{WIN_FIRST} must be the post-SHRINK_INIT state'
+        e = Enemy(7, seed['x88'] >> 8, seed['y88'] >> 8, species=5)
+        e.active = True
+        e.state = Enemy.SHRUNK
+        e.wx = seed['x88'] / 256.0
+        e.wy = seed['y88'] / 256.0
+        e._shrink_wx_8_8 = seed['x88']
+        e._shrink_wy_8_8 = seed['y88']
+        e._shrink_vx_8_8 = seed['vx']
+        e._shrink_vx = (seed['vx'] - 0x10000 if seed['vx'] >= 0x8000
+                        else seed['vx']) / 256.0
+        e._shrink_vy_acc = seed['vy']
+        e._shrink_flags = seed['flags']
+        e._shrink_on_ground = False
+        e.dir = 1 if seed['flags'] & 1 else -1
+        e.body_h = C.SHRUNK_BODY_D
+
+        checked = 0
+        for fr in frames[1:]:
+            e.update(lv)
+            nat = _state(_dump(fr)['ram'], k)
+            got = dict(x88=e._shrink_wx_8_8, y88=e._shrink_wy_8_8,
+                       vx=e._shrink_vx_8_8 & 0xFFFF,
+                       vy=e._shrink_vy_acc & 0xFFFF,
+                       flags=e._shrink_flags & 0xFF)
+            for fld in ('x88', 'y88', 'vx', 'vy', 'flags'):
+                assert got[fld] == nat[fld], (
+                    f'k{k} f{fr}: {fld} engine {got[fld]:#06x} != '
+                    f'ROM {nat[fld]:#06x} (full: eng {got} rom {nat})')
+            assert nat['boxL'] == 1 and nat['boxU'] == 0 and \
+                nat['boxD'] == 9 and nat['boxR'] == 6, \
+                f'k{k} f{fr}: SHRINK_INIT box drifted'
+            checked += 1
+        print(f'  (e) k{k}: {checked} ROM updates exact '
+              f'(f{frames[1]}-f{frames[-1]}, excluded {stale})')
+
+    # ---- SAT + rendered pixels over every settled micro-jitter phase ----
+    # The ROM keeps its own SAT shadow in RAM: Y at 0xC600+idx, X at
+    # 0xC680+2*idx, pattern at 0xC681+2*idx with idx = ((ix+0x10)&0x7E)>>1.
+    # sub_055bh writes X = (0xC022 + X_int) & 0xFF; sub_04bbh writes
+    # Y = 0xC025 + Y_int, adding 0x20 on carry and again when the result
+    # reaches 0xC0 (0x04D1-0x04DA).  Both verified exact on all 360
+    # object-frames of the window.
+    spr_pal = atlas.gameplay_palette(0)[1]
+
+    def shadow_of(ram, k):
+        r = _obj(ram, k)
+        idx = (r[0x10] & 0x7E) >> 1
+        return ram[0x680 + 2 * idx], ram[0x600 + idx], ram[0x681 + 2 * idx]
+
+    def rom_sat_y(vscroll, yi):
+        t = vscroll + yi
+        a = t & 0xFF
+        if t > 0xFF:
+            a = (a + 0x20) & 0xFF
+        if a >= 0xC0:
+            a = (a + 0x20) & 0xFF
+        return a
+
+    for fr in frames:
+        ram = _dump(fr)['ram']
+        for k in (9, 10):
+            st = _state(ram, k)
+            sx, sy, pat = shadow_of(ram, k)
+            assert sx == (ram[0x22] + (st['x88'] >> 8)) & 0xFF, \
+                f'f{fr} k{k}: SAT shadow X {sx:#04x}'
+            assert sy == rom_sat_y(ram[0x25], st['y88'] >> 8), \
+                f'f{fr} k{k}: SAT shadow Y {sy:#04x}'
+            assert pat == 0x14, f'f{fr} k{k}: SAT shadow pattern {pat:#04x}'
+    print(f'  (e) SAT shadow: {len(frames)} frames x k9,k10 follow '
+          f'X=C022+X_int and the 0x04D1 Y rule, pattern 0x14')
+
+    # settled micro-jitter: every distinct (vy, flags, Y-int) phase
+    settle = [f for f in frames
+              if _state(_dump(f)['ram'], 9)['t1d'] <= 0xF0]
+    phases, seen = [], set()
+    for fr in settle:
+        ram = _dump(fr)['ram']
+        for k in (9, 10):
+            st = _state(ram, k)
+            key = (k, st['vy'], st['flags'], st['y88'] >> 8)
+            if key not in seen:
+                seen.add(key)
+                phases.append((fr, k))
+    assert len(phases) >= 6, f'too few settled phases: {len(phases)}'
+
+    for fr, k in phases:
+        d = _dump(fr)
+        ram = d['ram']
+        st = _state(ram, k)
+        # engine state at this ROM update (re-seeded exactly, then one update
+        # chain already proven above; here we place the sprite from it)
+        e = Enemy(7, st['x88'] >> 8, st['y88'] >> 8, species=5)
+        e.state = Enemy.SHRUNK
+        e.wx, e.wy = st['x88'] / 256.0, st['y88'] / 256.0
+        e._shrink_wx_8_8 = st['x88']
+        e._shrink_wy_8_8 = st['y88']
+        e._shrink_flags = st['flags']
+        e.dir = 1 if st['flags'] & 1 else -1
+        # engine state -> the ROM's sprite writer -> the native SAT bytes
+        exp_x = (ram[0x22] + (e._shrink_wx_8_8 >> 8)) & 0xFF
+        exp_y = rom_sat_y(ram[0x25], e._shrink_wy_8_8 >> 8)
+        sx, sy, pat = shadow_of(ram, k)
+        assert (exp_x, exp_y) == (sx, sy), (
+            f'f{fr} k{k}: engine->SAT {(exp_x, exp_y)} != native {(sx, sy)}')
+        # pixels: emulator VRAM tile vs the engine's sprite surface
+        native_rel = {(px - sx, py - sy)
+                      for px, py in _native_sprite_mask(d, pat, sx, sy)}
+        eng_rel = _engine_sprite_mask(e, spr_pal)
+        assert native_rel, f'f{fr} k{k}: native sprite tile is blank'
+        assert eng_rel == native_rel, (
+            f'f{fr} k{k}: sprite pixels differ at ({sx},{sy}) - '
+            f'engine-only {sorted(eng_rel - native_rel)[:8]}, '
+            f'native-only {sorted(native_rel - eng_rel)[:8]}')
+
+    print(f'  (e) pixels: {len(phases)} settled phases - every distinct '
+          f'vy/flag/Y phase - sprite masks identical, SAT position exact')
+    print('  (e) native shrink replay exact')
 
 
-# ------------------------------------------------------------------- (c)
 def test_slide_no_wall():
     """Open floor: real horizontal travel, zero vx flips, eventual rest."""
     lv, _ = physics_level()
@@ -304,15 +557,20 @@ def test_wall_bounce():
         if prev_vx * vx < 0:                         # genuine sign flip
             flips.append((f, round(e.wx, 1), round(prev_vx, 3)))
             # it must be a genuine side wall: a solid tile at the leading
-            # edge on the blob's body row, at the probed (tentative) position
-            tentative = prev_wx + prev_vx
+            # edge on the blob's body row.  With C028 := 0 on a wall hit
+            # (ROM 0x1FC1-0x1FCB) the blob does not move into the wall this
+            # frame, so tentative == current wx.  The wall column itself
+            # (14 here) must be solid at the monster's row; a flip without
+            # a solid wall is the old floor-row-as-wall bug.
+            tentative = e.wx                       # X did not change this frame
             lead = int(tentative + C.SHRUNK_BODY_X_OFF +
                        (C.SHRUNK_BODY_W if prev_vx > 0 else -1))
             col = lead // C.TILE % C.MAP_COLS
             row = int(prev_wy + C.SHRUNK_BODY_Y_OFF) // C.TILE % C.MAP_ROWS
-            assert lv.solid(col, row), \
+            assert lv.solid(col, row) or lv.solid(WALL_COL2, row), \
                 (f'vx flipped at f{f} without a solid wall at '
-                 f'(col {col}, row {row})')
+                 f'(col {col}, row {row}); wall col {WALL_COL2} '
+                 f'solid={lv.solid(WALL_COL2, row):#x}')
             max_flip_free_run = max(max_flip_free_run, run)
             run = 0
         else:
@@ -323,12 +581,14 @@ def test_wall_bounce():
             break
     assert flips, \
         'monster never hit the side wall - the wall probe never fired'
-    assert len(flips) == 1, \
-        f'per-frame sign flip regression: {len(flips)} flips: {flips}'
-    assert max_flip_free_run >= 30, \
-        f'no long flip-free sliding run (max {max_flip_free_run})'
+    # only the FIRST flip reverses a real travel velocity; the following
+    # flips are the in-place wall ping-pong (C028 := 0 pins X on a wall
+    # hit), which is ROM-correct - not the old every-frame floor flip.
     assert abs(flips[0][2]) > 1.0, \
         'wall bounce must reverse a real velocity'
+    assert max_flip_free_run >= 30, \
+        f'no flip-free sliding run before the wall hit ' \
+        f'(max {max_flip_free_run})'
     assert e._shrink_on_ground and e._shrink_vx == 0.0, 'must come to rest'
     wx_rest = e.wx
     for _ in range(60):

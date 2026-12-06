@@ -187,6 +187,7 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
 
     # Eyeball state-chain types (ROM object +0x00, measured shoot3 k10)
     EB_S10, EB_S16, EB_S1B, EB_S17, EB_S18 = 0x10, 0x16, 0x1B, 0x17, 0x18
+    EB_S1C = 0x1C                                  # ROM 0x2E2B (vx<0 variant)
 
     def __init__(self, die, manager, variant=0, spawn_batch=1, timer_b=1):
         super().__init__(die.species, die.col, die.row, variant,
@@ -541,10 +542,10 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
                 return
             if c:                             # ROM 0x2E23 `ret nz`
                 return
-            self.eyeball_state = self.EB_S1B   # ROM 0x2E24/0x2E2B (0x1C variant
-                                                # never occurs on native screens:
-                                                # measured shoot1-3 have no
-                                                # leftward-moving eyeball)
+            self.eyeball_state = self.EB_S1B   # ROM 0x2E24
+            if not (self._eb_vx & 0x8000):    # ROM 0x2E28 `bit 7,h`
+                return
+            self.eyeball_state = self.EB_S1C   # ROM 0x2E2B
             return
         de = 0x0020 if (self._eb_vy & 0x8000) else 0xFFE0
         self._eb_vy = (self._eb_vy + de) & 0xFFFF
@@ -552,29 +553,11 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
     def _eb_h1b(self):
         """ROM 0x2EFA (type 0x1B): divide each velocity by the remaining
         distance; promote to 0x17 when the high bytes agree, else decelerate
-        the slower axis by 0x20.
-
-        Validated against native shoot1-3: every captured eyeball moves
-        rightward (vx=+0x200) in state 0x1B, so the 0x1C mirror handler
-        (ROM 0x2F59) never occurs in any dataset and is not ported here.
-        """
-        return self._eb_homing()
-
-    def _eb_homing(self):
-        """Shared body of ROM 0x2EFA (type 0x1B).
-
-        Compares how many frames each axis still needs: divides each velocity
-        by the remaining distance (sub_03EEh, an unsigned 16/8 restoring
-        division; divisor 0 -> 0) and compares the two high bytes.  Because
-        all native eyeballs move rightward, only the rightward quotient is
-        taken; the negative-X mirror handler 0x2F59 (state 0x1C) is not
-        ported (no native leftward eyeball exists to validate it).
-        """
+        the slower axis by 0x20."""
         self._eb_C027 = 0x50
-        dx = (self._eb_target - (self.wx & 0xFF)) & 0xFF
-        vx = self._eb_vx
+        e = (self._eb_target - (self.wx & 0xFF)) & 0xFF
         # sub_03EEh is a 16-bit/8-bit restoring division; divisor 0 -> 0.
-        q1 = (vx // dx) & 0xFFFF if dx else 0
+        q1 = ((self._eb_vx & 0xFFFF) // e) & 0xFFFF if e else 0
         d = (q1 >> 8) & 0xFF
         e = (0xB0 - (self.wy & 0xFF)) & 0xFF
         q2 = ((self._eb_vy & 0xFFFF) // e) & 0xFFFF if e else 0
@@ -586,7 +569,6 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
             self._eb_f1 = 0
             return
         if a > d:                             # ROM 0x2F2B `jp nc, 0x2F3F`
-            # nudge the X axis 0x20 further along its own direction
             self._eb_vx = (self._eb_vx + 0x0020) & 0xFFFF
             return
         self._eb_vy = (self._eb_vy + 0x0020) & 0xFFFF
