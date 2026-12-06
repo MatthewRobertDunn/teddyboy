@@ -375,6 +375,13 @@ def test_scene_shrunk_and_eyeball():
     e = place_enemy(ps, 5, 0x17, 120, C.VSCROLL_Y + 86)
     e.state = Enemy.SHRUNK
     e.body_h = 0x09
+    # seed the 8.8 shrink state so _update_shrunk probes at the right world
+    # position (normally done by Enemy._begin_shrink / DiceMonster._begin_shrink)
+    e._shrink_wx_8_8 = (int(e.wx) << 8) & 0xFFFF
+    e._shrink_wy_8_8 = (int(e.wy) << 8) & 0xFFFF
+    e._shrink_vx_8_8 = 0
+    e._shrink_vy_acc = 0
+    e._shrink_flags = 0x80 | (1 if e.dir > 0 else 0)
     inp = Input(scripted=[])
     died = run_frames(app, ps, screen, inp, 2)
     check(not died, 'shrunk body overlapping the player -> no death')

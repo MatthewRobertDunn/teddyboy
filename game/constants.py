@@ -742,13 +742,15 @@ SHRUNK_REST_VX_THRESH_8_8 = 0x10         # ROM 0x1E26 area: |vx| <= 1/16 px/f
 # box's bottom edge (Y+9) is exactly one past the sprite's last row, which is
 # what "standing on the floor" means.
 #
-# The previous values (X_OFF=4, Y_OFF=9, W=8, H=8) described the box as
-# X+4..X+11, Y+9..Y+16.  That is 8 px too low, and because the landing snap
-# put the BOX bottom on the platform top the drawn sprite came to rest 8 px
-# above the floor.  Native evidence (/workspace/dice/dyn/shoot2, object k10,
-# state 0x0F from f1311) settles at object Y = 212.6..213.4 on a floor whose
-# top row starts at world px 216: Y+9 = 221.6..222.4 sits just above the
-# floor, Y+17 = 229.6..230.4 would be *inside* it.
+# Native floor note (verified from /workspace/dice/dyn/shoot2 object k9/k10,
+# map RAM at 0xC800): once the monster's Y >= 207 the deep probe (Y+17) wraps
+# via MAP_PROBE's +0x20 row bias into map row 0 (the top border strip), whose
+# tiles are solid (0x83).  That wrapped row - not any visible platform row -
+# is the "floor" the ROM rests the monster on.  The penetration rule
+# (~(Y+10))&7 < vy_hi+1 freezes Y exactly when (~(Y+10))&7 < vy_hi+1, leaving
+# the sprite bottom (Y+8, SAT+1 rule) slightly above the platform top: the
+# ROM never overlaps the floor and never snaps Y.  The sprite last row is
+# Y+8; the box bottom is Y+9 (one past the last drawn row).
 SHRUNK_BODY_X_OFF = 1                    # ROM +0x1A (BOX_L)
 SHRUNK_BODY_Y_OFF = 0                    # ROM +0x1B (BOX_U)
 SHRUNK_BODY_W = 6                        # +0x1E - +0x1A + 1 = 6 (BOX_R - L + 1)

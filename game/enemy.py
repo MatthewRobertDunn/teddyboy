@@ -219,7 +219,12 @@ class Enemy:
         self.active = False
         # ENEMYPHYS: shrink physics state (ROM 0x1D69/0x1DC6/0x1EF4)
         self._shrink_vx = 0.0          # horizontal velocity (px/frame, float)
+        self._shrink_vx_8_8 = 0        # ROM ix+0x12/0x13 (8.8 world X velocity)
         self._shrink_vy_acc = 0       # vertical accumulator (8.8 fixed-point int)
+        self._shrink_flags = 0        # ROM ix+0x17: bit0 facing, bit1 falling,
+                                      # bit6 wall, bit7 bounce-pending
+        self._shrink_wx_8_8 = 0       # ROM ix+0x08/0x09 (8.8 world X)
+        self._shrink_wy_8_8 = 0       # ROM ix+0x0A/0x0B (8.8 world Y)
         self._shrink_on_ground = False
         # ENEMY JUMP (ROM state 5 handler l2020h/l2094h/l2123h + physics l1ef4h,
         # verified frame-by-frame against /tmp/enemy_jump1): the enemy stays in
@@ -2126,113 +2131,198 @@ class Enemy:
         return any(level.solid(col, r) for r in rows)
 
     def _shrink_ground_solid(self, level, wx, wy):
-        """Ground support under the blob's feet (row BELOW the body)."""
+        """Ground support under the blob's feet (box bottom Y+BOX_D, plus the
+        ROM's deep probe Y+BOX_D+8 that catches the penetration fix).
+
+        Mirrors ROM 0x1EF4: the floor row below the body is solid, or the
+        row eight pixels deeper (touched after the +0x20 row bias wraps to
+        the map top).  Not to be confused with _shrink_wall_hit (side wall).
+        """
         bx, by = (wx + C.SHRUNK_BODY_X_OFF, wy + C.SHRUNK_BODY_Y_OFF)
-        row = (int(by) + C.SHRUNK_BODY_H) // C.TILE
-        return any(level.solid(c, row) for c in
-                   (int(bx) // C.TILE % C.MAP_COLS,
-                    (int(bx) + C.SHRUNK_BODY_W - 1) // C.TILE % C.MAP_COLS))
+        cols = (int(bx) // C.TILE % C.MAP_COLS,
+                (int(bx) + C.SHRUNK_BODY_W - 1) // C.TILE % C.MAP_COLS)
+        for row_off in (C.SHRUNK_BODY_D, C.SHRUNK_BODY_D + 8):
+            row = (int(by) + row_off) // C.TILE % C.MAP_ROWS
+            if any(level.solid(c, row) for c in cols):
+                return True
+        return False
+
+    # -- MAP_PROBE 0x0646: tile address with the row bias ----------------
+
+    def _shrink_probe_solid(self, level, x, y):
+        """ROM MAP_PROBE (sub_0646h): is the tile at (x, y) solid?
+
+        Address = 0xC800 + ((y & 0xF8) after row-bias) / 8 * 32 + col.
+        Row bias: if (y & 0xFF) >= 0xE0, the row byte is adjusted by +0x20
+        (wrap to the top of the map) before the &0xF8 mask.  The tile byte's
+        bit 7 is the solid flag (ROM 0x1F46 `rla` / 0x1F82 `rlca`).
+        """
+        yb = y & 0xFF
+        if yb >= 0xE0:                              # sub_0646h row bias
+            yb = (yb + 0x20) & 0xFF
+        row = (yb >> 3) % C.MAP_ROWS                # tile row, torus-wrapped
+        col = (x >> 3) % C.MAP_COLS
+        return bool(level.map[row][col] & 0x80)
 
     def _update_shrunk(self, level):
-        """Shrunk-enemy bounce physics.
+        """Shrunk-enemy bounce physics (ROM 0x1EF4 + 0x1DE5, frame-exact).
 
-        ROM 0x1DC6 -> 0x1EF4 -> 0x1DE5/0x1E57, verified frame-by-frame
-        against the emulator trace /workspace/dice/dyn/shoot2 (object k10,
-        shot at f1311):
-          * knock-up on the shot: vy = 0xFD80 (-2.5 px/f, ROM 0x1D94);
-          * gravity: the 8.8 accumulator gains 0x30 per frame (ROM 0x1F0A),
-            falling speed capped at 0x0500 = 5 px/f (ROM 0x1F17);
-          * ground hit (probe the row BELOW the feet, ROM 0x1FCC): the
-            impact velocity is negated - the monster bounces (emulator:
-            f1340 vy=0260 -> f1350 vy=FEC8 = -0x260 exactly);
-          * the bounce decays 3/4 per frame (ROM 0x1E50 damping); below
-            0.5 px/f (ROM 0x1E29, 0x80) it becomes rest instead of the
-            ROM's sub-pixel micro-jitter;
-          * horizontal: vx slides freely in the air and decays 3/4 per
-            frame only while resting on the ground (emulator: vx=0200 for
-            the whole f1311-f1345 flight, decaying from f1345);
-          * walls: only a genuine side wall (body rows at the leading edge,
-            ROM 0x1F89-0x1FC1 + negate at 0x1E57) reverses vx - never the
-            floor row.
+        The ROM's model stores vx/vy as 16-bit 8.8 accumulators (ix+0x12/13
+        and ix+0x14/15).  Each frame the shared body 0x1EF4 runs:
+
+          1. vy += 0x30 (gravity).  On 16-bit wrap or zero, flags bit1 := 1
+             (falling).  If bit1 was already set AND vy_hi >= 5, vy is NOT
+             stored (clamp at 5 px/f).
+          2. C02A := vy (always - this is the Y integration velocity).
+          3. If bit1 CLEAR (rising): probe (X+L, Y+0) / (X+R, Y+0).
+             Solid -> C02A := 0 (Y frozen), vy := -vy (stored), bit1 toggled.
+          4. If bit1 SET (falling): probe (X+L, Y+BOX_D) / (X+R, Y+BOX_D).
+             Solid -> C02A := 0, bit7 := 0 (contact).
+             Else probe (X+R, Y+BOX_D+8) / (X+L, Y+BOX_D+8).  Solid ->
+             pen = (~(Y+BOX_D+1)) & 7;  if pen < vy_hi + 1:
+             C02A := pen << 8 (Y frozen), bit7 := 0.
+             If NEITHER the Y+BOX_D nor the Y+BOX_D+8 row is solid, nothing
+             happens (Y moves by C02A = post-gravity vy).
+          5. Horizontal: probe (X-1, Y+8) (facing left) or (X+8, Y+8)
+             (facing right).  Solid -> flags bit6 := 1 (wall), C028 := 0.
+          6. Bounce (0x1DE5, runs when bit7 is CLEAR = a vertical probe
+             found solid): t = 3*vy / 4 (LOGICAL shifts).  If t in
+             [0, 0x7F]: mid-probe (X+4, Y-2) sets vx := 0 or ±facing;
+             vy := -0x80 ALWAYS.  Else vy := -t.  flags bit7 := 1, bit1 := 0.
+             vx := 3*vx / 4 (ARITHMETIC shifts).
+          7. Wall (bit6): vx := -vx, bit0 (facing) toggled.
+          8. Y += C02A; X += C028.
+
+        The Y coordinate is NEVER snapped.  Only the velocity is written;
+        Y integrates C02A which may be 0 (frozen), pen<<8 (penetration
+        fix), -vy (ceiling bounce), or the unmodified post-gravity vy.
+
+        The "floor" the monster rests on in the ROM's shoot2 trace is map
+        row 0 reached via the Y+17 deep probe's +0x20 row bias: once the
+        monster's Y >= 207 (Y+17 >= 224), the deep probe wraps to row 0.
+        The penetration rule freezes Y exactly when (~(Y+10)) & 7 < vy_hi+1,
+        producing the ROM's sub-pixel micro-jitter limit cycle.
+
+        All state is kept as 16-bit 8.8 ints internally; wx/wy are exposed
+        as the truncated integer part (matching the ROM's ix+0x09/0x0B).
+        The integer part of _shrink_wx_8_8/_shrink_wy_8_8 is re-synced from
+        wx/wy at the start of each frame so that code which sets state to
+        SHRUNK without calling _begin_shrink (e.g. manual test setup) still
+        probes at the right world position.
         """
-        # --- vertical: gravity -> integrate -> collide -------------------
-        acc = self._shrink_vy_acc if self._shrink_vy_acc < 0x8000 \
-            else self._shrink_vy_acc - 0x10000          # signed 8.8
-        vy = acc / 256.0 + C.SHRUNK_GRAVITY_8_8 / 256.0
-        cap = C.SHRUNK_TERMINAL_VY_8_8 / 256.0
-        if vy > cap:                                    # falling cap only
-            vy = cap
-        ground_contact = False                          # friction trigger
+        # ---- 8.8 state ------------------------------------------------
+        self._shrink_wx_8_8 = (int(self.wx) << 8) | (self._shrink_wx_8_8 & 0xFF)
+        self._shrink_wy_8_8 = (int(self.wy) << 8) | (self._shrink_wy_8_8 & 0xFF)
+        vx = self._shrink_vx_8_8          # 16-bit 8.8 world X velocity
+        vy = self._shrink_vy_acc          # 16-bit 8.8 world Y velocity
+        flags = self._shrink_flags
+        falling = bool(flags & 0x02)      # bit1: falling flag
+        x_full = self._shrink_wx_8_8      # 16-bit 8.8 world X
+        y_full = self._shrink_wy_8_8      # 16-bit 8.8 world Y
+        xi = x_full >> 8                  # ROM probes use integer bytes
+        yi = y_full >> 8
+        box_l = C.SHRUNK_BODY_X_OFF            # 1
+        box_r = C.SHRUNK_BODY_X_OFF + C.SHRUNK_BODY_W - 1  # 6
+        box_d = C.SHRUNK_BODY_D                # 9
 
-        if vy > 0:                                      # falling
-            bx, by, _, bh = self._shrink_body_rect()
-            new_bottom = by + bh + vy                   # bottom edge next frame
-            foot_row = int(new_bottom) // C.TILE % C.MAP_ROWS
-            if self._shrink_ground_solid(level, self.wx, self.wy + vy):
-                # land: snap the blob's bottom onto the platform top
-                self.wy = (foot_row * C.TILE - C.SHRUNK_BODY_Y_OFF
-                           - C.SHRUNK_BODY_H) % C.VSCROLL_WRAP
-                # ROM 0x1FFC negates the impact velocity; the settle path
-                # (ROM 0x1E50, 3/4 per frame) decays it - applied here at the
-                # bounce so the arcs shrink and rest is guaranteed on flat
-                # ground too (the pure negate oscillates forever)
-                vy = -vy * C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
-                if -vy < C.SHRUNK_SETTLE_VY_8_8 / 256.0:
-                    vy = 0.0                            # rest, no jitter
-                self._shrink_vy_acc = int(round(vy * 256)) & 0xFFFF
-                self._shrink_on_ground = vy == 0.0
-                ground_contact = True
-            else:
-                self._shrink_on_ground = False
-                self.wy = (self.wy + vy) % C.VSCROLL_WRAP
-                self._shrink_vy_acc = int(round(vy * 256)) & 0xFFFF
-        elif vy < 0:                                    # rising (knock-up)
-            bx, by, _, _ = self._shrink_body_rect()
-            new_top = by + vy
-            head_row = int(new_top) // C.TILE % C.MAP_ROWS
-            blocked = any(level.solid(c, head_row) for c in
-                          (int(bx) // C.TILE % C.MAP_COLS,
-                           (int(bx) + C.SHRUNK_BODY_W - 1) // C.TILE
-                           % C.MAP_COLS))
-            if blocked:                                 # ROM 0x1F7E/0x1F80
-                # park the blob's top just below the solid tile
-                self.wy = ((head_row + 1) * C.TILE
-                           - C.SHRUNK_BODY_Y_OFF) % C.VSCROLL_WRAP
-                vy = 0.0                                # stop, no bounce
-                self._shrink_vy_acc = 0
-            else:
-                self._shrink_on_ground = False
-                self.wy = (self.wy + vy) % C.VSCROLL_WRAP
-                self._shrink_vy_acc = int(round(vy * 256)) & 0xFFFF
-        else:                                           # settled
-            if self._shrink_ground_solid(level, self.wx, self.wy):
-                ground_contact = True                   # resting on support
-            else:
-                # the platform vanished under the blob -> fall again
-                self._shrink_on_ground = False
-                self._shrink_vy_acc = 0
+        # C028 := vx at frame start (pre-bounce; ROM 0x1EFA), before the
+        # bounce (0x1DE5) overwrites the stored vx for the NEXT frame.
+        c028 = vx
 
-        # --- horizontal: slide, wall bounce, friction --------------------
-        if ground_contact or self._shrink_on_ground:
-            # friction every frame in contact with the ground (ROM 0x1E50,
-            # settle path; emulator shoot2: vx=0200 while airborne, decaying
-            # from the first ground contact at f1345)
-            self._shrink_vx *= C.SHRUNK_FRICTION_NUM / C.SHRUNK_FRICTION_DEN
-            if abs(self._shrink_vx) * 256.0 <= C.SHRUNK_REST_VX_THRESH_8_8:
-                self._shrink_vx = 0.0                   # full rest
-        if self._shrink_vx:
-            new_wx = (self.wx + self._shrink_vx) % C.MAP_W_PX
-            if self._shrink_wall_hit(level, new_wx, self.wy,
-                                     self._shrink_vx):
-                # genuine side wall: negate vx and flip facing (ROM 0x1E57,
-                # 0x1E6C); do not move into the wall this frame
-                self._shrink_vx = -self._shrink_vx
-                self.dir = -self.dir
-            else:
-                self.wx = new_wx
+        # ---- 1. gravity ------------------------------------------------
+        old_vy = vy
+        vy = (vy + C.SHRUNK_GRAVITY_8_8) & 0xFFFF
+        if vy == 0 or vy < old_vy:            # wrapped past zero
+            falling = True
+        # clamp: if falling and vy_hi >= 5, keep old stored vy
+        if falling and ((vy >> 8) & 0xFF) >= 5:
+            vy = old_vy
+        c02a = vy                              # Y integration velocity
+        contact = False                        # bit7: contact this frame
 
-        if self._shrink_on_ground and self._shrink_vx == 0.0:
-            self._shrink_vy_acc = 0                     # stay pinned
+        if falling:
+            # ---- 4. falling: box-bottom probes -------------------------
+            if (self._shrink_probe_solid(level, xi + box_l, yi + box_d)
+                    or self._shrink_probe_solid(level, xi + box_r,
+                                                yi + box_d)):
+                c02a = 0                       # Y frozen
+                contact = True
+            else:
+                # deep probe: Y + BOX_D + 8 (with row bias)
+                dy8 = yi + box_d + 8
+                if (self._shrink_probe_solid(level, xi + box_r, dy8)
+                        or self._shrink_probe_solid(level, xi + box_l,
+                                                    dy8)):
+                    pen = (~(yi + box_d + 1)) & 7
+                    if pen < ((c02a >> 8) & 0xFF) + 1:
+                        c02a = pen << 8        # Y frozen
+                        contact = True
+        else:
+            # ---- 3. rising: ceiling probes at Y + 0 --------------------
+            if (self._shrink_probe_solid(level, xi + box_l, yi)
+                    or self._shrink_probe_solid(level, xi + box_r, yi)):
+                c02a = 0                       # Y frozen
+                vy = (-vy) & 0xFFFF            # vy := -vy
+                falling = not falling          # toggle bit1
+
+        # ---- 5. horizontal probe --------------------------------------
+        wall = False
+        if vx > 0:
+            if self._shrink_probe_solid(level, xi + C.SHRUNK_BODY_W + 1,
+                                        yi + 8):
+                wall = True
+        elif vx < 0:
+            if self._shrink_probe_solid(level, xi + box_l - 2, yi + 8):
+                wall = True
+
+        # ---- 6. bounce (only when a vertical probe found solid) --------
+        if contact:
+            # t = 3*vy/4 via LOGICAL shifts (ROM 0x1DEF-0x1DFE)
+            vy_u = vy & 0xFFFF
+            t = (((vy_u >> 1) & 0x7FFF) + ((vy_u >> 2) & 0x3FFF)) & 0xFFFF
+            t_hi = (t >> 8) & 0xFF
+            t_lo = t & 0xFF
+            if t_hi == 0 and (t_lo & 0x80) == 0:   # t in [0, 0x7F]
+                # mid probe (X+4, Y-2): vx := 0 or ±facing
+                if self._shrink_probe_solid(level, xi + 4, (yi - 2) & 0xFF):
+                    vx = 0x0100 if self.dir > 0 else 0xFF00
+                else:
+                    vx = 0x0000
+                vy = 0xFF80                        # vy := -0x80
+            else:
+                vy = (-t) & 0xFFFF                 # vy := -3vy/4
+            falling = False                        # res bit1
+            # vx := 3*vx/4 via ARITHMETIC shifts (ROM 0x1E47-0x1E54)
+            vx_s = vx if vx < 0x8000 else vx - 0x10000
+            vx = int(vx_s * 3.0 / 4.0)
+            vx &= 0xFFFF
+
+        # ---- 7. wall bounce --------------------------------------------
+        if wall:
+            vx = (-vx) & 0xFFFF
+            self.dir = -self.dir
+
+        # ---- 8. integrate ----------------------------------------------
+        c02a_s = c02a - 0x10000 if c02a >= 0x8000 else c02a
+        c028 = vx & 0xFFFF
+        c028_s = c028 - 0x10000 if c028 >= 0x8000 else c028
+        x_full = (x_full + c028_s) & 0xFFFF
+        y_full = (y_full + c02a_s) & 0xFFFF
+        x_int = (x_full >> 8) % C.MAP_W_PX
+        y_int = (y_full >> 8) % C.VSCROLL_WRAP
+        self.wx = float(x_int)
+        self.wy = float(y_int)
+        self._shrink_wx_8_8 = (x_int << 8) | (x_full & 0xFF)
+        self._shrink_wy_8_8 = (y_int << 8) | (y_full & 0xFF)
+        self._shrink_vx = (vx if vx < 0x8000 else vx - 0x10000) / 256.0
+        self._shrink_vx_8_8 = vx & 0xFFFF
+        self._shrink_vy_acc = vy & 0xFFFF
+        flags = (flags | 0x80 if contact else flags & ~0x80)
+        flags = (flags | 0x02 if falling else flags & ~0x02)
+        flags = (flags | 0x40 if wall else flags & ~0x40)
+        self._shrink_flags = flags
+        self._shrink_on_ground = falling
+
 
     # -------------------------------------------------------------- update
     def _begin_shrink(self, shot_dir=None):
@@ -2254,12 +2344,12 @@ class Enemy:
         # sets vx = +-0x200; 0x1D94 adds the knock-up vy = 0xFD80 = -2.5 px/f)
         d = 1 if shot_dir is None or shot_dir > 0 else -1
         self._shrink_vx = (C.SHRUNK_VX_INIT_8_8 / 256.0) * d
+        self._shrink_vx_8_8 = C.SHRUNK_VX_INIT_8_8 * d
         self._shrink_vy_acc = C.SHRUNK_KNOCKUP_VY_8_8 & 0xFFFF
+        self._shrink_wx_8_8 = (int(self.wx) << 8) & 0xFFFF
+        self._shrink_wy_8_8 = (int(self.wy) << 8) & 0xFFFF
         self._shrink_on_ground = False
-        # ROM 0x1DB5 (SHRINK_INIT): (ix+0x1C) = 9 - the shrunk body's BODY_H,
-        # the value sub_066B/sub_06FD add to its SAT Y.  Only the contact
-        # tests read body_h outside the ALIVE handlers, so this does not
-        # touch the bounce probes (they use SHRUNK_BODY_*).
+        self._shrink_flags = 0x80 | (1 if self.dir > 0 else 0)   # bit7 set, bit0 facing
         self.body_h = C.SHRUNK_BODY_D
 
     def on_shot(self, shot_dir=None):

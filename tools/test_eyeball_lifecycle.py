@@ -1014,7 +1014,11 @@ def _timeout_eyeball(scene, world=(185, 213)):
     # keep the blob in place for the one frame (no bounce / slide), so the
     # spawn sees exactly the traced k10 world position
     m._shrink_vx = 0.0
+    m._shrink_vx_8_8 = 0
     m._shrink_vy_acc = 0
+    m._shrink_wx_8_8 = (int(m.wx) << 8) & 0xFFFF
+    m._shrink_wy_8_8 = (int(m.wy) << 8) & 0xFFFF
+    m._shrink_flags = 0x80 | (1 if m.dir > 0 else 0)
     m._shrink_ground_solid = lambda *a, **k: False
     return m
 
