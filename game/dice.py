@@ -612,6 +612,9 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
           0x2F6D         C028 = vx   (this frame moves by the OLD vx)
           0x2F70-0x2F74  dividend = 0 - vx   (sbc hl,de after HL = 0)
           0x2F77         sub_03EEh -> q1 = (-vx) / (X - target); 0x2F7A d = h
+                         (sub_03EEh's quotient is 0xFFFF for a zero divisor;
+                         e != 0 is guaranteed only at state entry, not inside
+                         the homing loop, where X can reach the target)
           0x2F7E-0x2F8B  q2 = vy / (0xB0 - Y);  C02A = vy (0x2F88)
           0x2F8F-0x2F93  cp d / jp z,0x2F50 / jp c,0x2F2E
           0x2F50         +0x00 = 0x17, +0x01 = 0  (promote, f1 cleared)
@@ -620,13 +623,18 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
         """
         self._eb_C027 = 0x50
         e = ((self.wx & 0xFF) - self._eb_target) & 0xFF
-        # sub_03EEh is a 16-bit/8-bit restoring division; the 0x1C divisor is
-        # (X - target) & 0xFF, which the 0x16 promote (0x2E24/0x2E2B) only
-        # reaches when X is strictly right of the target, so e != 0 here.
-        q1 = (((-self._eb_vx) & 0xFFFF) // e) & 0xFFFF if e else 0
+        # sub_03EEh is a 16-bit/8-bit restoring division whose quotient is
+        # 0xFFFF for a zero divisor (emulated instruction-exact), so both
+        # quotients below keep that 0xFFFF.  The 0x1C divisor is
+        # (X - target) & 0xFF: it IS nonzero at state entry (the 0x16 promote
+        # 0x2E24/0x2E2B requires X strictly right of the target), but the
+        # 0x1C homing loop moves X every frame and can land exactly on the
+        # target, and (0xB0 - Y) is 0 on the bar row, so both zero cases are
+        # reachable inside the loop and must not be approximated.
+        q1 = (((-self._eb_vx) & 0xFFFF) // e) & 0xFFFF if e else 0xFFFF
         d = (q1 >> 8) & 0xFF
         e = (0xB0 - (self.wy & 0xFF)) & 0xFF
-        q2 = ((self._eb_vy & 0xFFFF) // e) & 0xFFFF if e else 0
+        q2 = ((self._eb_vy & 0xFFFF) // e) & 0xFFFF if e else 0xFFFF
         self._eb_C028 = self._eb_vx
         self._eb_C02A = self._eb_vy
         a = (q2 >> 8) & 0xFF

@@ -1444,7 +1444,8 @@ def test_playscene_drain_during_flight():
 #   2f9c 11 e0 ff     ld de,0xffe0 ; 2f9f 19  add hl,de
 #   2fa0 dd 74 12     ld (ix+0x12),h ; 2fa3 dd 75 13  ld (ix+0x13),l ; 2fa6 c9
 # sub_03EEh (0x03EE) is the 17-step restoring divide; emulating it exactly gives
-# HL = HL // E for every divisor 1..255, so the quotients below are plain //.
+# HL = HL // E for every divisor 1..255 and HL = 0xFFFF for divisor 0, so the
+# quotients below are plain // with that 0xFFFF zero-divisor result.
 
 
 def _rom_s1c(vx, vy, wx, wy, target):
@@ -1452,10 +1453,10 @@ def _rom_s1c(vx, vy, wx, wy, target):
 
     Returns (vx, vy, next_state)."""
     e = ((wx & 0xFF) - target) & 0xFF                       # 2f61/2f64
-    q1 = (((-vx) & 0xFFFF) // e) & 0xFFFF if e else 0       # 2f74/2f77
+    q1 = (((-vx) & 0xFFFF) // e) & 0xFFFF if e else 0xFFFF  # 2f74/2f77
     d = (q1 >> 8) & 0xFF                                    # 2f7a ld d,h
     e = (0xB0 - (wy & 0xFF)) & 0xFF                         # 2f7e
-    q2 = ((vy & 0xFFFF) // e) & 0xFFFF if e else 0          # 2f8b
+    q2 = ((vy & 0xFFFF) // e) & 0xFFFF if e else 0xFFFF     # 2f8b
     a = (q2 >> 8) & 0xFF                                    # 2f8e ld a,h
     if a == d:                                              # 2f90 -> 2f50
         return vx, vy, DiceMonster.EB_S17
@@ -1622,6 +1623,69 @@ def test_s1c_trajectory_matches_rom():
              f'(ROM 0x2F50)')
 
 
+def test_s1c_zero_divisor_is_0xffff():
+    """ROM sub_03EEh (0x03EE) yields HL = 0xFFFF for a ZERO divisor, so both
+    0x2F59 quotients must use 0xFFFF, not 0.
+
+    The X divisor (X - target) is strictly nonzero at state entry - the 0x16
+    promote 0x2E24/0x2E2B only fires with X strictly right of the target - but
+    the 0x1C homing loop moves X every frame and can land exactly on the
+    target, and (0xB0 - Y) is 0 on the bar row, so both zero cases are
+    reachable INSIDE the loop.  Placed here directly at those geometries (no
+    trajectory poke, one production _update_eyeball per case).
+
+    Derived by hand from 0x2F59 for each case:
+      (a) e = 0, e2 = 80, vx = 0xFFE0, vy = 0x0100:
+          q1 = 0xFFFF -> d = 0xFF; q2 = 0x0100 // 80 = 3 -> a = 0;
+          a < d -> 0x2F93 jp c,0x2F2E: vy += 0x20.  The `0` modelling would
+          give d = 0 = a and WRONGLY promote to 0x17 (0x2F90).
+      (b) e = 0 and e2 = 0 (both divisors zero):
+          q1 = q2 = 0xFFFF -> d = a = 0xFF -> 0x2F90 jp z,0x2F50 promote,
+          +0x01 cleared.
+      (c) e = 13, e2 = 0 (Y on the bar row), vx = 0xFFE0, vy = 0x0100:
+          q1 = 0x0020 // 13 = 2 -> d = 0; q2 = 0xFFFF -> a = 0xFF;
+          a > d -> 0x2F96: vx += 0xFFE0 -> 0xFFC0.
+      (d) e = 0, e2 = 80, vy = 0xFFFF: q1 -> d = 0xFF;
+          q2 = 0xFFFF // 80 = 819 -> a = 3; a < d -> vy += 0x20 -> 0x001F
+          (the 16-bit wrap)."""
+    cases = [
+        # (wx, wy, target, vx, vy, want_vx, want_vy, want_state)
+        (125, 0x60, 125, 0xFFE0, 0x0100, 0xFFE0, 0x0120, DiceMonster.EB_S1C),
+        (125, 0xB0, 125, 0xFFE0, 0x0100, 0xFFE0, 0x0100, DiceMonster.EB_S17),
+        (125, 0xB0, 112, 0xFFE0, 0x0100, 0xFFC0, 0x0100, DiceMonster.EB_S1C),
+        (125, 0x60, 125, 0xFFE0, 0xFFFF, 0xFFE0, 0x001F, DiceMonster.EB_S1C),
+    ]
+    for i, (wx, wy, target, vx, vy, want_vx, want_vy, want_st) in enumerate(cases):
+        dm, em, lv = make_manager(44)
+        m = make_eyeball(dm, wx, wy, total=3)
+        m.state = DiceMonster.EYEBALL
+        m.eyeball_state = DiceMonster.EB_S1C
+        m.wx, m.wy = wx, wy
+        m._eb_vx, m._eb_vy = vx, vy
+        m._eb_target = target
+        m._eb_f1 |= 0x01
+        m._eb_f2 = 0x01
+        m._update_eyeball()
+        got_vx, got_vy = m._eb_vx & 0xFFFF, m._eb_vy & 0xFFFF
+        pvx, pvy, pst = _rom_s1c(vx, vy, wx, wy, target)
+        label = (f'case ({chr(97 + i)}) wx={wx} wy={wy} target={target} '
+                 f'vx=0x{vx:04X} vy=0x{vy:04X}')
+        if (got_vx, got_vy, m.eyeball_state) != (want_vx, want_vy, want_st):
+            fail(f'0x1C zero-divisor {label}: engine (0x{got_vx:04X}, '
+                 f'0x{got_vy:04X}, 0x{m.eyeball_state:02X}) vs ROM '
+                 f'(0x{want_vx:04X}, 0x{want_vy:04X}, 0x{want_st:02X})')
+        elif (got_vx, got_vy) != (pvx, pvy):
+            fail(f'0x1C zero-divisor {label}: engine (0x{got_vx:04X}, '
+                 f'0x{got_vy:04X}) vs the 0x2F59 reference (0x{pvx:04X}, '
+                 f'0x{pvy:04X})')
+        else:
+            ok(f'0x1C zero-divisor {label}: (0x{got_vx:04X}, 0x{got_vy:04X}, '
+               f'0x{m.eyeball_state:02X}) matches ROM 0x2F59')
+        if want_st == DiceMonster.EB_S17 and m._eb_f1 != 0:
+            fail(f'0x1C zero-divisor {label}: promote left +0x01 (f1) '
+                 f'{m._eb_f1}, ROM 0x2F50 clears it')
+
+
 def main():
     # k10: phase=46, vx=0x0200, vy=0x0148 (measured f2159)
     test_state_chain_transitions(EYEBALL_ROM_K10, 'k10', 46, 0x0200, 0x0148)
@@ -1652,6 +1716,7 @@ def main():
     # (h) ROM 0x2F59 type-0x1C homing mirror (0x2E2B promote)
     test_s1c_reach_and_despawn()
     test_s1c_trajectory_matches_rom()
+    test_s1c_zero_divisor_is_0xffff()
     if fails:
         print(f'\n{len(fails)} FAILURES:')
         for f in fails:
