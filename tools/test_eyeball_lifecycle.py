@@ -1415,6 +1415,213 @@ def test_playscene_drain_during_flight():
 
 
 # ---------------------------------------------------------------------------
+# (h) ROM 0x2F59: the type-0x1C homing mirror of 0x1B
+# ---------------------------------------------------------------------------
+# ROM 0x2DC1 (the type-0x16 handler) has TWO promote targets on the same path:
+# 0x2E24 sets +0x00 = 0x1B, then 0x2E28 `bit 7,h` and 0x2E2B sets +0x00 = 0x1C
+# when vx is negative.  OBJECT_JUMPTABLE (ROM 0x1945, index = (state & 0x3F)-1)
+# has 28 valid entries, 0x01..0x1C (0x1945 + 2*27 = 0x197D is already code), and
+# entry 0x1C -> 0x2F59, the X-mirror of 0x2EFA:
+#   2f59 3e 50        ld a,0x50 ; 2f5b 32 27 c0   ld (0xc027),a
+#   2f5e dd 7e 19     ld a,(ix+0x19)              ; +0x19 = target
+#   2f61 dd 96 09     sub (ix+0x09)               ; target - X
+#   2f64 ed 44        neg                          ; -> (X - target) & 0xFF
+#   2f66 4f           ld c,a
+#   2f67 dd 66 12     ld h,(ix+0x12) ; 2f6a dd 6e 13  ld l,(ix+0x13)
+#   2f6c 22 28 c0     ld (0xc028),hl               ; C028 = vx (this frame)
+#   2f70 eb           ex de,hl ; 2f71 af xor a ; 2f72 6f ld l,a ; 2f73 67 ld h,a
+#   2f74 ed 52        sbc hl,de                    ; HL = 0 - vx = -vx
+#   2f76 59           ld e,c ; 2f77 cd ee 03  call sub_03eeh
+#   2f7a 54           ld d,h                       ; d = q1 high
+#   2f7c 3e b0        ld a,0xb0 ; 2f7e dd 96 0b    sub (ix+0x0b) ; 2f81 5f
+#   2f82 dd 66 14     ld h,(ix+0x14) ; 2f85 dd 6e 15  ld l,(ix+0x15)
+#   2f88 22 2a c0     ld (0xc02a),hl               ; C02A = vy (this frame)
+#   2f8b cd ee 03     call sub_03eeh
+#   2f8e 7c           ld a,h ; 2f8f ba cp d
+#   2f90 ca 50 2f     jp z,0x2f50                  ; promote -> 0x17
+#   2f93 da 2e 2f     jp c,0x2f2e                  ; vy += 0x20
+#   2f96 dd 66 12     ld h,(ix+0x12) ; 2f99 dd 6e 13  ld l,(ix+0x13)
+#   2f9c 11 e0 ff     ld de,0xffe0 ; 2f9f 19  add hl,de
+#   2fa0 dd 74 12     ld (ix+0x12),h ; 2fa3 dd 75 13  ld (ix+0x13),l ; 2fa6 c9
+# sub_03EEh (0x03EE) is the 17-step restoring divide; emulating it exactly gives
+# HL = HL // E for every divisor 1..255, so the quotients below are plain //.
+
+
+def _rom_s1c(vx, vy, wx, wy, target):
+    """One frame of ROM 0x2F59, state fields only (sub_0471h does the move).
+
+    Returns (vx, vy, next_state)."""
+    e = ((wx & 0xFF) - target) & 0xFF                       # 2f61/2f64
+    q1 = (((-vx) & 0xFFFF) // e) & 0xFFFF if e else 0       # 2f74/2f77
+    d = (q1 >> 8) & 0xFF                                    # 2f7a ld d,h
+    e = (0xB0 - (wy & 0xFF)) & 0xFF                         # 2f7e
+    q2 = ((vy & 0xFFFF) // e) & 0xFFFF if e else 0          # 2f8b
+    a = (q2 >> 8) & 0xFF                                    # 2f8e ld a,h
+    if a == d:                                              # 2f90 -> 2f50
+        return vx, vy, DiceMonster.EB_S17
+    if a < d:                                               # 2f93 -> 2f2e
+        return vx, (vy + 0x0020) & 0xFFFF, DiceMonster.EB_S1C
+    return (vx + 0xFFE0) & 0xFFFF, vy, DiceMonster.EB_S1C   # 2f96..2fa4
+
+
+# A spawn screen position whose eyeball reaches 0x1C through the production
+# to_eyeball() -> 0x10 -> 0x16 path (found by sweeping the spawn geometry; the
+# ROM promote 0x2E24/0x2E2B needs X right of the live bar edge and vx < 0):
+S1C_SPAWN = (128, 128, 8)         # (screenX, screenY, bar_px)
+S1C_ENTRY_FRAMES = 320            # generous bound for reaching 0x1C
+S1C_LEAVE_FRAMES = 400            # generous bound for leaving 0x1C/despawning
+
+
+def _drive_s1c():
+    """Spawn an eyeball at S1C_SPAWN and step the production chain until it
+    first enters state 0x1C.  Returns (monster, manager, entry record)."""
+    sx, sy, bar_px = S1C_SPAWN
+    dm, em, lv = make_manager(bar_px)
+    m = make_eyeball(dm, sx, sy, total=3)
+    for f in range(S1C_ENTRY_FRAMES):
+        if m.state != DiceMonster.EYEBALL:
+            fail(f'0x1C: eyeball from spawn ({sx},{sy}) bar_px={bar_px} '
+                 f'despawned at f{f} before ever reaching 0x1C')
+            return m, dm, None
+        if m.eyeball_state == DiceMonster.EB_S1C:
+            return m, dm, dict(frame=f, x=int(m.wx), y=int(m.wy),
+                               vx=m._eb_vx, vy=m._eb_vy,
+                               target=m._eb_target)
+        m._update_eyeball()
+    fail(f'0x1C: eyeball from spawn ({sx},{sy}) bar_px={bar_px} never reached '
+         f'0x1C in {S1C_ENTRY_FRAMES} frames (ROM 0x2E24/0x2E2B promote)')
+    return m, dm, None
+
+
+def test_s1c_reach_and_despawn():
+    """The 0x1C promote (ROM 0x2E2B) must reach a real handler.
+
+    Two things are asserted here, in order, so the failure mode is explicit:
+      1. the production chain reaches 0x1C at all (ROM 0x2E24 -> 0x2E2B), with
+         the ROM's promote condition (X strictly right of the target and vx
+         negative: 0x2E28 tests bit 7 of vx high while 0x2DE9 took the
+         no-nudge path, so (target - X) and vx share their sign);
+      2. the eyeball LEAVES 0x1C and despawns.  On base 3a090b9 there is no
+         0x2F59 handler, so the object holds X/Y byte-for-byte forever, which
+         is the reported "frozen in mid-screen and never disappears".
+    """
+    m, dm, entry = _drive_s1c()
+    if entry is None:
+        return
+    ok(f'0x1C reach: spawn {S1C_SPAWN} entered 0x1C at f{entry["frame"]} '
+       f'X={entry["x"]} Y={entry["y"]} vx=0x{entry["vx"] & 0xFFFF:04X} '
+       f'vy=0x{entry["vy"] & 0xFFFF:04X} target={entry["target"]}')
+    diff = (entry['target'] - entry['x']) & 0xFF
+    if (entry['vx'] & 0x8000) and (diff & 0x80):
+        ok(f'0x1C entry matches ROM 0x2E2B: X {entry["x"]} is right of target '
+           f'{entry["target"]} with vx 0x{entry["vx"] & 0xFFFF:04X} negative '
+           f'(0x2E28 bit 7 of h set, 0x2DE9 no-nudge path)')
+    else:
+        fail('0x1C entry does not match ROM 0x2E2B (needs X > target with '
+             f'vx < 0): X={entry["x"]} target={entry["target"]} '
+             f'vx=0x{entry["vx"] & 0xFFFF:04X}')
+
+    # (2) it must leave 0x1C, move while doing so, and despawn.
+    x0, y0 = int(m.wx), int(m.wy)
+    moved = False
+    left = left_state = None
+    despawn = None
+    for f in range(1, S1C_LEAVE_FRAMES + 1):
+        if m.state != DiceMonster.EYEBALL:
+            despawn = f
+            break
+        if m.eyeball_state != DiceMonster.EB_S1C and left is None:
+            left = f
+            left_state = m.eyeball_state
+        if (int(m.wx), int(m.wy)) != (x0, y0):
+            moved = True
+        m._update_eyeball()
+        if m.state != DiceMonster.EYEBALL:
+            despawn = f
+            break
+    if left is None:
+        fail(f'0x1C freeze (base 3a090b9): the eyeball is STILL in state 0x1C '
+             f'after {S1C_LEAVE_FRAMES} frames at X={int(m.wx)} Y={int(m.wy)} '
+             f'vx=0x{m._eb_vx & 0xFFFF:04X} - ROM OBJECT_JUMPTABLE 0x1C -> '
+             f'0x2F59 is unimplemented, so nothing moves or despawns it')
+        return
+    ok(f'0x1C left at f{left} (after {left - 1} frames in 0x1C) -> next state '
+       f'0x{left_state:02X}')
+    if moved:
+        ok('0x1C moves: X/Y changed while homing (ROM 0x2F6D C028 = vx and '
+           '0x2F88 C02A = vy are applied by sub_0471h)')
+    else:
+        fail('0x1C never moved (ROM 0x2F59 always writes 0x50 to 0xC027, so '
+             'sub_0471h must integrate both axes)')
+    if despawn is not None:
+        ok(f'0x1C chain despawns at f{despawn} (ROM 0x2EBB: C047--, budget++)')
+        if dm.eyeballs_alive == 0:
+            ok('0x1C chain: C047 (eyeballs_alive) back to 0 after despawn')
+        else:
+            fail(f'0x1C chain: eyeballs_alive {dm.eyeballs_alive} after '
+                 f'despawn (ROM 0x2EBB decrements C047)')
+    else:
+        fail(f'0x1C chain never despawned within {S1C_LEAVE_FRAMES} frames')
+
+
+def test_s1c_trajectory_matches_rom():
+    """While in 0x1C the production (vx, vy, state) must equal ROM 0x2F59
+    frame by frame - including the 0x2F93 vy nudge, the 0x2F96 vx nudge and
+    the 0x2F50 promote (which also clears +0x01, exactly like 0x1B's tail)."""
+    m, dm, entry = _drive_s1c()
+    if entry is None:
+        return
+    bad = None
+    frames_in_1c = 0
+    promoted = None
+    nudge_vy = nudge_vx = 0
+    for f in range(1, S1C_LEAVE_FRAMES + 1):
+        if m.state != DiceMonster.EYEBALL:
+            break
+        if m.eyeball_state != DiceMonster.EB_S1C:
+            break
+        # predict ROM 0x2F59 from the engine's PRE-handler state, then step
+        wx, wy = int(m.wx), int(m.wy)
+        pre_vx, pre_vy = m._eb_vx & 0xFFFF, m._eb_vy & 0xFFFF
+        pvx, pvy, want = _rom_s1c(pre_vx, pre_vy, wx, wy, entry['target'])
+        m._update_eyeball()
+        post_vx, post_vy = m._eb_vx & 0xFFFF, m._eb_vy & 0xFFFF
+        if (post_vx, post_vy) != (pvx, pvy) and bad is None:
+            bad = (f, post_vx, post_vy, pvx, pvy)
+        frames_in_1c += 1
+        nudge_vx += (post_vx != pre_vx)      # 0x2F96 vx += 0xFFE0
+        nudge_vy += (post_vy != pre_vy)      # 0x2F2E vy += 0x20
+        if want != DiceMonster.EB_S1C:
+            # 0x2F50 writes +0x00 = 0x17 and +0x01 = 0
+            if m.eyeball_state != want:
+                fail(f'0x1C promote at f{f}: engine state 0x{m.eyeball_state:02X}'
+                     f' vs ROM 0x{want:02X} (0x2F50)')
+            if m._eb_f1 != 0:
+                fail(f'0x1C -> 0x17 promote at f{f}: +0x01 (f1) is '
+                     f'{m._eb_f1}, ROM 0x2F50 clears it')
+            promoted = f
+            break
+    if bad is not None:
+        fail(f'0x1C trajectory diverges from ROM 0x2F59 at f{bad[0]}: engine '
+             f'(0x{bad[1]:04X},0x{bad[2]:04X}) vs ROM (0x{bad[3]:04X},'
+             f'0x{bad[4]:04X})')
+    elif frames_in_1c < 4 or (nudge_vx == 0 and nudge_vy == 0):
+        fail(f'0x1C episode too short to be evidence ({frames_in_1c} frames in '
+             f'state, {nudge_vx} vx nudges / {nudge_vy} vy nudges): the spawn '
+             f'geometry must exercise the 0x2F93 vy nudge, the 0x2F96 vx nudge '
+             f'and the 0x2F90 promote')
+    else:
+        ok(f'0x1C trajectory matches ROM 0x2F59 for {frames_in_1c} frames '
+           f'({nudge_vx} vx nudges 0x2F96, {nudge_vy} vy nudges 0x2F2E, '
+           f'vx/vy byte-exact every frame)')
+    if promoted is not None:
+        ok(f'0x1C promotes to 0x17 at f{promoted} (ROM 0x2F90 -> 0x2F50, '
+           f'+0x01 cleared)')
+    else:
+        fail(f'0x1C never promoted to 0x17 within {S1C_LEAVE_FRAMES} frames '
+             f'(ROM 0x2F50)')
+
+
 def main():
     # k10: phase=46, vx=0x0200, vy=0x0148 (measured f2159)
     test_state_chain_transitions(EYEBALL_ROM_K10, 'k10', 46, 0x0200, 0x0148)
@@ -1442,6 +1649,9 @@ def main():
     test_hud_bar_geometry()
     test_playscene_live_bar_target()
     test_playscene_drain_during_flight()
+    # (h) ROM 0x2F59 type-0x1C homing mirror (0x2E2B promote)
+    test_s1c_reach_and_despawn()
+    test_s1c_trajectory_matches_rom()
     if fails:
         print(f'\n{len(fails)} FAILURES:')
         for f in fails:

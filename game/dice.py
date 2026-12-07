@@ -31,9 +31,11 @@ The mechanic, one frame-exact loop per round:
   (ROM 0x1D69, velocity +-0x200) for 120 + 3*240 = 840 frames.  PLAYER CONTACT
   with a shrunk monster = collect (+200, ROM 0x1E84).  Letting the timer run out
   turns it into an EYEBALL BUG (type 0x10) which flies away through a 5-state
-  chain (0x10 -> 0x16 -> 0x1B -> 0x17 -> 0x18, handlers 0x2CF2/0x2DC1/0x2EFA/
-  0x2E30/0x2E82, measured shoot3 k10 f2159-2262 = 104 frames) ending in a
-  despawn at the TIME bar (ROM 0x2EBB grants the scheduler one extra tick).
+  chain (0x10 -> 0x16 -> 0x1B/0x1C -> 0x17 -> 0x18, handlers 0x2CF2/0x2DC1/
+  0x2EFA/0x2F59/0x2E30/0x2E82 - 0x1C is 0x2DC1's second promote target at
+  0x2E2B, taken when vx is negative; measured shoot3 k10 f2159-2262 = 104
+  frames) ending in a despawn at the TIME bar (ROM 0x2EBB grants the scheduler
+  one extra tick).
   The chain is an exact port of the ROM's object record (see DiceMonster's
   _eb_h10/_eb_h16/_eb_h1b/_eb_h17/_eb_h18 and the shared body sub_0471h):
   the phase counter is decremented BEFORE the move (so the frame that reaches
@@ -413,6 +415,9 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
                 to 0x1B (0x1C when vx < 0).
           0x1B  one moving frame; promotes to 0x17 when the two axis
                 quotients agree, otherwise nudges the slower axis by 0x20.
+          0x1C  the vx<0 mirror of 0x1B (ROM 0x2F59, reached from 0x16 at
+                0x2E2B): same promote test with the X terms negated, and its
+                nudge subtracts 0x20 from vx instead of adding.
           0x17  1 init frame (reuses the 0x2D64/0x2D90 derivation against
                 +0x19 / 0xB0, no movement) + `phase` frames, the last of
                 which promotes to 0x18 without moving.  Its per-frame vy
@@ -432,6 +437,8 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
             self._eb_h16()
         elif st == self.EB_S1B:
             self._eb_h1b()
+        elif st == self.EB_S1C:
+            self._eb_h1c()
         elif st == self.EB_S17:
             self._eb_h17()
         elif st == self.EB_S18:
@@ -583,6 +590,54 @@ EMERGING (type 0x11)  16 ballistic frames at the hatch point drawn as the
             self._eb_vx = (self._eb_vx + 0x0020) & 0xFFFF
             return
         self._eb_vy = (self._eb_vy + 0x0020) & 0xFFFF
+
+    def _eb_h1c(self):
+        """ROM 0x2F59 (type 0x1C): the vx<0 mirror of 0x1B (0x2EFA).
+
+        ROM 0x2DC1 promotes to 0x1C instead of 0x1B on the very same path
+        (0x2E24 sets +0x00 = 0x1B, then 0x2E28 `bit 7,h` and 0x2E2B sets
+        +0x00 = 0x1C when vx is negative), and OBJECT_JUMPTABLE (0x1945,
+        index (state & 0x3F) - 1) maps 0x1C to 0x2F59 - the 28-entry table
+        ends there (0x1945 + 2*27 = 0x197D is already code).  Without this
+        handler an eyeball that reaches 0x1C has no handler at all, so its
+        velocity registers stay 0 and it never promotes, never reaches 0x18
+        and never despawns: it freezes in mid-screen for the rest of the
+        round (measured: a spawn right of the live bar edge entering 0x1C
+        holds X/Y byte-for-byte for 4000+ frames).
+
+        The arithmetic is 0x2EFA mirrored on the X axis, so a leftward
+        eyeball homing on a bar edge to its LEFT gets the same treatment the
+        rightward one gets:
+          0x2F5E-0x2F66  e = neg(+0x19 - +0x09) = (X - target) & 0xFF
+          0x2F6D         C028 = vx   (this frame moves by the OLD vx)
+          0x2F70-0x2F74  dividend = 0 - vx   (sbc hl,de after HL = 0)
+          0x2F77         sub_03EEh -> q1 = (-vx) / (X - target); 0x2F7A d = h
+          0x2F7E-0x2F8B  q2 = vy / (0xB0 - Y);  C02A = vy (0x2F88)
+          0x2F8F-0x2F93  cp d / jp z,0x2F50 / jp c,0x2F2E
+          0x2F50         +0x00 = 0x17, +0x01 = 0  (promote, f1 cleared)
+          0x2F2E         vy += 0x20  (shared with 0x1B)
+          0x2F96-0x2FA4  vx += 0xFFE0 (-0x20, the mirrored nudge)
+        """
+        self._eb_C027 = 0x50
+        e = ((self.wx & 0xFF) - self._eb_target) & 0xFF
+        # sub_03EEh is a 16-bit/8-bit restoring division; the 0x1C divisor is
+        # (X - target) & 0xFF, which the 0x16 promote (0x2E24/0x2E2B) only
+        # reaches when X is strictly right of the target, so e != 0 here.
+        q1 = (((-self._eb_vx) & 0xFFFF) // e) & 0xFFFF if e else 0
+        d = (q1 >> 8) & 0xFF
+        e = (0xB0 - (self.wy & 0xFF)) & 0xFF
+        q2 = ((self._eb_vy & 0xFFFF) // e) & 0xFFFF if e else 0
+        self._eb_C028 = self._eb_vx
+        self._eb_C02A = self._eb_vy
+        a = (q2 >> 8) & 0xFF
+        if a == d:                            # ROM 0x2F90 -> 0x2F50
+            self.eyeball_state = self.EB_S17
+            self._eb_f1 = 0
+            return
+        if a < d:                             # ROM 0x2F93 `jp c, 0x2F2E`
+            self._eb_vy = (self._eb_vy + 0x0020) & 0xFFFF
+            return
+        self._eb_vx = (self._eb_vx + 0xFFE0) & 0xFFFF
 
     def _eb_h17(self):
         """ROM 0x2E30 (type 0x17): steep descent toward the bar."""
